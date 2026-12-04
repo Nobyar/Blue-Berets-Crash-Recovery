@@ -171,7 +171,7 @@ function drsTick(raw) {
   else { drs.bad = 0; if (fps > 57 && G.drs < drs.ceil && --drs.hold <= 0) { G.drs = Math.min(drs.ceil, G.drs * 1.07); drs.hold = 4; resize(); } }
 }
 function frame(now) {
-  requestAnimationFrame(frame); const raw = (now - lastFrame) / 1000; let dt = clamp(raw, 0, 0.05); lastFrame = now; if (!G.started) return;
+  requestAnimationFrame(frame); const raw = (now - lastFrame) / 1000; let dt = clamp(raw, 0, 0.05); lastFrame = now; if (!G.started) return; if (!G.paused) pollGamepad(dt);
   drsTick(raw); dtS = Math.abs(dt - dtS) < 0.008 ? dtS * 0.7 + dt * 0.3 : dt; dt = dtS; if (G.slowT > 0) { G.slowT -= raw; dt *= G.slowT > 0.3 ? 0.3 : lerp(1, 0.3, Math.max(0, G.slowT) / 0.3); } if (KC.on) { updateKillCam(raw); dt *= KC.slow; } if (P.cut > 0) { P.cut -= raw; $('cut').style.display = P.cut > 0 ? 'block' : 'none'; } // slow-motion beat at the moment of impact
    // even out frame-to-frame timing jitter; real spikes pass straight through
   if (pressed.pause) { G.paused ? closeMenu() : openMenu(); } if (pressed.debug) { G.paused && $('tab-debug').style.display === 'block' ? closeMenu() : openMenu('debug'); }
@@ -244,4 +244,4 @@ $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
 addEventListener('error', e => { G.errN = (G.errN || 0) + 1; if (G.errN <= 3) console.error('runtime error', e.message); });
 addEventListener('unhandledrejection', e => { e.preventDefault(); if ((G.rejN = (G.rejN || 0) + 1) <= 3) console.warn('async failure', e.reason); });
-window.BB = { PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders };
+window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders };

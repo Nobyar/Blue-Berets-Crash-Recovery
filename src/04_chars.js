@@ -634,9 +634,9 @@ const MUZZLE = { carbine: [-0.57, 1], dmr: [-0.96, 0.55], pistol: [-0.21, 0.7] }
 function muzzleFlash(W) { const mz = MUZZLE[W.id]; if (!mz || !flashM) return; vmModels[P.w].add(flashM); flashM.position.set(0, 0.004, mz[0]); flashM.rotation.z = rand(TAU); flashM.scale.setScalar(mz[1] * rand(0.8, 1.25)); flashM.visible = true; }
 function ejectShell(W) { if (!shellIM) return; const s = shells[shellN]; shellN = (shellN + 1) % 24; const f = camera.getWorldDirection(T1), r = T2.crossVectors(f, UP).normalize(); s.p.copy(camera.position).addScaledVector(f, 0.38).addScaledVector(r, 0.1 + P.ads * -0.04); s.p.y -= 0.07; s.v.copy(P.vel).addScaledVector(r, rand(2.2, 3.4)).addScaledVector(f, rand(-0.8, 0.2)); s.v.y += rand(1.4, 2.4); s.w.set(rand(-25, 25), rand(-25, 25), rand(-25, 25)); s.life = 6; s.hit = 0; s.big = W.kind === 'dmr' ? 1.3 : W.kind === 'pistol' ? 0.7 : 1; }
 function updateShells(dt) { if (!shellIM) return; let any = false; for (let i = 0; i < 24; i++) { const s = shells[i]; if (s.life <= 0) continue; any = true; s.life -= dt; s.v.y -= 9.81 * dt; s.p.addScaledVector(s.v, dt); s.r.addScaledVector(s.w, dt); const h = heightAt(s.p.x, s.p.z) + 0.006; if (s.p.y < h) { s.p.y = h; if (s.v.y < -0.6) { if (s.hit < 2 && useSamples()) playClip(pick(['cas1', 'cas2', 'cas3']), { gain: (s.hit ? 0.35 : 0.8) / (1 + s.p.distanceTo(camera.position) / 6), rate: rand(0.9, 1.15) / s.big }); s.hit++; s.v.y *= -0.35; s.v.x *= 0.5; s.v.z *= 0.5; s.w.multiplyScalar(0.5); } else { s.v.set(0, 0, 0); s.w.set(0, 0, 0); s.r.x = Math.PI / 2; } } if (s.life <= 0) s.p.y = -999; shellIM.setMatrixAt(i, TM.compose(s.p, TQ.setFromEuler(new THREE.Euler(s.r.x, s.r.y, s.r.z)), T3.set(s.big, s.big, s.big))); } if (any) shellIM.instanceMatrix.needsUpdate = true; }
-function hurtPlayer(d, src) { if (src === 'alien' && !hostileGate('damage_player')) return; if (G.god || P.dead) return; P.hp -= d; P.lastHurt = G.t; P.hurt = Math.min(1, P.hurt + d / 40); P.shake = Math.min(1.5, P.shake + d / 30); sfxNoise(0.12, 500, 0.3); if (P.hp <= 0) { P.hp = 0; P.dead = true; P.deadT = 0; if (P.veh) exitVehicle(); radio('lead', pick(['Six is down! Six is down!', 'Man down! Medic on Six, now!'])); } }
+function hurtPlayer(d, src) { if (src === 'alien' && !hostileGate('damage_player')) return; if (G.god || P.dead) return; padRumble(0.8, 0.4, 180); P.hp -= d; P.lastHurt = G.t; P.hurt = Math.min(1, P.hurt + d / 40); P.shake = Math.min(1.5, P.shake + d / 30); sfxNoise(0.12, 500, 0.3); if (P.hp <= 0) { P.hp = 0; P.dead = true; P.deadT = 0; if (P.veh) exitVehicle(); radio('lead', pick(['Six is down! Six is down!', 'Man down! Medic on Six, now!'])); } }
 function shakeAt(pos, power) { const d = pos.distanceTo(P.pos); P.shake = Math.min(2.5, P.shake + power / (1 + (d / 60) ** 2)); }
-function touchAxis() { return G.touchMove || { x: 0, y: 0 }; }
+function touchAxis() { const t = G.touchMove; return PAD.on && (PAD.move.x || PAD.move.y) ? (t && (t.x || t.y) ? t : PAD.move) : t || { x: 0, y: 0 }; }
 function updatePlayer(dt) {
   const sens = 0.0021 * G.settings.sens * (camera.fov / 75);
   if (P.frozen > 0) { P.frozen -= dt; mouse.dx *= 0.04; mouse.dy *= 0.04; }
@@ -724,6 +724,7 @@ function collideDynamic(p, r) {
 // ---------- shooting ----------
 function spawnBullet(o, d, speed, dmg, owner, bolt) { G.bullets.push({ p: o.clone(), v: d.clone().multiplyScalar(speed), life: bolt ? 5 : 3, dmg, owner, bolt, o: o.clone() }); }
 function fireWeapon(W) {
+  padRumble(W.kind === 'dmr' ? 0.7 : 0.35, 0.6, W.kind === 'dmr' ? 120 : 60);
   const dir = camera.getWorldDirection(T1), sp = lerp(W.hip, W.spread, P.ads) * (1 + P.speed * 0.25) * (P.stance === 2 ? 0.5 : P.stance === 1 ? 0.75 : 1);
   dir.x += rand(-sp, sp); dir.y += rand(-sp, sp); dir.z += rand(-sp, sp); dir.normalize();
   const o = camera.getWorldPosition(T2).addScaledVector(dir, 0.3); spawnBullet(o, dir, W.v, W.dmg, 'player');

@@ -159,6 +159,9 @@ const _hp = Array.from({ length: 15 }, () => v3());
 function poseHuman(c, out) {
   const dt = G.dt || 0.016, real = c.speedNow; c.spS = lerp(c.spS ?? real, real, 1 - Math.exp(-dt * 9)); c.accS = lerp(c.accS || 0, (real - (c.spP ?? real)) / Math.max(dt, 1e-3), 1 - Math.exp(-dt * 5)); c.spP = real;
   c.speedNow = c.spS; poseCharBase(c, out); c.speedNow = real;
+  if (c.driving && c.pose === 'sit') { // hands at ten and two, turning with the wheel; elbows down and out
+    const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), st = (c.steer || 0) * 0.5; for (const [ha, el, sh, sd] of [[7, 5, 3, -1], [8, 6, 4, 1]]) { const q = out[ha]; q.copy(out[1]).addScaledVector(f, 0.24 * H).addScaledVector(r, sd * 0.085 * H * Math.cos(st) ).addScaledVector(UP, -0.1 * H + sd * Math.sin(st) * 0.07 * H);
+      const L = 0.158 * H, dd = Math.min(out[sh].distanceTo(q), L * 1.98), off = Math.sqrt(Math.max(L * L - dd * dd / 4, 0)); _a.set(0, -0.8, 0).addScaledVector(r, sd * 0.6).normalize(); out[el].copy(out[sh]).add(q).multiplyScalar(0.5).addScaledVector(_a, off); } return; }
   if (c.pose !== 'stand' || c.state === 'ragdoll') return;
   const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), p = ((c.phase % TAU) + TAU) % TAU, mv = sstep(0.05, 0.7, c.spS), idle = 1 - mv, by = c.pos.y;
   // feet meet the terrain; the pelvis rides between them and the whole upper body comes with it

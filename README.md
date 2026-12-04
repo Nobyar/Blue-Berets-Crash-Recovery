@@ -33,6 +33,8 @@ the Department of Defense / Department of War, the IceCube Neutrino Observatory,
 
 Phones get on-screen sticks and buttons and the Low graphics preset.
 
+**Controller:** any standard pad works through the browser's Gamepad API. Left stick moves, right stick looks, RT fires, LT aims (throttle and brake in a vehicle), A jumps, B crouches (hold for prone), X reloads, Y interacts, LB / RB throw frag / flashbang (both together: pulse array), L3 sprints, R3 toggles night vision, d-pad up asks the psionic assets, down is the flashlight, left / right change weapon, Back opens the map and Start pauses.
+
 ## The loop
 
 Intercept → Bring it down → Secure the site → Recover → Extract.
@@ -65,6 +67,7 @@ src/            game source, concatenated in name order by build.py
   066_globe.js    satellite feed on the main screen
   067_intro.js    typed briefing
   068_killcam.js  slow-motion kill camera
+  069_gamepad.js  controller support
   07_ui.js        frame loop, menus, HUD
 audio.json      recorded sound effects (base64 MP3)
 voices.json     radio and briefing voice lines (base64 MP3), loaded in the background

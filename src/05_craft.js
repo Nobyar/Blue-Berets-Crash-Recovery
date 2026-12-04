@@ -497,7 +497,7 @@ class Vehicle {
   }
 }
 function enterVehicle(v) { P.veh = v; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
-function exitVehicle() { const v = P.veh; if (!v) return; T1.set(-2.2, 0, 0).applyQuaternion(v.quat); P.pos.set(v.pos.x + T1.x, 0, v.pos.z + T1.z); P.pos.y = heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0); T2.set(0, 0, -1).applyQuaternion(v.quat); P.yaw = yawTo(T2.x, T2.z) + P.vyaw; P.pitch = 0; P.veh = null; camera.fov = 75; camera.updateProjectionMatrix(); sfxNoise(0.12, 600, 0.25, 'bandpass'); sfxNoise(0.07, 280, 0.45, 'lowpass', 0.3); sfxTone(45, 18, 0.5, 0.2, 'sawtooth'); onExitVehicle(v); }
+function exitVehicle() { const v = P.veh; if (!v) return; if (G.driverFig) G.driverFig.hidden = true; T1.set(-2.2, 0, 0).applyQuaternion(v.quat); P.pos.set(v.pos.x + T1.x, 0, v.pos.z + T1.z); P.pos.y = heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0); T2.set(0, 0, -1).applyQuaternion(v.quat); P.yaw = yawTo(T2.x, T2.z) + P.vyaw; P.pitch = 0; P.veh = null; camera.fov = 75; camera.updateProjectionMatrix(); sfxNoise(0.12, 600, 0.25, 'bandpass'); sfxNoise(0.07, 280, 0.45, 'lowpass', 0.3); sfxTone(45, 18, 0.5, 0.2, 'sawtooth'); onExitVehicle(v); }
 function driveCamera(dt) {
   // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
   // mouse and drifts back behind the truck when left alone; it never goes under the ground
@@ -508,6 +508,7 @@ function driveCamera(dt) {
   const ya = P.camYaw + P.vyaw, ph = 0.36 - P.pitch, tx = v.pos.x + Math.sin(ya) * Math.cos(ph) * back, tz = v.pos.z + Math.cos(ya) * Math.cos(ph) * back; let ty = v.pos.y + 0.9 + Math.sin(ph) * back; ty = Math.max(ty, heightAt(tx, tz) + 0.7);
   camera.position.lerp(T1.set(tx, ty, tz), 1 - Math.exp(-dt * 9)); camera.position.x += rand(-sh, sh); camera.position.y += rand(-sh, sh); T3.copy(v.pos).addScaledVector(T2, 3.5); T3.y += 1.3; camera.lookAt(T3);
   if (Math.abs(camera.fov - 70) > 0.1) { camera.fov = 70; camera.updateProjectionMatrix(); }
+  seatDriver(v, dt);
   v.input = { t: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s: (keys.left ? 1 : 0) - (keys.right ? 1 : 0) - ta.x, hb: !!keys.jump };
   truckAudio(true, v, v.input, v.type === 'pulse');
 }
@@ -558,4 +559,10 @@ function brushContact(v, sp, gh) {
   const dens = MAP.au.kind === 'jungle' ? 0.95 : MAP.au.kind === 'ice' ? 0.05 : 0.45; if (Math.random() > dens * 0.7) return; const near = P.veh === v, g = (near ? 0.5 : 0.25 / (1 + v.pos.distanceTo(P.pos) / 25)) * clamp(sp / 12, 0.3, 1);
   sfxNoise(rand(0.15, 0.3), rand(2400, 4200), 0.35 * g, 'bandpass', 0, 1.1, rand(1200, 2200)); sfxNoise(0.08, 700, 0.18 * g, 'bandpass', rand(0, 0.08), 2); if (Math.random() < 0.3) sfxNoise(0.05, 1800, 0.25 * g, 'bandpass', 0.05, 4, 900); // leaves raking the panels, a twig snapping
   for (let i = 0; i < 3; i++) PS.emit(T4.x + rand(-1, 1), gh + rand(0.3, 1.2), T4.z + rand(-1, 1), rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), rand(0.8, 1.6), 0.08, 0.12, 0.25, 0.3, 0.14, 0.9, 0.9, 6); // bits of leaf thrown up
+}
+
+// the player's own figure at the wheel, seen from the chase camera: seated, hands on the wheel, head turning with the steering
+function seatDriver(v, dt) {
+  let d = G.driverFig; if (!d || d.state === 'gone' || !chars.includes(d)) { d = G.driverFig = new Char('soldier', v.pos.x, v.pos.z, { role: 'a3', name: 'SIX', pose: 'sit', static: true, driving: true }); if (d.gun) { d.gun.visible = false; d.gun = null; } }
+  const big = v.type === 'pulse'; T1.set(v.seat.x, big ? 0.52 : 0.32, v.seat.z + 0.14).applyQuaternion(v.quat); d.pos.copy(v.pos).add(T1); T2.set(0, 0, -1).applyQuaternion(v.quat); d.yaw = yawTo(T2.x, T2.z) + v.steer * 0.25; d.hidden = false; d.state = 'alive'; d.hp = 100; d.pose = 'sit'; d.speedNow = 0; d.steer = v.steer; updateChar(d, dt);
 }
