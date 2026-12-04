@@ -1,0 +1,7 @@
+node_modules/
+test/*.png
+test/*.jpg
+src_bak*/
+pub_*/
+*.log
+__pycache__/

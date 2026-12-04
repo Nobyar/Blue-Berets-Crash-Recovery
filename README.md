@@ -1,0 +1,94 @@
+# Blue Berets: Crash Recovery
+
+A first-person UFO crash-recovery game that runs in the browser. You lead a black-kit recovery team out of an underground
+bunker, track a craft with the help of off-site psionic assets, bring it down with a directed-energy emitter, breach the
+hull, deal with whatever survived, recover the one piece that matters, and get out before the second craft arrives.
+
+Four sites (Southwest US desert, Antarctic plateau, Amazon basin, Siberian tundra) and four kinds of visitor (Greys,
+Insectoids, Reptilians, Nordics), each with its own craft, behaviour and crash.
+
+**Play:** open `docs/index.html` from any static web server (it loads `audio.json` and `voices.json` from the same folder).
+With GitHub Pages enabled on the `docs/` folder the game is playable at the Pages URL.
+
+This is a work of fiction. It is not affiliated with, endorsed by, or representative of the U.S. Department of Energy,
+the Department of Defense / Department of War, the IceCube Neutrino Observatory, or any other real organisation. The
+"DOE" markings on the vehicles are plain lettering and an original roundel, not an official seal.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| W A S D, mouse | Move, look |
+| Shift, Space, C, Z | Sprint, jump / vault / handbrake, crouch, prone |
+| Q, E | Lean left, right |
+| LMB, RMB, R, wheel | Fire, aim, reload, cycle weapons |
+| 1 2 3 4 | Carbine, marksman rifle, sidearm, knife |
+| 5, 6, T | Directed-energy emitter, laser designator, pulse-array burst |
+| 7 | Radiation survey meter (recoverable items read hot) |
+| G, B | Frag, flashbang |
+| F | Interact: vehicles, bunker door, breaching charge, tag / carry debris, restrain, talk |
+| X | Ask the psionic assets for an update |
+| N, L, M | Night vision, flashlight, map |
+| Esc / P, F1 / ` | Pause menu, debug menu |
+
+Phones get on-screen sticks and buttons and the Low graphics preset.
+
+## The loop
+
+Intercept → Bring it down → Secure the site → Recover → Extract.
+
+Climb out of the bunker, take the 4x4 toward the contact (the team follows in their own truck), press X for a bearing,
+hold the emitter on the hull until the craft's systems fail, follow it down, place a charge on the hatch, clear or
+restrain the occupants, tag the recoverable item, then run for the landing zone.
+
+**Combat rule:** nothing from the craft can hurt anyone until it has hit the ground. One flag per craft is set at first
+terrain impact and every alien damage path checks it. The debug menu runs a 16-case automated test of this.
+
+## Project layout
+
+```
+src/            game source, concatenated in name order by build.py
+  index.tpl.html  page shell, HUD, menus
+  01_core.js      maths, input, settings, maps
+  02_world.js     terrain, sky, scatter, structures
+  02x_buildings.js  outbuildings and set dressing per map (on pads levelled in 01_core.js)
+  02y_bunker.js   the start bunker
+  02z_plants.js   vegetation built from leaf cards
+  03_fx.js        particles, post-processing, synthesized audio, menu music
+  03z_samples.js  recorded effects and voice packs
+  04_chars.js     characters, weapons, player
+  04z_human.js    the human operators: bodies, faces, kit, gait
+  05_craft.js     craft flight, crash, hatch and breach, vehicles
+  055_lines.js    every line the team and the psionic assets can say
+  06_game.js      team and alien AI, mission flow, psionics
+  065_menu3d.js   command-centre main menu
+  066_globe.js    satellite feed on the main screen
+  067_intro.js    typed briefing
+  068_killcam.js  slow-motion kill camera
+  07_ui.js        frame loop, menus, HUD
+audio.json      recorded sound effects (base64 MP3)
+voices.json     radio and briefing voice lines (base64 MP3), loaded in the background
+build.py        writes docs/index.html and copies the audio packs
+docs/           the built game, ready to serve
+tools/          voice-line generation scripts
+test/           headless checks (mission run, combat rule, structure flatness); need Playwright and a local server
+```
+
+## Building
+
+```
+python3 build.py
+```
+
+Needs only Python 3. three.js r160 is loaded from a CDN at run time.
+
+## Credits
+
+- Rendering: [three.js](https://threejs.org) (MIT).
+- Voices: synthesized with [Piper](https://github.com/rhasspy/piper) using the LibriTTS and Ryan US-English voices, then
+  processed (radio chain, briefing-officer chain). No real person is impersonated.
+- Sound effects: a mix of synthesized audio (Web Audio, in `03_fx.js`) and recorded clips for gunfire, reloads, casings,
+  explosions and the truck engine. See `CREDITS.md` for what is known about each recorded clip's origin.
+- Everything else (code, models, textures, music, writing) is original to this project.
+
+All rights reserved. No licence is granted for reuse of this code or its assets.

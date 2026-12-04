@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Blue Berets: Crash Recovery</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#e8e2cf;--dim:#8f8a78;--amber:#ffb030;--psi:#b08cff;--bg:#0b0d0b;--line:rgba(232,226,207,.22)}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Barlow Condensed","Arial Narrow",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:600 15px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);background:rgba(232,226,207,.06);border:1px solid var(--line);padding:7px 12px;cursor:pointer;transition:background .15s,border-color .15s}
+button:hover{background:rgba(232,226,207,.16)}button.sel{background:var(--ink);color:#111;border-color:var(--ink)}
+.mono{font-family:"Share Tech Mono",monospace}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<style>
+#title{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;touch-action:auto;background:linear-gradient(180deg,rgba(2,5,7,.82) 0,rgba(2,5,7,0) 15%,rgba(2,5,7,0) 56%,rgba(2,5,7,.92) 100%)}
+#tbar{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap;padding:14px 22px 0}
+#tbar h1{margin:0;font-size:34px;line-height:1;letter-spacing:.04em;text-transform:uppercase;text-shadow:0 2px 12px #000}#tbar h1 span{color:#b9b3a0;font-weight:400;letter-spacing:.2em;font-size:.58em;margin-left:10px}
+#tbar .st{font:12px "Share Tech Mono",monospace;color:#7fd8bd;letter-spacing:.1em;text-shadow:0 1px 6px #000}#tbar .st b{color:var(--amber);font-weight:400}
+#hint{align-self:center;margin-top:auto;margin-bottom:10px;font:12px "Share Tech Mono",monospace;letter-spacing:.2em;color:#ffd9a0;background:rgba(0,0,0,.45);padding:4px 12px;border:1px solid rgba(255,176,48,.35);animation:hp 2.4s ease-in-out infinite}@keyframes hp{50%{opacity:.45}}
+#dock{pointer-events:auto;display:grid;grid-template-columns:1.5fr 1.25fr 1fr .8fr;gap:0;width:min(1260px,calc(100% - 28px));margin:0 auto 14px;background:linear-gradient(180deg,rgba(18,26,30,.94),rgba(8,12,14,.96));border:1px solid #2c3a40;border-top:2px solid #3fd0a8;box-shadow:0 -10px 50px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.05);backdrop-filter:blur(8px);max-height:62vh;overflow:auto}
+.dk{padding:12px 16px;border-right:1px solid #1c272b;min-width:0}.dk:last-child{border-right:0;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#dos h2{margin:2px 0 0;font-size:30px;line-height:1;text-transform:uppercase}#dos .site{font:13px "Share Tech Mono",monospace;color:var(--amber);letter-spacing:.14em}#dos .cond{font:12px "Share Tech Mono",monospace;color:#8fb5a8;margin:5px 0}#dos p{font-size:16px;line-height:1.25;color:#c9c3b0;margin:4px 0 0}
+#title .lbl{font:11px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.18em;margin:0 0 5px}#title .lbl+.row{margin-bottom:10px}
+#title .row,.row{display:flex;flex-wrap:wrap;gap:5px}#title .row button{padding:5px 9px;font-size:14px}
+#deploy{font-size:24px;padding:16px 10px;background:var(--amber);border-color:var(--amber);color:#111;width:100%;letter-spacing:.2em;box-shadow:0 0 24px rgba(255,176,48,.35)}#deploy:hover{background:#ffc860}#readmeBtn{width:100%;font-size:13px;padding:6px}
+#title.loading #deploy{opacity:.6;pointer-events:none;font-size:15px;letter-spacing:.08em}
+#titleReadme{pointer-events:auto;display:none;align-self:center;width:min(900px,calc(100% - 28px));max-height:52vh;overflow:auto;margin:10px 0;border:1px solid var(--line);padding:6px 18px 12px;font-size:17px;-webkit-user-select:text;user-select:text;background:rgba(8,13,15,.95)}
+#titleReadme h3{font:13px "Share Tech Mono",monospace;color:var(--amber);letter-spacing:.18em;margin:16px 0 6px;text-transform:uppercase}#titleReadme td{padding:3px 10px 3px 0;vertical-align:top}#titleReadme td:first-child{font-family:"Share Tech Mono",monospace;font-size:13px;color:var(--amber);white-space:nowrap}
+@media (max-width:900px){#dock{grid-template-columns:1fr 1fr}.dk{border-bottom:1px solid #1c272b}#tbar h1{font-size:24px}#dos p{display:none}}
+</style>
+<div id="intro" style="position:fixed;inset:0;z-index:60;display:none;background:#000"><canvas id="introcv"></canvas><button id="introStart" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:bold 22px 'Barlow Condensed',sans-serif;letter-spacing:.2em;padding:16px 34px;background:rgba(8,12,14,.8);color:#e8e2cf;border:1px solid rgba(232,226,207,.5);cursor:pointer">BEGIN BRIEFING</button><button id="introEnd" style="position:absolute;right:22px;bottom:34px;font:bold 15px 'Barlow Condensed',sans-serif;letter-spacing:.18em;padding:10px 18px;background:rgba(8,12,14,.75);color:#e8e2cf;border:1px solid rgba(232,226,207,.45);cursor:pointer;z-index:2">END BRIEFING ▸ MENU</button></div>
+<div id="title">
+  <div id="tbar"><h1>Blue Berets<span>Crash Recovery</span></h1><div class="st">SOUTH POLE STATION · ICECUBE NEUTRINO OBSERVATORY · SKYWATCH COMMAND</div></div>
+  <div id="titleReadme"></div>
+  <div id="hint">SELECT A HOTSPOT ON THE MAIN SCREEN</div>
+  <div id="dock">
+    <div class="dk" id="dos"><div class="site" id="dsite"></div><h2 id="dname"></h2><div class="cond" id="dcond"></div><p id="dblurb"></p></div>
+    <div class="dk"><div class="lbl">HOTSPOT</div><div class="row" id="mapSel"><button data-m="desert">US Desert</button><button data-m="antarctic">Antarctica</button><button data-m="jungle">Amazon</button><button data-m="tundra">Siberia</button></div>
+      <div class="lbl">CONTACT TYPE</div><div class="row" id="speciesSel"><button data-s="grey">Greys</button><button data-s="insectoid">Insectoids</button><button data-s="reptilian">Reptilians</button><button data-s="nordic">Nordics</button></div></div>
+    <div class="dk"><div class="lbl">GRAPHICS</div><div class="row" id="presetSel"><button data-p="low">Low</button><button data-p="medium">Medium</button><button data-p="high">High</button><button data-p="ultra">Ultra</button></div>
+      <div class="lbl" id="scap"></div></div>
+    <div class="dk"><button id="deploy">Deploy</button><button id="readmeBtn">Readme · controls · gaps</button><button id="briefBtn">Replay briefing</button></div>
+  </div>
+  <canvas id="earth" width="1200" height="600" hidden></canvas><canvas id="nida" width="460" height="380" hidden></canvas>
+</div>
+
+<style>
+#hud{position:fixed;inset:0;z-index:10;display:none;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.9)}
+body.kcam #hud,body.kcam #touch{opacity:0}
+#fixlbl{position:absolute;top:56px;left:50%;transform:translateX(-50%);font:12px 'Share Tech Mono',monospace;letter-spacing:.14em;font-weight:bold;opacity:0;transition:opacity .4s;text-shadow:0 0 4px #000,0 1px 3px #000;white-space:nowrap}
+#compass{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:min(640px,86vw);height:44px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
+#objwrap{position:absolute;top:78px;left:50%;transform:translateX(-50%);text-align:center;transition:opacity 1.2s}
+#objwrap.pop #obj{animation:pop .9s ease-out}@keyframes pop{0%{letter-spacing:.6em;opacity:0}100%{letter-spacing:.22em;opacity:1}}
+#obj{font-weight:700;font-size:21px;letter-spacing:.22em}#objsub{font:12px "Share Tech Mono",monospace;color:#cfc9b6;margin-top:2px}
+#radio{position:absolute;left:18px;top:112px;width:min(390px,56vw);font-size:17px;line-height:1.2}
+.rl{margin-bottom:6px;padding-left:8px;border-left:2px solid var(--line);transition:opacity 2s;animation:rin .25s ease-out}.rl.out{opacity:0}.rl b{font:12px "Share Tech Mono",monospace;color:var(--amber);letter-spacing:.1em;margin-right:6px}
+.rl.wh{font-style:italic;color:var(--psi);border-color:var(--psi)}.rl.wh b{color:var(--psi)}@keyframes rin{from{opacity:0;transform:translateX(-8px)}}
+#vitals{position:absolute;left:18px;bottom:18px;width:190px;transition:opacity .8s}
+.bar{height:5px;background:rgba(0,0,0,.45);border:1px solid var(--line);margin-top:4px}.bar i{display:block;height:100%;background:var(--ink)}#stfill{background:#9fb38a}#hpfill{background:#e8e2cf}
+#hflag{font:11px "Share Tech Mono",monospace;letter-spacing:.06em;margin-top:2px}
+#stance,#tod,#fps{font:11px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.12em}
+#wpn{position:absolute;right:18px;bottom:18px;text-align:right}#wname{font-weight:600;font-size:17px;letter-spacing:.14em}#ammo{font:26px "Share Tech Mono",monospace}#nades{font:11px "Share Tech Mono",monospace;color:var(--dim)}
+#slots{margin-top:4px}#slots span{font:11px "Share Tech Mono",monospace;border:1px solid var(--line);padding:1px 5px;margin-left:3px;color:var(--dim)}#slots span.sel{background:var(--ink);color:#111}
+#psy{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:10px}
+.cd{width:120px;font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.1em;text-align:center}.cd .bar i{background:var(--psi)}.cd.rdy{color:var(--psi)}
+#cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);transition:opacity .15s}
+#hit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(45deg);font-size:26px;opacity:0;transition:opacity .12s}
+#ret{position:absolute;left:50%;top:50%;width:150px;height:150px;transform:translate(-50%,-50%);display:none}
+#ret:before,#ret:after{content:"";position:absolute;inset:0;border:1px solid rgba(232,226,207,.65);clip-path:polygon(0 0,22% 0,22% 100%,0 100%,0 0,78% 0,100% 0,100% 100%,78% 100%,78% 0)}
+#ret:after{inset:68px;border-radius:50%;clip-path:none}#ret.on:before,#ret.on:after{border-color:var(--amber);box-shadow:0 0 12px var(--amber)}
+#dis{position:absolute;top:168px;left:-45px;width:240px;text-align:center}#distxt{font:11px "Share Tech Mono",monospace;margin-top:3px}#dis .bar i{background:var(--amber);width:0}
+#prompt{position:absolute;left:50%;top:60%;transform:translateX(-50%);font-size:18px;letter-spacing:.08em;background:rgba(0,0,0,.4);padding:3px 12px;border:1px solid var(--line);transition:opacity .2s;opacity:0;white-space:nowrap}
+#psimark{position:absolute;display:none;width:44px;height:44px;margin:-22px;border:1px solid var(--psi);transform:rotate(45deg);box-shadow:0 0 14px var(--psi)}#psilbl{position:absolute;top:52px;left:-40px;width:160px;transform:rotate(-45deg);transform-origin:0 0;font:11px "Share Tech Mono",monospace;color:var(--psi)}
+#head{position:absolute;left:50%;top:38%;transform:translateX(-50%);font-style:italic;font-size:26px;letter-spacing:.14em;color:#efe6ff;opacity:0;transition:opacity 1.5s;text-shadow:0 0 18px var(--psi);text-align:center;width:80vw}
+#scope{position:fixed;inset:0;opacity:0;transition:opacity .12s;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 33vh,rgba(0,0,0,.97) 34vh)}#scope:before,#scope:after{content:"";position:absolute;background:rgba(0,0,0,.85)}#scope:before{left:50%;top:calc(50% - 33vh);width:1px;height:66vh}#scope:after{top:50%;left:calc(50% - 33vh);height:1px;width:66vh}
+#mapwrap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}#map{width:min(86vh,94vw);height:min(86vh,94vw);border:1px solid var(--line)}
+#cam{position:absolute;right:18px;top:74px;display:none;border:1px solid var(--line);background:#000}#camcv{display:block;width:180px;height:102px;image-rendering:pixelated}#camlbl{font:10px "Share Tech Mono",monospace;padding:2px 5px;color:#9fd8a8}#cam.lost #camlbl{color:#ff5040}
+#tr{position:absolute;right:18px;top:12px;text-align:right}
+#rad{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:260px;display:none;text-align:center;background:rgba(0,0,0,.45);border:1px solid var(--line);padding:6px 10px}#rad .rl2{font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.16em}#radv{font:30px "Share Tech Mono",monospace;color:#9fffb8;line-height:1.1}#radv:after{content:" µSv/h";font-size:12px;color:var(--dim)}#raddir{font:12px "Share Tech Mono",monospace;color:var(--amber);margin-top:4px;letter-spacing:.08em}#rad .bar i{width:0;transition:width .12s}
+</style>
+<div id="kcam" style="position:fixed;inset:0;z-index:12;display:none;pointer-events:none"><div style="position:absolute;left:0;right:0;top:0;height:11%;background:#000"></div><div style="position:absolute;left:0;right:0;bottom:0;height:11%;background:#000"></div></div><div id="cut" style="position:fixed;inset:0;z-index:13;display:none;background:#000;pointer-events:none"></div>
+<div id="hud">
+  <canvas id="compass" width="640" height="44"></canvas>
+  <div id="fixlbl"></div>
+  <div id="objwrap"><div id="obj"></div><div id="objsub"></div></div>
+  <div id="tr"><div id="tod"></div><div id="fps"></div><div id="hflag"></div></div>
+  <div id="radio"></div>
+  <div id="cam"><canvas id="camcv" width="120" height="68"></canvas><div id="camlbl"></div></div>
+  <div id="vitals"><div id="stance"></div><div class="bar"><i id="hpfill"></i></div><div class="bar"><i id="stfill"></i></div></div>
+  <div id="wpn"><div id="wname"></div><div id="ammo"></div><div id="nades"></div><div id="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div></div>
+  <div id="psy"><div class="cd" id="rv">PSIONIC ASSETS [X]<div class="bar"><i id="rvfill"></i></div></div><div class="cd" id="sn" style="display:none"><div class="bar"><i id="snfill"></i></div></div></div>
+  <div id="cross"></div><div id="hit">+</div>
+  <div id="ret"><div id="dis"><div class="bar"><i id="disfill"></i></div><div id="distxt"></div></div></div>
+  <div id="rad"><div class="rl2">RAD-7 · DOSE RATE</div><div id="radv">0.10</div><div class="bar"><i id="radfill"></i></div><div id="raddir"></div></div>
+  <div id="prompt"></div><div id="psimark"><div id="psilbl"></div></div><div id="head"></div>
+  <div id="scope"></div>
+  <div id="mapwrap"><canvas id="map" width="900" height="900"></canvas></div>
+</div>
+
+<style>
+#touch{position:fixed;inset:0;z-index:12;display:none;pointer-events:none}
+#touch button{position:absolute;pointer-events:auto;border-radius:50%;padding:0;font:600 12px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1em;color:var(--ink);background:rgba(8,12,14,.42);border:1px solid rgba(232,226,207,.28);-webkit-tap-highlight-color:transparent}
+#touch button:active{background:rgba(232,226,207,.28)}
+/* right thumb: fire under the thumb, aim beside it, jump above, reload between; USE only appears when there is something to use */
+#touch .fire{right:max(16px,env(safe-area-inset-right));bottom:30px;width:86px;height:86px;font-size:14px;background:rgba(120,30,20,.38);border-color:rgba(255,120,90,.5)}
+#touch .aim{right:calc(max(16px,env(safe-area-inset-right)) + 98px);bottom:22px;width:62px;height:62px}
+#touch .jump{right:calc(max(16px,env(safe-area-inset-right)) + 6px);bottom:128px;width:56px;height:56px}
+#touch .rld{right:calc(max(16px,env(safe-area-inset-right)) + 86px);bottom:98px;width:52px;height:52px}
+#touch .use{right:calc(max(16px,env(safe-area-inset-right)) + 74px);bottom:166px;width:64px;height:64px;display:none;background:rgba(150,110,20,.45);border-color:rgba(255,200,80,.7);font-size:13px}
+/* left edge: the psionic assets call and one button that opens everything else */
+#touch .psi{left:max(12px,env(safe-area-inset-left));top:38%;width:58px;height:58px;border-color:rgba(176,140,255,.7);color:#d9c8ff}
+#touch .more{left:max(12px,env(safe-area-inset-left));top:calc(38% + 68px);width:46px;height:46px;font-size:16px;letter-spacing:.05em}
+#tray{position:absolute;left:calc(max(12px,env(safe-area-inset-left)) + 70px);top:calc(38% - 6px);display:none;grid-template-columns:repeat(4,74px);gap:8px;padding:10px;background:rgba(4,8,10,.72);border:1px solid var(--line);border-radius:10px;pointer-events:auto}
+#tray.open{display:grid}
+#touch #tray button{position:static;width:74px;height:46px;border-radius:8px;font-size:12px}
+#stick{position:absolute;display:none;width:100px;height:100px;border:1px solid var(--line);border-radius:50%}#knob{position:absolute;left:30px;top:30px;width:40px;height:40px;border-radius:50%;background:rgba(232,226,207,.4)}
+/* phone HUD: nothing sits under either thumb */
+body.touch #psy{display:none}
+body.touch #wpn{top:calc(8px + env(safe-area-inset-top));bottom:auto;right:max(10px,env(safe-area-inset-right));pointer-events:auto;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:rgba(4,8,10,.45);z-index:13}
+body.touch #wname{font-size:13px}body.touch #ammo{font-size:18px}body.touch #slots,body.touch #nades{display:none}
+body.touch #wpn:after{content:"TAP TO SWITCH";display:block;font:9px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.12em}
+body.touch #tr{top:auto;bottom:6px;right:50%;transform:translateX(50%);text-align:center;opacity:.6}
+body.touch #vitals{left:max(10px,env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));bottom:auto;width:120px}
+body.touch #compass{width:min(420px,56vw)}
+body.touch #radio{left:max(10px,env(safe-area-inset-left));top:58px;width:auto;max-width:30vw;font-size:12px}
+body.touch #objwrap{top:64px;max-width:36vw}body.touch #obj{font-size:15px;letter-spacing:.18em}body.touch #objsub{font-size:10px}body.touch #fixlbl{top:48px;font-size:10px}
+body.touch #prompt{bottom:auto;top:30%}
+</style>
+<div id="touch"><div id="stick"><div id="knob"></div></div>
+  <button data-act="fire" class="fire">FIRE</button><button data-act="ads" class="aim">AIM</button><button data-act="jump" class="jump">JUMP</button><button data-act="reload" class="rld">RLD</button><button data-act="interact" class="use" id="tuse">USE</button>
+  <button data-act="ping" class="psi" id="tpsi">PSI</button><button data-act="more" class="more" id="tmore">•••</button>
+  <div id="tray"><button data-act="map">MAP</button><button data-act="crouch">CROUCH</button><button data-act="light">LIGHT</button><button data-act="nv">NVG</button><button data-act="frag" id="tfrag">FRAG</button><button data-act="flash" id="tflash">FLASH</button><button data-act="pulse">PULSE</button><button data-act="menu">MENU</button></div>
+</div>
+
+<style>
+#menu,#debrief{z-index:40;touch-action:auto}
+#menu{position:fixed;inset:0;display:none;align-items:stretch;background:rgba(6,8,6,.82);backdrop-filter:blur(6px)}
+#menu nav{width:210px;padding:26px 14px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:6px}#menu nav h2{margin:0 0 14px;font-size:26px;line-height:1;text-transform:uppercase}
+#menu .body{flex:1;overflow:auto;padding:22px 28px;-webkit-user-select:text;user-select:text}
+.tab{display:none;max-width:860px;font-size:17px;line-height:1.35}.tab h3{font:13px "Share Tech Mono",monospace;color:var(--amber);letter-spacing:.18em;margin:20px 0 8px;text-transform:uppercase}
+.srow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid rgba(232,226,207,.08)}.opts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}.opts button{padding:3px 9px;font-size:13px}
+.note{color:var(--dim);font-size:15px}.tab li{margin-bottom:3px}.tab table{border-collapse:collapse;width:100%}.tab td{padding:3px 10px 3px 0;border-bottom:1px solid rgba(232,226,207,.08);vertical-align:top}.tab td:first-child{font-family:"Share Tech Mono",monospace;font-size:13px;color:var(--amber);white-space:nowrap}
+#debrief{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:none;width:min(560px,92vw);background:rgba(8,10,8,.94);border:1px solid var(--line);padding:24px 28px}
+#debrief h2{margin:0;font-size:34px;letter-spacing:.06em}#debrief .sub{color:var(--amber);font:13px "Share Tech Mono",monospace;margin:2px 0 14px}#debrief table{width:100%;font-size:18px;border-collapse:collapse}#debrief td{padding:4px 0;border-bottom:1px solid rgba(232,226,207,.1)}#debrief td:last-child{text-align:right;font-family:"Share Tech Mono",monospace}
+@media (max-width:700px){#menu{flex-direction:column}#menu nav{width:auto;flex-direction:row;flex-wrap:wrap;padding:10px;border-right:0;border-bottom:1px solid var(--line)}#menu nav h2{display:none}#radio{font-size:14px;top:64px}#psy{bottom:4px}.cd{width:84px}}
+</style>
+<div id="menu">
+  <nav><h2>Blue Berets<br>Crash Recovery</h2><button data-tab="resume">Resume</button><button data-tab="settings">Settings</button><button data-tab="controls">Key bindings</button><button data-tab="debug">Debug menu</button><button data-tab="readme">Readme</button><button data-tab="exit" id="exitBtn" style="margin-top:auto">Exit to main menu</button></nav>
+  <div class="body">
+    <div class="tab" id="tab-main"><h3>Paused</h3><p>Sortie on hold. Settings covers graphics, audio, controls and accessibility. The debug menu (F1 or `) spawns craft and crash sites, sets time and weather, teleports, and fires the horror events on demand.</p></div>
+    <div class="tab" id="tab-settings"></div><div class="tab" id="tab-controls"></div><div class="tab" id="tab-debug"></div>
+    <div class="tab" id="tab-readme">
+      <h3>Launch</h3>
+      <p>This build runs in a desktop browser with WebGL2 (Chrome or Edge recommended). The main menu is a view from the mezzanine of the Skywatch command center at South Pole Station, IceCube Neutrino Observatory: click a hotspot on the main wall screen (US desert, Antarctica, Amazon, Siberia) or use the deploy console at the bottom, pick a contact type and graphics preset, press Deploy, then click the view to capture the mouse. If the mouse will not capture inside an embedded frame, open the page in its own tab. A phone gets on-screen sticks and buttons and the Low preset.</p>
+      <h3>Controls</h3>
+      <table>
+        <tr><td>W A S D · Mouse</td><td>Move · look</td></tr><tr><td>Shift · Space · C · Z</td><td>Sprint · jump / vault low cover (hold into it) / handbrake · crouch · prone</td></tr>
+        <tr><td>Q · E</td><td>Lean left · right</td></tr><tr><td>LMB · RMB · R · Wheel</td><td>Fire · aim down sights · reload · cycle weapons</td></tr>
+        <tr><td>1 2 3 4</td><td>Carbine · marksman rifle · sidearm · knife</td></tr><tr><td>5 · 6 · T</td><td>Directed-energy emitter (hold on the craft) · laser designator (paint 3 s for an off-map strike) · call the pulse-array truck burst</td></tr><tr><td>7</td><td>Radiation survey meter: recoverable items are hot. The reading and click rate climb as you point at and close on one; the readout says which way is stronger</td></tr>
+        <tr><td>G · B</td><td>Frag · flashbang (stuns occupants so they can be restrained)</td></tr><tr><td>F</td><td>Interact: enter / exit / flip vehicle, open the bunker door, place a breaching charge on the hatch, tag key debris, pick up debris, restrain occupant, talk to teammate</td></tr>
+        <tr><td>X</td><td>Ask the psionic assets for an update (12 s cooldown). They answer by voice: where the craft is, what its occupants intend, who is still alive, where the next piece worth taking lies. The last bearing they gave stays on the compass.</td></tr><tr><td>N · L · M</td><td>Night vision · flashlight · map</td></tr><tr><td>Esc / P · F1 / `</td><td>Pause menu · debug menu</td></tr>
+      </table>
+      <h3>The loop</h3>
+      <p>Intercept → Bring it down → Secure the site → Recover debris → Extract. Take the 4x4 down the ridge road toward the lakebed, ask the psionic assets (X) for a bearing, hold the emitter on the craft until its systems fail, follow the predicted-impact cone on the map, clear or restrain the occupants, tag the amber-marked items, then run for the green LZ.</p>
+      <h3>Debug menu</h3>
+      <p>Spawn any species' craft, drop any species' crash site 260 m in front of you, disable the craft instantly, bring it overhead, set time of day and time speed, set weather, teleport to every landmark, the crash site or the LZ, toggle god mode and horror events, fire each scripted scare and each final event, and skip mission phases.</p>
+      <h3>Combat rule</h3>
+      <p>No craft or occupant can damage, stun or attack anyone until the craft has hit the ground. One flag per craft, <span class="mono">crashed</span>, is set at its first terrain impact, and every alien damage path, projectile, hostile ability and occupant AI checks it. The Reptilian craft no longer fires; it makes low passes instead. The top-right <span class="mono">hostile_enabled</span> readout shows the flag, and the debug menu runs a 16-case automated test (four species, day and night, clear and dust storm, with and without rifle fire).</p>
+      <h3>Sound credits</h3>
+      <ul>
+        <li>Gunfire, reloads, shell casings and explosions: edited clips from the VS-ModernArsenal project by jeffreyhockema (content licensed CC BY-SA 4.0), made from public-domain (CC0) recordings: The Free Firearm Sound Library by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney; "Assault Rifle Reload" by Kodack; "Gun Cocking Sound" by ricexzeeb; "1911 Reload" by nioczkus; "Pistol slide release" by ngphil22; shell-drop foley by Nox_Sound; explosions by unfa, Joth, FlashTrauma and NenadSimic; bangs by rubberduck. Re-encoded to MP3 for this build.</li>
+        <li>Diesel engine loops: cut by the rev-it project (fulibacsi) from CC0 Freesound recordings of a Mack semi by kyles and a Ford LTL 9000 by YellowJacketStudios; second idle from a CC0 recording by AugustSandberg.</li>
+        <li>Radio voices: generated with the Piper en_GB-vctk-medium voice model, trained on the CSTR VCTK Corpus (University of Edinburgh, CC BY 4.0), then band-limited, compressed and saturated as a radio chain.</li>
+      </ul>
+      <h3>Assumptions</h3>
+      <ul>
+        <li>Engine: a self-contained WebGL2 build (three.js r160) so it launches from a link with nothing to install. All geometry, materials and animation are generated in code, with no imported art or mocap. Ambience, craft sounds and music are synthesized; guns, explosions, the truck engine and radio voices come from a recorded sample pack (see Sound credits).</li>
+        <li>The player is "Six"; teammates are Actual (lead), Oracle (the voice of the off-site psionic assets), Hammer (weapons / pulse truck), Bravo-1 to 3 (assault) and Salvage (recovery).</li>
+        <li>Four maps share one layout (ridge FOB, flat crash zone, road stop, gorge, radar site) re-dressed per hotspot: Southwest US desert, Antarctic plateau (blue ice, nunataks, aurora, whiteouts), Brazilian Amazon (tepui, canopy, rain) and Siberian tundra (frozen lake, larch, blizzards). Switching maps from the main menu rebuilds the world.</li>
+        <li>All four species are playable through the whole loop, not just Greys. Each has its own craft, flight pattern, death, crash dressing, debris and occupant behavior.</li>
+        <li>Teammates ride invisibly when you drive and "dismount on your six" if you outrun them by more than 240 m on foot.</li>
+        <li>Occupants are resolved when dead, restrained, burrowed away or fused to the hull. No occupant leaves the hull until the hatch is breached: place the charge, get clear, and it blows after five seconds.</li>
+        <li>Default start is golden hour at 40x time, so night arrives within a few minutes; a full day takes 36 minutes.</li>
+        <li>Extraction is reaching the LZ on foot or by vehicle; no helicopter is modelled.</li>
+        <li>Radio voices are a generated stand-in voice pack run through a radio chain; they mark the lines that still need real recordings. A line with no clip falls back to the device's built-in speech voice. Voices can be switched off; subtitles always show.</li>
+        <li>Horror events are drawn at random each sortie (3 to 5 of 7 scares, 1 of 3 final events) and can be disabled under Accessibility.</li>
+      </ul>
+      <h3>Known gaps against the two briefs</h3>
+      <ul>
+        <li>Visual bar: stylised procedural models with PBR lighting, not GTA IV-era asset density. There are no scanned or sculpted assets and no skinned character meshes; soldiers are articulated rounded parts, and the four alien species (greys, mantis insectoids, classical nordics, clawed reptilians) are detailed multi-part procedural bodies built from rigid segments.</li>
+        <li>The new maps reuse the desert's landmark layout and structures with new terrain shaping, palettes, vegetation, weather, sky and sound; they do not have unique buildings or water.</li>
+        <li>Lighting: no ray-traced or baked global illumination (a warm bounce fill light stands in), no true volumetric fog or light shafts (fog, particles and bloom approximate them), no screen-space ambient occlusion or contact shadows, and no lens flares or motion blur.</li>
+        <li>Terrain: one 8 m height grid with detail texture and bump. No tessellation, parallax, LOD streaming or impostors. Sand deforms under crashing craft and frag grenades only, not under boots or tyres.</li>
+        <li>Performance on an RTX 4080 was not measured; the build was verified in a software-rendered headless browser only.</li>
+        <li>Animation is procedural: no reload hand animation, inspect animation, cover entry / exit or turn-in-place sets. Ragdoll-to-animation blending is a simple pose blend on get-up.</li>
+        <li>Wreck interiors are not walkable; breaching the hatch reveals a fused occupant and releases survivors.</li>
+        <li>Vault works on low colliders (barriers, pumps, fences); there are no stairs and you cannot stand on roofs.</li>
+        <li>Destruction covers fences, the shed, gas pumps and the canopy; walls of the station and bunkers are solid.</li>
+        <li>AI has no pathfinding; teammates and occupants steer directly and slide around obstacles.</li>
+        <li>Controller support is not implemented. Touch controls are basic.</li>
+        <li>Radio voices are generated stand-ins from an open neural voice model, not recorded actors. Ambience, craft signatures, music and the downing weapons are still synthesized in code.</li>
+        <li>Depth of field is a radial blur, not a true depth-based one.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+<div id="debrief"></div>
+<script type="importmap">{"imports":{"three":"__THREE__","three/addons/":"__ADDONS__"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+__JS__
+</script>
+</body>
+</html>
