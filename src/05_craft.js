@@ -195,22 +195,22 @@ function buildHatch(c, w) {
   const g = new THREE.Group(); g.position.copy(pt); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, up.clone(), n)); const sc = c.species === 'grey' ? 0.82 : c.species === 'nordic' ? 1.05 : 0.95; g.scale.setScalar(sc); scene.add(g); c.g.attach(g);
   const skin = hm.clone(); skin.side = THREE.FrontSide; skin.color.multiplyScalar(0.8); const frameM = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.85, roughness: 0.35 }), inner = new THREE.MeshStandardMaterial({ color: 0x030304, roughness: 0.9, emissive: S.light, emissiveIntensity: 0 }), glyph = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5 });
   const pc = (geo, m, x, y, z, par = g) => { const ms = new THREE.Mesh(geo, m); ms.position.set(x, y, z); ms.castShadow = true; par.add(ms); return ms; };
-  pc(RB(1.3, 1.8, 0.5, 0.05), inner, 0, 0, -0.29);                                                                                         // the opening: a dark throat sunk into the hull
-  pc(RB(1.42, 0.1, 0.12, 0.03), frameM, 0, 0.9, 0); pc(RB(1.42, 0.1, 0.12, 0.03), frameM, 0, -0.9, 0); for (const sx of [-1, 1]) pc(RB(0.1, 1.9, 0.12, 0.03), frameM, sx * 0.66, 0, 0); // coaming
-  for (const [x, y] of [[-0.66, 0.9], [0.66, 0.9], [-0.66, -0.9], [0.66, -0.9]]) pc(new THREE.SphereGeometry(0.075, 12, 8), frameM, x, y, 0.03);            // corner bosses
+  // No doorway: the hull is left as it is. The charge goes straight onto the skin at this spot; all that marks it is a hairline
+  // seam. When it blows, what is left is a torn, blackened hole with the plating peeled outward.
+  pc(new THREE.TorusGeometry(0.62, 0.006, 6, 40), frameM, 0, 0, 0.004).scale.set(1, 1.25, 1);
   const door = new THREE.Group(); g.add(door);
-  pc(RB(1.2, 1.68, 0.08, 0.05), skin, 0, 0, 0.0, door); for (const y of [-0.5, 0.5]) pc(RB(1.04, 0.045, 0.03, 0.01), frameM, 0, y, 0.05, door);              // door skin and seam bars
-  for (const y of [-0.55, 0, 0.55]) pc(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 10), frameM, -0.6, y, 0.05, door);                                      // hinge barrels
-  pc(new THREE.TorusGeometry(0.13, 0.02, 8, 24), frameM, 0.28, 0, 0.07, door); pc(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 10).rotateX(Math.PI / 2), frameM, 0.28, 0, 0.06, door); // latch ring
-  pc(RB(0.05, 0.95, 0.012, 0.005), glyph, 0.5, 0, 0.046, door); for (let k = 0; k < 5; k++) pc(RB(0.11, 0.03, 0.012, 0.004), glyph, 0.4, -0.36 + k * 0.18, 0.046, door); // a strip of markings that still holds a little power
+  const breach = new THREE.Group(); breach.visible = false; g.add(breach); { const rr = mulberry(31), shp = new THREE.Shape(), N2 = 22, rad = k => (0.62 + 0.16 * rr()) * (k % 2 ? 0.86 : 1.06);
+    for (let k = 0; k < N2; k++) { const a = k / N2 * TAU, r0 = rad(k); k ? shp.lineTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2) : shp.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2); } pc(new THREE.ShapeGeometry(shp), inner, 0, 0, 0.012, breach);
+    const sc2 = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.5, 28), new THREE.MeshBasicMaterial({ map: scorchMap(), color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false })); sc2.position.z = 0.008; sc2.scale.y = 1.15; breach.add(sc2);
+    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + rr() * 0.4, pet = pc(new THREE.ConeGeometry(0.16 + rr() * 0.1, 0.4 + rr() * 0.3, 3).scale(1, 1, 0.12), skin, Math.cos(a) * 0.72, Math.sin(a) * 0.86, 0.08, breach); pet.rotation.z = a - Math.PI / 2; pet.rotateX(-0.7 - rr() * 0.6); } }
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 24 && made < 4; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + 14, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = 30; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(4, 7), size: rand(0.3, 0.55), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
-  w.hatchG = g; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
+  w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
 }
 // breaching charge: placed by hand on the door, five seconds on the fuse, then the door goes in and the occupants come out
 function placeCharge(w) {
-  if (w.charge || w.hatch) return; const pack = new THREE.Group(); w.hatchDoor.add(pack); pack.position.set(0.05, -0.12, 0.06);
+  if (w.charge || w.hatch) return; const pack = new THREE.Group(); w.hatchDoor.add(pack); pack.position.set(0, 0, 0.01);
   const add = (geo, m, x, y, z) => { const ms = new THREE.Mesh(geo, m); ms.position.set(x, y, z); pack.add(ms); return ms; }, od = mat(0x4b5238, { roughness: 0.9 }), tape = mat(0x1a1a1a, { roughness: 0.8 });
   add(RB(0.34, 0.2, 0.07, 0.02), od, 0, 0, 0.03); add(RB(0.36, 0.035, 0.075, 0.005), tape, 0, 0.05, 0.03); add(RB(0.36, 0.035, 0.075, 0.005), tape, 0, -0.05, 0.03); add(RB(0.09, 0.06, 0.03, 0.01), tape, 0.1, 0, 0.075);
   const led = add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshStandardMaterial({ color: 0x200000, emissive: 0xff2010, emissiveIntensity: 2 }), 0.1, 0.02, 0.092);
@@ -221,10 +221,10 @@ function updateBreach(w, dt) {
   const ch = w.charge; if (!ch || ch.done) return; ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
   if (ch.tick <= 0) { ch.tick = ch.t < 1.5 ? 0.25 : 1; sfxNoise(0.012, 2400, 0.05, 'bandpass', 0, 3); }                                      // a dry tick from the timer, no tone
   if (ch.t > 0) return; ch.done = true; const p = w.hatchP, n = w.hatchN, dist = p.distanceTo(P.pos), c = G.craft;
-  w.hatchDoor.visible = false; w.hatch = true;
+  w.hatchDoor.visible = false; if (w.hatchBreach) w.hatchBreach.visible = true; w.hatch = true;
   fxFlash(p, 0xffd9a0, 5e5, 0.3, 500); fxSparks(p, 70, 24, [1, 0.8, 0.5], 1.4); fxDust(p, 34, 1.5, 12, 7, undefined, 0.7, 5); addEmitter({ type: 'smoke', pos: p.clone(), rate: 9, size: 1.6, t: 5, long: 1 });
   for (let i = 0; i < 26; i++) PA.emit(p.x, p.y, p.z, n.x * rand(4, 16) + rand(-5, 5), rand(1, 9), n.z * rand(4, 16) + rand(-5, 5), rand(0.5, 1.3), 0.35, 0.05, 1.6, 1.1, 0.5, 1, 0.4, 9.8);
-  sfxBoom(dist, 1.25); shakeAt(p, 3.5); const door = makeDebris(w.species, p, v3(n.x * 5 + rand(-1, 1), 4.5, n.z * 5 + rand(-1, 1)), 1.0); for (let i = 0; i < 4; i++) makeDebris(w.species, p, v3(n.x * rand(4, 9) + rand(-3, 3), rand(3, 7), n.z * rand(4, 9) + rand(-3, 3)), rand(0.15, 0.35));
+  sfxBoom(dist, 1.25); shakeAt(p, 3.5); for (let i = 0; i < 7; i++) makeDebris(w.species, p, v3(n.x * rand(4, 9) + rand(-3, 3), rand(3, 7), n.z * rand(4, 9) + rand(-3, 3)), rand(0.15, 0.35));
   if (dist < 6.5 && !P.dead) { hurtPlayer(60 * (1 - dist / 6.5), 'blast'); concussion(clamp(1 - dist / 8, 0, 0.8)); }                           // stand clear means stand clear
   releaseOccupants(w, true); w.lightOn = Math.max(w.lightOn, 0.3);
   if (!w.fused && w.species !== 'nordic') { const f = new Char(w.species, p.x, p.z, { pose: 'fused', static: true }); T3.set(-n.x, 0, -n.z).normalize(); f.pos.addScaledVector(T3, 1.5); f.yaw = yawTo(-T3.x, -T3.z); f.hp = 1; w.fused = f; G.aliens.push(f); setTimeout(() => { if (G.wreck === w) radio('a1', pick(['Hatch is open. There\'s one still in the seat. It\'s… part of the seat.', 'Oh, God. It\'s grown into the wall.'])); }, 2500); }
@@ -499,10 +499,15 @@ class Vehicle {
 function enterVehicle(v) { P.veh = v; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
 function exitVehicle() { const v = P.veh; if (!v) return; T1.set(-2.2, 0, 0).applyQuaternion(v.quat); P.pos.set(v.pos.x + T1.x, 0, v.pos.z + T1.z); P.pos.y = heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0); T2.set(0, 0, -1).applyQuaternion(v.quat); P.yaw = yawTo(T2.x, T2.z) + P.vyaw; P.pitch = 0; P.veh = null; camera.fov = 75; camera.updateProjectionMatrix(); sfxNoise(0.12, 600, 0.25, 'bandpass'); sfxNoise(0.07, 280, 0.45, 'lowpass', 0.3); sfxTone(45, 18, 0.5, 0.2, 'sawtooth'); onExitVehicle(v); }
 function driveCamera(dt) {
-  const v = P.veh, ta = touchAxis(); T1.copy(v.seat).applyQuaternion(v.quat); P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.02;
-  if (Math.abs(mouse.dx) < 0.5) P.vyaw = lerp(P.vyaw, 0, Math.min(1, dt * 1.6 * clamp(v.vel.length() / 3, 0, 1)));
-  camera.position.copy(v.pos).add(T1); TQ.setFromEuler(new THREE.Euler(P.pitch + rand(-sh, sh), P.vyaw + rand(-sh, sh), 0, 'YXZ')); camera.quaternion.copy(v.quat).multiply(TQ);
-  if (Math.abs(camera.fov - 78) > 0.1) { camera.fov = 78; camera.updateProjectionMatrix(); }
+  // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
+  // mouse and drifts back behind the truck when left alone; it never goes under the ground
+  const v = P.veh, ta = touchAxis(), big = v.type === 'pulse', back = big ? 9.5 : 7.2, high = big ? 4.2 : 3.0; P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.05;
+  T2.set(0, 0, -1).applyQuaternion(v.quat); const hy = yawTo(T2.x, T2.z); if (P.camYaw === undefined || P.camVeh !== v) { P.camYaw = hy; P.camVeh = v; camera.position.copy(v.pos).add(T1.set(Math.sin(hy) * back, high, Math.cos(hy) * back)); }
+  let dy = hy - P.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.camYaw += dy * (1 - Math.exp(-dt * 3.2));
+  if (Math.abs(mouse.dx) < 0.5) P.vyaw = lerp(P.vyaw, 0, Math.min(1, dt * 1.2 * clamp(v.vel.length() / 3, 0, 1))); P.vyaw = clamp(P.vyaw, -2.6, 2.6); P.pitch = clamp(P.pitch, -0.5, 0.45);
+  const ya = P.camYaw + P.vyaw, ph = 0.36 - P.pitch, tx = v.pos.x + Math.sin(ya) * Math.cos(ph) * back, tz = v.pos.z + Math.cos(ya) * Math.cos(ph) * back; let ty = v.pos.y + 0.9 + Math.sin(ph) * back; ty = Math.max(ty, heightAt(tx, tz) + 0.7);
+  camera.position.lerp(T1.set(tx, ty, tz), 1 - Math.exp(-dt * 9)); camera.position.x += rand(-sh, sh); camera.position.y += rand(-sh, sh); T3.copy(v.pos).addScaledVector(T2, 3.5); T3.y += 1.3; camera.lookAt(T3);
+  if (Math.abs(camera.fov - 70) > 0.1) { camera.fov = 70; camera.updateProjectionMatrix(); }
   v.input = { t: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s: (keys.left ? 1 : 0) - (keys.right ? 1 : 0) - ta.x, hb: !!keys.jump };
   truckAudio(true, v, v.input, v.type === 'pulse');
 }

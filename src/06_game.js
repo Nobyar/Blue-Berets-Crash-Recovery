@@ -60,11 +60,16 @@ function updateTeam(dt) {
 // ---------- aliens ----------
 function alertAliens(p, r) { for (const a of G.aliens) if (a.state === 'alive' && a.pos.distanceTo(p) < r) a.alert = 12; }
 function spawnOccupants(w) {
+  // Some of the crew are already out when the team arrives: thrown clear, or crawled out and holding near the hull. The rest stay
+  // inside until the charge goes off. Whoever is outside stands on the side away from the breach point so the blast is the reveal.
   const sp = w.species, mk = (beh, o = {}) => { const c = new Char(sp, w.pos.x + rand(-2, 2), w.pos.z + rand(-2, 2), { beh, hidden: true, inside: true, hostile: false, t: 0, ...o }); G.aliens.push(c); return c; };
-  if (sp === 'grey') { mk('stare', { hostile: true }); mk('flee'); const d = mk('playdead', { inside: false, hidden: false }); const a = rand(TAU); d.pos.set(w.pos.x + Math.cos(a) * (w.R + 5), 0, w.pos.z + Math.sin(a) * (w.R + 5)); d.pos.y = heightAt(d.pos.x, d.pos.z); poseChar(d, d.pts); ragdoll(d, v3(Math.cos(a) * 4, 3, Math.sin(a) * 4)); d.playDead = true; d.downT = 1e9; }
-  else if (sp === 'insectoid') for (let i = 0; i < 6; i++) mk('swarm', { hostile: true, delay: i * rand(0.5, 1.4), life: rand(16, 30) });
-  else if (sp === 'reptilian') { for (let i = 0; i < 2; i++) mk('stalk', { hostile: true, delay: i * 4 }); const d = mk('playdead', { inside: false, hidden: false, hostile: false }); d.pos.x += w.R + 4; d.pos.y = heightAt(d.pos.x, d.pos.z); poseChar(d, d.pts); ragdoll(d, v3(3, 2, 0)); d.playDead = true; d.downT = 1e9; }
-  else for (let i = 0; i < 3; i++) mk('plead');
+  const base = Math.atan2(P.pos.z - w.pos.z, P.pos.x - w.pos.x); let slot = 0;
+  const out = (beh, o = {}) => { const c = mk(beh, { inside: false, hidden: false, ...o }), a = base + Math.PI + (slot % 2 ? 1 : -1) * (0.5 + 0.55 * (slot >> 1)) + rand(-0.15, 0.15), d = w.R + rand(2.5, 6); slot++; c.pos.set(clamp(w.pos.x + Math.cos(a) * d, -EDGE, EDGE), 0, clamp(w.pos.z + Math.sin(a) * d, -EDGE, EDGE)); c.pos.y = heightAt(c.pos.x, c.pos.z); c.yaw = yawTo(P.pos.x - c.pos.x, P.pos.z - c.pos.z); poseChar(c, c.pts); return c; };
+  const down = (d, a) => { d.pos.set(w.pos.x + Math.cos(a) * (w.R + 5), 0, w.pos.z + Math.sin(a) * (w.R + 5)); d.pos.y = heightAt(d.pos.x, d.pos.z); poseChar(d, d.pts); ragdoll(d, v3(Math.cos(a) * 4, 3, Math.sin(a) * 4)); d.playDead = true; d.downT = 1e9; };
+  if (sp === 'grey') { out('stare', { hostile: true }); mk('stare', { hostile: true, delay: 1.5 }); mk('flee'); down(mk('playdead', { inside: false, hidden: false }), rand(TAU)); }
+  else if (sp === 'insectoid') { for (let i = 0; i < 2; i++) out('swarm', { hostile: true, life: rand(20, 34) }); for (let i = 0; i < 4; i++) mk('swarm', { hostile: true, delay: i * rand(0.5, 1.4), life: rand(16, 30) }); }
+  else if (sp === 'reptilian') { out('stalk', { hostile: true }); mk('stalk', { hostile: true, delay: 1 }); down(mk('playdead', { inside: false, hidden: false, hostile: false }), base + Math.PI / 2); }
+  else { out('plead'); for (let i = 0; i < 2; i++) mk('plead', { delay: i * 1.5 }); }
 }
 function releaseOccupants(w, all) { for (const a of G.aliens) if (a.inside && (all || a.hostile || a.beh === 'flee')) { a.inside = false; a.releaseT = Math.max(0.05, a.delay || 0); } if (!w.released) { w.released = true; sfxCreak(); } }
 function alienShoot(a, tgtPos, dmg, col, speed, size) { if (!hostileGate('projectile_spawn')) return; const o = a.pts[8].clone(), dir = T3.copy(tgtPos).sub(o).normalize(); dir.x += rand(-0.03, 0.03); dir.y += rand(-0.02, 0.02); dir.z += rand(-0.03, 0.03); G.bullets.push({ p: o, v: dir.normalize().multiplyScalar(speed), life: 4, dmg, owner: 'alien', bolt: true, col, size, o: o.clone() }); sfxTone(900, 200, 0.18, 0.25 / (1 + o.distanceTo(camera.position) / 40), 'sawtooth'); }
