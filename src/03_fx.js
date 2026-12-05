@@ -135,7 +135,7 @@ function initAudio() {
   const comp = c.createDynamicsCompressor(); AU.muffle.connect(comp); comp.connect(AU.master); AU.master.connect(c.destination); AU.out = AU.muffle;
   const len = c.sampleRate * 2, nb = c.createBuffer(1, len, c.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; AU.noise = nb;
   const loopNoise = (type, f, q) => { const s = c.createBufferSource(); s.buffer = nb; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(AU.out); s.start(); return { f: fl, g }; };
-  AU.wind = loopNoise('bandpass', 380, 0.6); AU.windHi = loopNoise('bandpass', 1900, 1.2); AU.static = loopNoise('highpass', 2500, 0.5); AU.rumble = loopNoise('lowpass', 55, 0.8);
+  AU.wind = loopNoise('bandpass', 380, 0.6); AU.windHi = loopNoise('bandpass', 1900, 1.2); AU.rumble = loopNoise('lowpass', 55, 0.8);
   const osc = (type, f, dest, g0 = 0) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; const g = c.createGain(); g.gain.value = g0; o.connect(g); g.connect(dest || AU.out); o.start(); return { o, g }; };
   AU.osc = osc;
   // ambience beds: all filtered noise, no tonal carriers (the old gated sine "insect" layer read as a beep and is gone)
@@ -144,7 +144,6 @@ function initAudio() {
   const bed = (buf, chain) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; let n = s; const fs = chain.map(([type, f, q]) => { const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; n.connect(fl); n = fl; return fl; }); const g = c.createGain(); g.gain.value = 0; n.connect(g); g.connect(AU.amb); s.start(0, Math.random() * buf.duration); return { f: fs[0], g }; };
   AU.fireBed = bed(bb, [['bandpass', 420, 0.5]]); AU.fireBed2 = bed(nb, [['bandpass', 2600, 0.8]]); AU.windLo = bed(bb, [['lowpass', 240, 0.5]]); AU.whistle = bed(nb, [['bandpass', 800, 14]]);
   AU.leaf = bed(nb, [['highpass', 2600, 0.5], ['lowpass', 9000, 0.5]]); AU.rain = bed(nb, [['bandpass', 2600, 0.35]]); AU.rainLo = bed(bb, [['lowpass', 520, 0.6]]);
-  AU.wash = bed(nb, [['bandpass', 5600, 3.5]]); { const l = c.createOscillator(); l.type = 'sine'; l.frequency.value = 41; const lg = c.createGain(); lg.gain.value = 0; l.connect(lg); lg.connect(AU.wash.g.gain); l.start(); AU.washL = lg; }
   // psionic layer
   AU.psiBus = c.createGain(); AU.psiBus.gain.value = 0; const pf = c.createBiquadFilter(); pf.type = 'lowpass'; pf.frequency.value = 300; AU.psiBus.connect(pf); pf.connect(AU.out); AU.psiF = pf; AU.psi1 = osc('sawtooth', 49, AU.psiBus, 0.5); AU.psi2 = osc('sawtooth', 52.3, AU.psiBus, 0.5); AU.psi3 = osc('sine', 911, AU.psiBus, 0.05);
   // music: sparse drone + pulse
@@ -157,7 +156,7 @@ function initAudio() {
     const lfo = c.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 3; const ld = c.createGain(); ld.gain.value = 0.2; lfo.connect(ld); ld.connect(am.gain); lfo.start();
     AU.dew = { bus, lfo, lp, src, was: 0 }; } AU.ring = osc('sine', 5200, AU.master, 0);
   AU.craftBus = c.createGain(); AU.craftBus.gain.value = 0; AU.craftPan = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); AU.craftBus.connect(AU.craftPan); AU.craftPan.connect(AU.out); AU.craftV = [];
-  AU.intensity = 0; AU.pulseT = 0; AU.next = { coyote: 20, tick: 1, creak: 5, chitter: 12, amb: 6 }; initSampleAudio();
+  AU.intensity = 0; AU.pulseT = 0; AU.next = { coyote: 20, tick: 1, creak: 5, chitter: 12, amb: 6 }; AU.gust = { v: 0, t: 0, a: 0, r: 1, h: 0, f: 1, next: rand(4, 10) }; initSampleAudio();
 }
 function setCraftVoice(species) {
   if (!AU.on) return; for (const v of AU.craftV) { try { v.o.stop(); } catch (e) { } } AU.craftV = []; if (!species) return;
@@ -310,25 +309,32 @@ function say(text, role = 'lead', whisper = false) {
     speechSynthesis.speak(u);
   } catch (e) { }
 }
+// gusts per map: seconds between gusts [min, max] in calm weather, and peak strength (0..1, same scale as the old steady wind)
+const GUSTS = { desert: { gap: [16, 40], amp: 0.28 }, ice: { gap: [7, 18], amp: 0.75 }, tundra: { gap: [10, 26], amp: 0.5 }, jungle: { gap: [30, 70], amp: 0.15 } };
 function updateAudio(dt, st) {
   if (!AU.on) return; AU.zone = st.zone; const c = AU.ctx, t = c.currentTime, set = (p, v, k = 0.15) => p.setTargetAtTime(v, t, k);
   AU.duck = lerp(AU.duck, t < AU.voUntil ? 1 : 0, t < AU.voUntil ? 0.3 : 0.08); const dk = 1 - 0.5 * AU.duck; set(AU.sfx.gain, 1 - 0.28 * AU.duck, 0.05);
   const zg = st.zone === 'canyon' ? [0.05, 0.6, 0] : st.zone === 'room' ? [0, 0, 0.55] : [0.2, 0, 0]; set(AU.rev.open.gain, zg[0], 0.3); set(AU.rev.canyon.gain, zg[1], 0.3); set(AU.rev.room.gain, zg[2], 0.2);
   const hush = (1 - env.hush) * dk, A = MAP.au, room = st.zone === 'room' ? 0.4 : 1, quiet = (1 - env.hush * 0.75) * dk * room;
-  const gust = clamp(0.62 + 0.25 * Math.sin(G.t * 0.23 + 1) + 0.18 * Math.sin(G.t * 0.61) + 0.12 * Math.sin(G.t * 1.7 + 2) + 0.1 * Math.sin(G.t * 0.071), 0.15, 1.3);
-  const spd = P.veh ? P.veh.vel.length() : 0, rush = clamp(spd / 28, 0, 1), W = clamp(A.wind * (1 - env.hush * 0.8) + env.wind, 0, 1.3);
-  set(AU.windLo.g.gain, (W * 0.5 * (0.45 + 0.55 * gust) + rush * 0.35) * quiet, 0.4); set(AU.windLo.f.frequency, 170 + 160 * W * gust + rush * 160, 0.4);
-  set(AU.wind.g.gain, (0.02 + W * 0.3 * gust + rush * 0.16) * quiet, 0.3); set(AU.wind.f.frequency, 240 + W * 420 * gust + rush * 240, 0.3);
-  set(AU.windHi.g.gain, (env.sand * 0.12 * gust + W * 0.03 * gust) * (A.rain ? 0.3 : 1) * quiet, 0.3);
-  const wh = clamp(W * gust - 0.5, 0, 1); set(AU.whistle.g.gain, wh * wh * 0.5 * quiet, 0.5); set(AU.whistle.f.frequency, 560 + 520 * gust + 70 * Math.sin(G.t * 2.3), 0.4);
-  set(AU.leaf.g.gain, A.leaf * (0.004 + 0.07 * W * gust * gust) * rand(0.55, 1) * (1 - env.sand * 0.4) * quiet, 0.06);
+  // Wind comes in gusts, not as a bed: between gusts the air is still. Each map sets how often and how hard (desert: rare soft
+  // wisps; ice: frequent strong gusts; jungle: the canopy keeps almost all of it out). Only the "wind" and "storm" weathers add a
+  // steady blow on top, scaled by how hard it is blowing.
+  const GU = GUSTS[A.kind] || GUSTS.desert, U = AU.gust; U.next -= dt;
+  if (U.next < 0 && U.t <= 0) { U.a = GU.amp * rand(0.45, 1) * (1 - env.hush * 0.6); U.r = rand(0.8, 2.2); U.h = rand(0.3, 1.8); U.f = rand(2, 4.5); U.t = U.r + U.h + U.f; U.next = rand(GU.gap[0], GU.gap[1]) / (0.6 + env.wind * 0.8); }
+  if (U.t > 0) { U.t -= dt; const e = U.r + U.h + U.f - U.t, x = e < U.r ? e / U.r : e < U.r + U.h ? 1 : clamp(U.t / U.f, 0, 1); U.v = U.a * x * x * (3 - 2 * x); } else U.v = 0;
+  const storm = clamp((env.wind - 0.3) / 0.7, 0, 1), gust = 0.75 + 0.15 * Math.sin(G.t * 0.61) + 0.1 * Math.sin(G.t * 1.7 + 2);
+  const spd = P.veh ? P.veh.vel.length() : 0, rush = clamp(spd / 28, 0, 1), W = clamp(storm * (0.4 + A.wind) * gust + U.v, 0, 1.3);
+  set(AU.windLo.g.gain, (W * 0.5 + rush * 0.35) * quiet, 0.4); set(AU.windLo.f.frequency, 170 + 160 * W + rush * 160, 0.4);
+  set(AU.wind.g.gain, (W * 0.3 + rush * 0.16) * quiet, 0.3); set(AU.wind.f.frequency, 240 + W * 420 + rush * 240, 0.3);
+  set(AU.windHi.g.gain, (env.sand * 0.12 * storm + W * 0.03) * (A.rain ? 0.3 : 1) * quiet, 0.3);
+  const wh = clamp(W - 0.5, 0, 1); set(AU.whistle.g.gain, wh * wh * 0.5 * quiet, 0.5); set(AU.whistle.f.frequency, 560 + 520 * W + 70 * Math.sin(G.t * 2.3), 0.4);
+  set(AU.leaf.g.gain, A.leaf * 0.07 * W * W * rand(0.55, 1) * (1 - env.sand * 0.4) * quiet, 0.06);
   const wet = A.rain * env.sand; set(AU.rain.g.gain, wet * 0.2 * quiet * (P.veh ? 0.6 : 1), 0.5); set(AU.rainLo.g.gain, wet * wet * 0.5 * quiet, 0.5);
-  const wash = A.wash * (0.5 + 0.5 * env.night) * (1 - wet * 0.7) * (0.7 + 0.3 * Math.sin(G.t * 0.11)) * hush * room; set(AU.wash.g.gain, 0.011 * wash, 0.6); set(AU.washL.gain, 0.006 * wash, 0.6);
-  set(AU.static.g.gain, st.static * 0.05 + env.hush * 0.012 + VO.on * 0.028, 0.03); set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
+  set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
   AU.next.coyote -= dt; if (AU.next.coyote < 0) { AU.next.coyote = rand(18, 50); if (A.howl && env.night > 0.6 && hush > 0.6 && env.sand < 0.5) { const f = rand(480, 620) * A.howl; sfxTone(f, f * 1.7, 0.9, 0.03, 'sine'); sfxTone(f * 1.7, f * 1.2, 1.8, 0.035, 'sine', 0.85); if (Math.random() < 0.5) sfxTone(f * 1.3, f * 1.9, 1.3, 0.02, 'sine', 1.6); } }
   AU.next.tick -= dt; if (AU.next.tick < 0) { AU.next.tick = rand(0.4, 3); if (A.ticks && env.day > 0.8 && env.elev > 0.4 && hush > 0.5) sfxNoise(0.015, 5000, 0.03, 'highpass'); }
   { let near = 0; for (const e of emitters) if (e.type === 'fire' && e.pos) near += (e.size || 1) / (1 + e.pos.distanceToSquared(camera.position) / 60); if (!AU.fireBed) return; const fb = clamp(near * 0.12, 0, 0.35); set(AU.fireBed.g.gain, fb * (0.8 + 0.2 * Math.sin(G.t * 7.3) * Math.sin(G.t * 3.1)), 0.15); set(AU.fireBed2.g.gain, fb * 0.25 * (0.6 + 0.4 * Math.sin(G.t * 11)), 0.1); } // the low roar and hiss of the nearest fires
-  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = rand(5, 14) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W * gust, wet, room); }
+  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = rand(5, 14) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W, wet, room); }
   // wreck presence
   const near = st.wreckNear; set(AU.wreckHum.g.gain, near * near * 0.16 * st.wreckAlive); set(AU.wreckHum.o.frequency, 58 + near * 14 + st.powerUp * 60); set(AU.wreckHum2.g.gain, near * 0.05 * st.wreckAlive * (0.5 + 0.5 * Math.sin(G.t * 0.9)));
   if (near > 0.15 && st.wreckAlive) { AU.next.creak -= dt; if (AU.next.creak < 0) { AU.next.creak = rand(3, 9); sfxCreak(); if (Math.random() < 0.5) sfxNoise(1.8, 300, 0.05 * near, 'bandpass', 0.3, 2); } if (st.horror) { AU.next.chitter -= dt; if (AU.next.chitter < 0) { AU.next.chitter = rand(9, 24); Math.random() < 0.6 ? sfxChitter(0.1 + near * 0.15) : sfxTone(700, 240, 0.5, 0.05, 'sine', 0); } } }
