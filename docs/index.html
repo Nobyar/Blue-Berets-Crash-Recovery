@@ -33,6 +33,15 @@ button:hover{background:rgba(232,226,207,.16)}button.sel{background:var(--ink);c
 #title.loading #deploy{opacity:.6;pointer-events:none;font-size:15px;letter-spacing:.08em}
 #titleReadme{pointer-events:auto;display:none;align-self:center;width:min(900px,calc(100% - 28px));max-height:52vh;overflow:auto;margin:10px 0;border:1px solid var(--line);padding:6px 18px 12px;font-size:17px;-webkit-user-select:text;user-select:text;background:rgba(8,13,15,.95)}
 #titleReadme h3{font:13px "Share Tech Mono",monospace;color:var(--amber);letter-spacing:.18em;margin:16px 0 6px;text-transform:uppercase}#titleReadme td{padding:3px 10px 3px 0;vertical-align:top}#titleReadme td:first-child{font-family:"Share Tech Mono",monospace;font-size:13px;color:var(--amber);white-space:nowrap}
+/* selected choices (hotspot, contact type, graphics): soft neon green that flares on pick, then breathes; a light sweep runs across it */
+:root{--neon:#46f59a;--neon-soft:rgba(70,245,154,.16)}
+#title .row button{position:relative;overflow:hidden;transition:background .25s,border-color .25s,color .25s,box-shadow .35s,text-shadow .35s}
+#title .row button:hover:not(.sel){border-color:rgba(70,245,154,.45);background:rgba(70,245,154,.06);color:#e6fff1}
+#title .row button.sel{background:linear-gradient(180deg,rgba(70,245,154,.22),rgba(70,245,154,.08));color:#dfffee;border-color:var(--neon);text-shadow:0 0 6px rgba(70,245,154,.8);box-shadow:0 0 10px rgba(70,245,154,.42),inset 0 0 10px rgba(70,245,154,.22);animation:nsel .55s cubic-bezier(.2,.9,.3,1.2),nbreath 3.2s ease-in-out .55s infinite}
+#title .row button.sel::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:45%;background:linear-gradient(100deg,transparent,rgba(190,255,220,.28),transparent);pointer-events:none;animation:nsweep 3.2s ease-in-out .2s infinite}
+@keyframes nsel{0%{transform:scale(.94);box-shadow:0 0 0 rgba(70,245,154,0)}45%{transform:scale(1.05);box-shadow:0 0 22px rgba(70,245,154,.85),inset 0 0 14px rgba(70,245,154,.4)}100%{transform:scale(1)}}
+@keyframes nbreath{50%{box-shadow:0 0 16px rgba(70,245,154,.6),inset 0 0 12px rgba(70,245,154,.3);border-color:#8affc0}}
+@keyframes nsweep{0%{left:-60%}55%,100%{left:120%}}
 @media (max-width:900px){#dock{grid-template-columns:1fr 1fr}.dk{border-bottom:1px solid #1c272b}#tbar h1{font-size:24px}#dos p{display:none}}
 </style>
 <div id="intro" style="position:fixed;inset:0;z-index:60;display:none;background:#000"><canvas id="introcv"></canvas><button id="introStart" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:bold 22px 'Barlow Condensed',sans-serif;letter-spacing:.2em;padding:16px 34px;background:rgba(8,12,14,.8);color:#e8e2cf;border:1px solid rgba(232,226,207,.5);cursor:pointer">BEGIN BRIEFING</button><button id="introEnd" style="position:absolute;right:22px;bottom:34px;font:bold 15px 'Barlow Condensed',sans-serif;letter-spacing:.18em;padding:10px 18px;background:rgba(8,12,14,.75);color:#e8e2cf;border:1px solid rgba(232,226,207,.45);cursor:pointer;z-index:2">END BRIEFING ▸ MENU</button></div>
@@ -230,6 +239,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 // ===== BLUE BERETS: CRASH RECOVERY — core utilities, input, world data =====
 const $ = id => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -3101,32 +3111,106 @@ function impactFx(c, pw, first) {
   for (let i = 0; i < 9; i++) sfxNoise(0.03, rand(2000, 5000), 0.1 / (1 + dist / 150), 'bandpass', dist / 343 + rand(1.2, 3.6), 5); // debris rattling down afterwards
   G.stats.crashT = G.t; onCraftImpact(c);
 }
-// ---- the hatch: a framed door let into the hull itself. After the wreck comes to rest, rays are cast at it to find a stretch of
-// hull at walking height on the side the team approaches from; the door is built there and parented to the craft. ----
-const _ray = new THREE.Raycaster();
+// ---- the hatch: a marked spot on the hull itself. After the wreck comes to rest, rays are cast at the hull all the way round,
+// nearest the team's side first, for a patch of skin a soldier can reach that is flat enough to hold a charge. The seam marks,
+// the charge and the breach are all laid onto that skin, never onto a flat plate standing off it. ----
+const _ray = new THREE.Raycaster(), _ray2 = new THREE.Raycaster();
+// The lathe-built hulls (grey, insectoid) are wound inside-out and drawn double-sided, so a face normal can point into the hull:
+// turn it back toward the ray. (Ignoring this rejected every hit on the insectoid disc, and the hatch fell back to a spot in mid-air.)
+function hullNormal(h, dir, out) { out.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (out.dot(dir) > 0) out.negate(); return out; }
+function hullFrame(n, base) { const up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y); if (up.lengthSq() < 0.02) up.set(Math.cos(base), 0, Math.sin(base)).addScaledVector(n, -n.dot(T2.set(Math.cos(base), 0, Math.sin(base)))); up.normalize(); return { up, xa: new THREE.Vector3().crossVectors(up, n) }; }
+function findHatchSpot(c) {
+  const hull = c.g.userData.hull || [], solid = [], base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3(), n = new THREE.Vector3(), o = new THREE.Vector3(); c.g.updateMatrixWorld(true); let best = null; c.g.traverse(o => { if (o.isMesh && !o.material.transparent) solid.push(o); }); // rings, ribs, studs: anything solid that could sit over the spot
+  const flat = (p, n) => { const { up, xa } = hullFrame(n, base); let miss = 0; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.9], [0, -0.9], [0.6, 0.65], [-0.6, -0.65]]) { o.copy(p).addScaledVector(xa, a).addScaledVector(up, b).addScaledVector(n, 0.9); _ray2.set(o, T4.copy(n).negate()); _ray2.far = 1.25; const h = _ray2.intersectObjects(solid, false)[0];
+    if (!h || !h.face || !hull.includes(h.object)) { miss += h ? 3 : 1; continue; } if (hullNormal(h, _ray2.ray.direction, T3).dot(n) < 0.6) miss++; } return miss; }; // skin, and only skin, under the whole breach: not a thin edge, a rib or a sac
+  const consider = (h, d, src, lax) => { if (!h.face) return; hullNormal(h, d, n); const p = h.point, up = p.y - heightAt(p.x, p.z); if (up < (lax ? 0.25 : 0.45) || up > (lax ? 3.2 : 2.3)) return; if (n.dot(d) > (lax ? -0.05 : -0.2)) return; // too grazing to hold a charge
+    _ray2.set(o.copy(p).addScaledVector(n, 0.03), n); _ray2.far = 0.9; if (!lax && _ray2.intersectObjects(solid, false).length) return; // hull or a rib or ring overhangs it
+    const miss = flat(p, n); if (!lax && miss > 0) return; const ha = Math.atan2(p.z - c.pos.z, p.x - c.pos.x), da = Math.abs(Math.atan2(Math.sin(ha - base), Math.cos(ha - base)));
+    const s = da * 1.4 + Math.abs(up - 1.25) * 0.8 + Math.max(0, n.y - 0.6) + miss * 0.6 + (src === 'deck' ? 0.25 : 0); if (!best || s < best.s) best = { s, p: p.clone(), n: n.clone(), m: h.object, src }; };
+  for (const lax of [false, true]) { if (best) break; for (let k = 0; k < 24; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * TAU / 24, cx = Math.cos(ha), sz = Math.sin(ha), gy = heightAt(c.pos.x + cx * c.R * 1.1, c.pos.z + sz * c.R * 1.1);
+    dir.set(-cx, 0, -sz); for (const hgt of [0.6, 0.9, 1.2, 1.5, 1.9]) { _ray.set(T1.set(c.pos.x + cx * c.R * 2.4, gy + hgt, c.pos.z + sz * c.R * 2.4), dir); _ray.far = c.R * 2.6; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'side', lax); }   // walls, wrapping round the hull
+    dir.set(0, -1, 0); for (const rf of [1, 0.85, 0.7, 0.55, 0.4, 0.25]) { _ray.set(T1.set(c.pos.x + cx * c.R * rf, c.pos.y + 14, c.pos.z + sz * c.R * rf), dir); _ray.far = 30; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'deck', lax); } } } // upper skin within arm's reach on low, flat hulls
+  if (!best) { dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x, c.pos.y + 14, c.pos.z), dir); _ray.far = 30; const h = _ray.intersectObjects(hull, false)[0]; if (h && h.face) best = { p: h.point.clone(), n: hullNormal(h, dir, n).clone(), m: h.object, src: 'top' }; } // always on the skin, never in the air
+  if (!best) best = { p: c.pos.clone().setY(c.pos.y + 1), n: v3(Math.cos(base), 0, Math.sin(base)), m: hull[0], src: 'none' };
+  best.base = base; return best;
+}
+// a decal laid onto the hull meshes themselves, so it follows the curve of the skin (DecalGeometry projects along the frame's -Z)
+function hullDecal(meshes, pos, quat, sx, sy, depth, material) {
+  const e = new THREE.Euler().setFromQuaternion(quat), size = new THREE.Vector3(sx, sy, depth), g = new THREE.Group();
+  for (const m of meshes) { const geo = new DecalGeometry(m, pos, e, size); if (!geo.attributes.position.count) { geo.dispose(); continue; } const d = new THREE.Mesh(geo, material); d.renderOrder = 2; g.add(d); } return g;
+}
+function decalMat(o) { return new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide, roughness: 0.8, ...o }); }
+let seamTex = null;
+function seamMap() { // hairline seam round the hatch and a short strip of glyphs beside it; white where it shows, for use as an alpha map
+  if (seamTex) return seamTex; const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  g.strokeStyle = '#fff'; g.lineWidth = 2.2; g.beginPath(); g.ellipse(128, 128, 98, 118, 0, 0, TAU); g.stroke(); g.lineWidth = 1; g.globalAlpha = 0.5; g.beginPath(); g.ellipse(128, 128, 92, 112, 0, 0, TAU); g.stroke(); g.globalAlpha = 1;
+  seamTex = new THREE.CanvasTexture(cv); return seamTex;
+}
+let glyphTex = null;
+function glyphMap() { if (glyphTex) return glyphTex; const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(7); g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.fillStyle = '#fff'; g.fillRect(58, 14, 6, 100); for (let k = 0; k < 6; k++) { const y = 20 + k * 17; g.fillRect(r() < 0.5 ? 40 : 66, y, 14 + r() * 8, 4); if (r() < 0.5) g.fillRect(44, y + 7, 6, 3); } glyphTex = new THREE.CanvasTexture(cv); return glyphTex; }
+// the breach hole: an ellipse in the hatch frame (g-local units) with a ragged edge; holeJag gives the edge at an angle, and the
+// same sum of sines is used in the shader that cuts the hull, so the bent plating sits exactly on the torn edge
+const HOLE_RX = 0.6, HOLE_RY = 0.72, holeJag = a => 1 + 0.1 * Math.sin(a * 7 + 1.3) + 0.07 * Math.sin(a * 13 + 0.4) + 0.05 * Math.sin(a * 29 + 2.1);
+function holeCut(m, U) { // cut the breach out of a hull (or decal) material: fragments inside the hole, near the skin, are discarded
+  m.onBeforeCompile = sh => { sh.uniforms.uBreachM = U.m; sh.uniforms.uBreachR = U.r; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBreachW;').replace('#include <project_vertex>', '#include <project_vertex>\nvBreachW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform mat4 uBreachM; uniform vec4 uBreachR; varying vec3 vBreachW;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uBreachR.w > 0.5) { vec3 bq = (uBreachM * vec4(vBreachW, 1.0)).xyz; float ba = atan(bq.y, bq.x); float bj = 1.0 + 0.1 * sin(ba * 7.0 + 1.3) + 0.07 * sin(ba * 13.0 + 0.4) + 0.05 * sin(ba * 29.0 + 2.1); if (abs(bq.z) < uBreachR.z && length(bq.xy / uBreachR.xy) < bj) discard; }'); };
+  m.customProgramCacheKey = () => 'bbhole'; m.needsUpdate = true;
+}
+let blastTex = null;
+function blastMap() { // soot burn round the hole: dense near the edge, streaks thrown outward, ragged at the rim; white = soot
+  if (blastTex) return blastTex; const S = 512, H = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(41); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const gr = g.createRadialGradient(H, H, H * 0.3, H, H, H * 0.78); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.lineCap = 'round'; g.filter = 'blur(3px)'; for (let i = 0; i < 46; i++) { const a = r() * TAU, r0 = H * (0.32 + r() * 0.1), r1 = H * (0.5 + r() * 0.3); g.strokeStyle = `rgba(255,255,255,${0.1 + r() * 0.25})`; g.lineWidth = 4 + r() * 10; g.beginPath(); g.moveTo(H + Math.cos(a) * r0, H + Math.sin(a) * r0); g.lineTo(H + Math.cos(a + (r() - 0.5) * 0.08) * r1, H + Math.sin(a + (r() - 0.5) * 0.08) * r1); g.stroke(); } g.filter = 'none'; // soft blast streaks
+  g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 120; i++) { const a = r() * TAU, d = H * (0.62 + r() * 0.36); g.fillStyle = `rgba(0,0,0,${0.3 + r() * 0.6})`; g.beginPath(); g.arc(H + Math.cos(a) * d, H + Math.sin(a) * d, 3 + r() * 14, 0, TAU); g.fill(); } // ragged outer edge
+  g.globalCompositeOperation = 'source-over'; for (let i = 0; i < 900; i++) { const a = r() * TAU, d = H * Math.sqrt(r()) * 0.85; g.fillStyle = `rgba(255,255,255,${r() * 0.5})`; g.fillRect(H + Math.cos(a) * d, H + Math.sin(a) * d, 1 + r() * 3, 1 + r() * 3); } // spatter
+  blastTex = new THREE.CanvasTexture(cv); return blastTex;
+}
+let heatTex = null;
+function heatMap() { // metal still glowing at the torn edge: white-hot at the rim, through orange to dull red, with hot cracks running out
+  if (heatTex) return heatTex; const S = 256, H = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(43); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const gr = g.createRadialGradient(H, H, H * 0.5, H, H, H); gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(0.12, 'rgba(255,150,40,0.95)'); gr.addColorStop(0.35, 'rgba(170,40,8,0.6)'); gr.addColorStop(0.7, 'rgba(60,8,0,0.2)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.strokeStyle = 'rgba(255,110,30,0.45)'; g.filter = 'blur(1px)'; for (let i = 0; i < 10; i++) { let a = r() * TAU, d = H * 0.56; g.lineWidth = 1 + r(); g.beginPath(); g.moveTo(H + Math.cos(a) * d, H + Math.sin(a) * d); for (let k = 0; k < 5; k++) { d += H * (0.02 + r() * 0.04); a += (r() - 0.5) * 0.25; g.lineTo(H + Math.cos(a) * d, H + Math.sin(a) * d); } g.stroke(); }
+  heatTex = new THREE.CanvasTexture(cv); heatTex.colorSpace = THREE.SRGBColorSpace; return heatTex;
+}
 function buildHatch(c, w) {
-  const S = c.S, hullMeshes = c.g.userData.hull || []; c.g.updateMatrixWorld(true); let pt = null, n = new THREE.Vector3(), hm = null;
-  const base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3();
-  const good = (h, minDot) => { if (!h.face) return false; T3.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (T3.dot(dir) > -minDot) return false; if (h.point.y < heightAt(h.point.x, h.point.z) + 0.5) return false; n.copy(T3); pt = h.point.clone(); hm = h.object.material; return true; };
-  if (c.species !== 'nordic') for (const minDot of [0.45, 0.2]) for (let k = 0; k < 16 && !pt; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.39; dir.set(-Math.cos(ha), 0, -Math.sin(ha)); const gx = c.pos.x + Math.cos(ha) * c.R * 0.9, gz = c.pos.z + Math.sin(ha) * c.R * 0.9, gy = heightAt(gx, gz);
-    for (const hgt of [1.2, 1.6, 0.85, 2.1]) { _ray.set(T1.set(c.pos.x + Math.cos(ha) * c.R * 2.4, gy + hgt, c.pos.z + Math.sin(ha) * c.R * 2.4), dir); _ray.far = c.R * 2.6; const hs = _ray.intersectObjects(hullMeshes, false); if (hs.length && good(hs[0], minDot)) break; } }
-  if (!pt) for (let k = 0; k < 12 && !pt; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5, rr = c.R * (c.species === 'nordic' ? 0.3 : 0.45); dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x + Math.cos(ha) * rr, c.pos.y + 12, c.pos.z + Math.sin(ha) * rr), dir); _ray.far = 30; const hs = _ray.intersectObjects(hullMeshes, false); if (hs.length) good(hs[0], 0.5); } // thin or buried hulls: a deck hatch on the upper skin
-  if (!pt) { const ha = base; pt = c.pos.clone().add(v3(Math.cos(ha) * c.R * 0.72, 0, Math.sin(ha) * c.R * 0.72)); pt.y = heightAt(pt.x, pt.z) + 1.1; n.set(Math.cos(ha), 0, Math.sin(ha)); hm = hullMeshes[0] ? hullMeshes[0].material : new THREE.MeshStandardMaterial({ color: 0x333333 }); }
-  // door frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
-  const up = T1.set(0, 1, 0).addScaledVector(n, -n.y); if (up.lengthSq() < 0.02) up.set(Math.cos(base), 0, Math.sin(base)).addScaledVector(n, -n.dot(T2.set(Math.cos(base), 0, Math.sin(base)))); up.normalize(); const xa = new THREE.Vector3().crossVectors(up, n);
-  const g = new THREE.Group(); g.position.copy(pt); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, up.clone(), n)); const sc = c.species === 'grey' ? 0.82 : c.species === 'nordic' ? 1.05 : 0.95; g.scale.setScalar(sc); scene.add(g); c.g.attach(g);
-  const skin = hm.clone(); skin.side = THREE.FrontSide; skin.color.multiplyScalar(0.8); const frameM = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.85, roughness: 0.35 }), inner = new THREE.MeshStandardMaterial({ color: 0x030304, roughness: 0.9, emissive: S.light, emissiveIntensity: 0 }), glyph = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5 });
+  const S = c.S, hullMeshes = c.g.userData.hull || [], spot = findHatchSpot(c), pt = spot.p, n = spot.n, hm = spot.m ? spot.m.material : new THREE.MeshStandardMaterial({ color: 0x333333 }), base = spot.base;
+  // hatch frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
+  const { up, xa } = hullFrame(n, base), q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, up, n));
+  const g = new THREE.Group(); g.position.copy(pt); g.quaternion.copy(q); const sc = c.species === 'grey' ? 0.82 : c.species === 'nordic' ? 1.05 : 0.95; g.scale.setScalar(sc); scene.add(g); c.g.attach(g); g.updateMatrixWorld(true);
+  const skin = hm.clone(); skin.side = THREE.DoubleSide; skin.color.multiplyScalar(0.8); const inner = new THREE.MeshStandardMaterial({ color: 0x030304, roughness: 0.9, emissive: S.light, emissiveIntensity: 0 });
+  const glyph = decalMat({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5, alphaMap: glyphMap() });
   const pc = (geo, m, x, y, z, par = g) => { const ms = new THREE.Mesh(geo, m); ms.position.set(x, y, z); ms.castShadow = true; par.add(ms); return ms; };
   // No doorway: the hull is left as it is. The charge goes straight onto the skin at this spot; all that marks it is a hairline
-  // seam. When it blows, what is left is a torn, blackened hole with the plating peeled outward.
-  pc(new THREE.TorusGeometry(0.62, 0.006, 6, 40), frameM, 0, 0, 0.004).scale.set(1, 1.25, 1);
-  const door = new THREE.Group(); g.add(door);
-  const breach = new THREE.Group(); breach.visible = false; g.add(breach); { const rr = mulberry(31), shp = new THREE.Shape(), N2 = 22, rad = k => (0.62 + 0.16 * rr()) * (k % 2 ? 0.86 : 1.06);
-    for (let k = 0; k < N2; k++) { const a = k / N2 * TAU, r0 = rad(k); k ? shp.lineTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2) : shp.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2); } pc(new THREE.ShapeGeometry(shp), inner, 0, 0, 0.012, breach);
-    const sc2 = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.5, 28), new THREE.MeshBasicMaterial({ map: scorchMap(), color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false })); sc2.position.z = 0.008; sc2.scale.y = 1.15; breach.add(sc2);
-    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + rr() * 0.4, pet = pc(new THREE.ConeGeometry(0.16 + rr() * 0.1, 0.4 + rr() * 0.3, 3).scale(1, 1, 0.12), skin, Math.cos(a) * 0.72, Math.sin(a) * 0.86, 0.08, breach); pet.rotation.z = a - Math.PI / 2; pet.rotateX(-0.7 - rr() * 0.6); } }
+  // seam and a few faint glyphs, laid onto the skin as decals. When it blows, the hole is cut in the skin itself (below).
+  const door = new THREE.Group(); g.add(door); const lay = (sx, sy, m, off = 0) => { const d = hullDecal(hullMeshes, off ? pt.clone().addScaledVector(xa, off * sc) : pt, q, sx * sc, sy * sc, 0.9, m); door.attach(d); return d; };
+  lay(1.5, 1.8, decalMat({ color: 0x050505, alphaMap: seamMap(), opacity: 0.85 })); lay(0.42, 0.5, glyph, 0.95);
+  // The breach, built now and shown when the charge blows: a real hole cut through the hull's own skin (a discard in the hull
+  // shader, so it follows the curve), a dark cavity behind it with framing and cut cabling, plating bent in by the blast, a soot
+  // burn and a cooling heat ring laid onto the skin as decals.
+  const breach = new THREE.Group(); breach.visible = false; g.add(breach); g.updateMatrixWorld(true);
+  const HU = { m: { value: new THREE.Matrix4().copy(g.matrixWorld).invert() }, r: { value: new THREE.Vector4(HOLE_RX, HOLE_RY, 0.5, 0) } };
+  _ray.set(T1.copy(pt).addScaledVector(n, -0.02), T2.copy(n).negate()); _ray.far = 3; const th = _ray.intersectObjects(hullMeshes, false), thick = th.length ? th[0].distance : 1.5, depth = clamp(thick * 0.85, 0.22, 1.5) / sc; // how deep the hull goes behind the hole
+  HU.r.value.z = Math.min(0.6, thick * 0.6) / sc; for (const m of hullMeshes) holeCut(m.material, HU);
+  const cav = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, TAU, 0, Math.PI / 2).rotateX(-Math.PI / 2), inner); cav.material.side = THREE.BackSide; cav.scale.set(HOLE_RX * 1.35, HOLE_RY * 1.35, depth); breach.add(cav);
+  { const rr = mulberry(57), fm = new THREE.MeshStandardMaterial({ color: 0x0d0e10, metalness: 0.8, roughness: 0.45 }), lit = new THREE.MeshStandardMaterial({ color: 0x080808, emissive: S.light, emissiveIntensity: 1.2 }), z0 = -Math.min(0.32, depth * 0.45);
+    for (const y of [-0.3, 0.22]) pc(RB(HOLE_RX * 2.2, 0.07, 0.07, 0.02), fm, 0, y, z0, breach).rotation.z = rr() * 0.3 - 0.15;     // internal frame members across the opening
+    pc(RB(0.07, HOLE_RY * 2.1, 0.06, 0.02), fm, 0.18, 0, z0 - 0.06, breach); pc(RB(0.24, 0.1, 0.02, 0.01), lit, -0.3, -0.12, Math.max(-depth * 0.85, z0 - 0.25), breach); // a panel still lit at the back
+    for (let k = 0; k < 3; k++) { const x = -0.35 + k * 0.3 + rr() * 0.1, pts = []; for (let t = 0; t <= 6; t++) { const u = t / 6; pts.push(v3(x + Math.sin(u * 3 + k) * 0.06, 0.5 - u * (0.55 + rr() * 0.1) - u * u * 0.2, z0 + 0.08 + Math.sin(u * 2) * 0.12)); }
+      pc(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.014 + rr() * 0.01, 5), mat(k === 1 ? 0x5a1d12 : 0x16181a, { roughness: 0.6 }), 0, 0, 0, breach); }                  // cut cabling hanging into the opening
+    const petal = (L, W, bend, seed) => { const r = mulberry(seed), geo = new THREE.PlaneGeometry(1, 1, 2, 5), pa = geo.attributes.position; for (let i = 0; i < pa.count; i++) { const u = pa.getY(i) + 0.5, x = pa.getX(i), a = bend * u, cr = (r() - 0.5) * 0.04;
+        pa.setXYZ(i, x * W * (1 - 0.78 * u) * (0.9 + 0.2 * r()), L * Math.sin(a) / bend, L * (1 - Math.cos(a)) / bend + cr); } geo.computeVertexNormals(); return geo; }; // a torn plate curling away from its root
+    const q0 = new THREE.Quaternion(), gq = g.getWorldQuaternion(new THREE.Quaternion()).invert(), hn = new THREE.Vector3();
+    for (let k = 0; k < 13; k++) { const a = k / 13 * TAU + rr() * 0.3, rj = holeJag(a), rim = v3(Math.cos(a) * HOLE_RX * rj, Math.sin(a) * HOLE_RY * rj, 0), rw = g.localToWorld(rim.clone());
+      _ray.set(T1.copy(rw).addScaledVector(n, 0.5), T2.copy(n).negate()); _ray.far = 1.1; const h = _ray.intersectObjects(hullMeshes, false)[0]; if (!h || !h.face) continue; hullNormal(h, T2, hn);
+      const inw = T3.subVectors(pt, rw); inw.addScaledVector(hn, -inw.dot(hn)).normalize(); const xs = T4.crossVectors(inw, hn); q0.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xs, inw, hn)).premultiply(gq); // local +Y toward the hole centre, +Z out of the skin
+      const inward = k % 3 !== 2, pm = pc(petal(inward ? 0.3 + rr() * 0.25 : 0.12 + rr() * 0.1, 0.22 + rr() * 0.16, inward ? -(1.1 + rr() * 0.9) : 0.6 + rr() * 0.5, 100 + k), skin, 0, 0, 0, breach); pm.position.copy(g.worldToLocal(h.point.clone())); pm.quaternion.copy(q0);
+      if (!inward) pm.rotateZ(Math.PI);                                                                                                                                           // short lips curling back out over the rim
+    }
+    const burn = decalMat({ color: 0x0a0908, alphaMap: blastMap(), opacity: 0.95, roughness: 1 }), heat = new THREE.MeshBasicMaterial({ map: heatMap(), transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, side: THREE.DoubleSide, fog: false });
+    holeCut(burn, HU); holeCut(heat, HU); for (const [sz, m, ro] of [[3.4, burn, 2], [2.1, heat, 3]]) { const d = hullDecal(hullMeshes, pt, q, sz * sc, sz * 1.12 * sc, Math.min(1.2, thick * 1.6 + 0.2), m); d.traverse(o => o.renderOrder = ro); breach.attach(d); } w.heatM = heat; }
+  w.holeU = HU;
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 24 && made < 4; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + 14, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = 30; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(4, 7), size: rand(0.3, 0.55), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
-  w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
+  w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
 }
@@ -3140,10 +3224,11 @@ function placeCharge(w) {
   radio('lead', 'Charge is on the hatch. Everybody back.', { pri: 3 }); setTimeout(() => { if (G.wreck === w && w.charge) radio('a1', 'Fire in the hole!', { pri: 3 }); }, 2600);
 }
 function updateBreach(w, dt) {
-  const ch = w.charge; if (!ch || ch.done) return; ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
+  const ch = w.charge; if (!ch) return; if (ch.done) { if (w.heatM && w.heatT < 60) { w.heatT += dt; w.heatM.opacity = Math.max(0, 1 - w.heatT / 60) ** 1.6 * (0.9 + 0.1 * Math.sin(G.t * 23) * Math.sin(G.t * 7)); } return; } ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
   if (ch.tick <= 0) { ch.tick = ch.t < 1.5 ? 0.25 : 1; sfxNoise(0.012, 2400, 0.05, 'bandpass', 0, 3); }                                      // a dry tick from the timer, no tone
   if (ch.t > 0) return; ch.done = true; const p = w.hatchP, n = w.hatchN, dist = p.distanceTo(P.pos), c = G.craft;
-  w.hatchDoor.visible = false; if (w.hatchBreach) w.hatchBreach.visible = true; w.hatch = true;
+  w.hatchDoor.visible = false; if (w.hatchBreach) w.hatchBreach.visible = true; w.hatch = true; if (w.holeU) { w.hatchG.updateMatrixWorld(true); w.holeU.m.value.copy(w.hatchG.matrixWorld).invert(); w.holeU.r.value.w = 1; } w.heatT = 0; // the hole opens in the hull itself
+  addEmitter({ type: 'smoke', pos: p.clone(), rate: 1.6, size: 0.45, t: 70, long: 0.6, rise: 0.6 }); addEmitter({ type: 'embers', pos: p.clone(), rate: 4, size: 0.35, t: 25, col: [1, 0.45, 0.1] }); addEmitter({ type: 'spark', pos: p.clone(), rate: 0.5, t: 30, col: [1, 0.8, 0.45] }); // smoulder, embers, and wiring that still shorts
   fxFlash(p, 0xffd9a0, 5e5, 0.3, 500); fxSparks(p, 70, 24, [1, 0.8, 0.5], 1.4); fxDust(p, 34, 1.5, 12, 7, undefined, 0.7, 5); addEmitter({ type: 'smoke', pos: p.clone(), rate: 9, size: 1.6, t: 5, long: 1 });
   for (let i = 0; i < 26; i++) PA.emit(p.x, p.y, p.z, n.x * rand(4, 16) + rand(-5, 5), rand(1, 9), n.z * rand(4, 16) + rand(-5, 5), rand(0.5, 1.3), 0.35, 0.05, 1.6, 1.1, 0.5, 1, 0.4, 9.8);
   sfxBoom(dist, 1.25); shakeAt(p, 3.5); for (let i = 0; i < 7; i++) makeDebris(w.species, p, v3(n.x * rand(4, 9) + rand(-3, 3), rand(3, 7), n.z * rand(4, 9) + rand(-3, 3)), rand(0.15, 0.35));
@@ -3217,7 +3302,7 @@ function updateCraft(dt) {
     const cool = Math.max(0.04, 1 - w.t / 150); for (let i = 0; i < w.decals.length; i++) w.decals[i].material.emissiveIntensity = cool * (0.32 + Math.sin(G.t * 2 + i * 1.7) * 0.1);
     const nd = w.pos.distanceTo(P.pos); if (nd < 140 && Math.random() < dt * 22) PS.emit(camera.position.x + rand(-18, 18), camera.position.y + rand(2, 9), camera.position.z + rand(-18, 18), env.windDir.x * 1.5, -rand(0.4, 1.2), env.windDir.z * 1.5, rand(4, 8), 0.07, 0.05, 0.25, 0.24, 0.23, 0.8, 0.2, 0);
   }
-  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.35 + 0.08 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
+  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
 }
 // ---------- UFO-downing weapons ----------
 // DEW-7 lock: base half-angle of the aim cone (radians, before the craft's own size and the disruption bonus are added),
@@ -3548,11 +3633,13 @@ function buildCommandCenter() {
   // wall panelling strips
   for (let z = -9.5; z < 12; z += 2) { add(new THREE.BoxGeometry(0.06, 9, 0.06), trim, -11.93, 4.5, z); add(new THREE.BoxGeometry(0.06, 9, 0.06), trim, 11.93, 4.5, z); }
   // main wall screen + bezel + header strip
-  M3.screen = add(new THREE.PlaneGeometry(15, 7.5), scr($('earth'), true, 1.35), 0, 4.45, -10.98); add(RB(15.5, 8.0, 0.2, 0.05), dark, 0, 4.45, -11.12);
+  M3.screen = add(new THREE.PlaneGeometry(15, 7.5), globeScreenMat($('earth'), 1.35, t => M3.tex.push(t)), 0, 4.45, -10.98); add(RB(15.5, 8.0, 0.2, 0.05), dark, 0, 4.45, -11.12);
   M3.hdr = mk(2048, 96, () => { }); add(new THREE.PlaneGeometry(15, 0.7), scr(M3.hdr, true, 1.4), 0, 8.72, -10.98);
   // side screens
   const side = (c, x, ry, live) => { const g = new THREE.Group(); g.position.set(x, 4.9, -8.2); g.rotation.y = ry; S.add(g); const p = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 3.9), scr(c, live, 1.5)); g.add(p); const b = new THREE.Mesh(RB(5.5, 4.2, 0.16, 0.04), dark); b.position.z = -0.1; g.add(b); return p; };
   side($('nida'), -9.6, 0.95, true);
+  // right-hand side screen: satellite passes over the pole on a polar sky plot (drawn by drawPasses each frame)
+  M3.pass = mk(512, 384, () => { }); side(M3.pass, 9.6, -0.95, true);
   // windows onto the polar night (left wall)
   M3.auroraU = { uT: { value: 0 } };
   const aur = new THREE.ShaderMaterial({ uniforms: M3.auroraU, fog: false, vertexShader: `varying vec2 vU; void main(){ vU=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`, fragmentShader: `varying vec2 vU; uniform float uT; float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);} void main(){ vec3 c=mix(vec3(0.004,0.008,0.02),vec3(0.0,0.004,0.012),vU.y); float st=step(0.9975,h(floor(vU*vec2(700.,300.)))); c+=st*vec3(0.7,0.8,1.0)*smoothstep(0.22,0.35,vU.y); float b=sin(vU.x*9.0+n(vec2(vU.x*4.0,uT*0.05))*5.0+uT*0.07); float cur=smoothstep(0.35,1.0,b*0.5+0.5)*smoothstep(0.3,0.45,vU.y)*smoothstep(1.0,0.55,vU.y)*(0.5+0.5*n(vec2(vU.x*80.0,uT*0.3))); c+=cur*mix(vec3(0.1,1.3,0.5),vec3(0.6,0.2,0.9),smoothstep(0.5,0.95,vU.y))*0.9; float sn=smoothstep(0.24,0.2,vU.y+n(vec2(vU.x*6.0,1.0))*0.04); c=mix(c,vec3(0.05,0.09,0.12)+cur*0.05,sn); gl_FragColor=vec4(c,1.0); }` });
@@ -3580,6 +3667,18 @@ function buildCommandCenter() {
     add(RB(0.5, 0.02, 0.17, 0.005), mat(0x0d1012, { emissive: 0x1a4050, emissiveIntensity: 0.6 }), x, y + 0.805, z + 0.12); add(RB(0.5, 0.08, 0.5, 0.03), dark, x, y + 0.5, z + 0.85); add(RB(0.5, 0.6, 0.07, 0.03), dark, x, y + 0.85, z + 1.12); add(new THREE.CylinderGeometry(0.03, 0.03, 0.45, 6), trim, x, y + 0.24, z + 0.85);
     if (withOp) operator(x, y, z + 0.82); };
   for (const z of [-4.6, -0.4, 3.6]) for (let i = -2; i <= 2; i++) station(i * 2.5, z, Math.random() < 0.78);
+  // desk clutter: mugs, paper stacks and binders on the consoles (three instanced meshes, so only three draw calls)
+  { const r = mulberry(21), mugs = [], papers = [], binders = [], M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V1 = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    const at = (arr, x, y, z, ry, sx = 1, sy = 1, sz = 1) => arr.push(M4.compose(V1.set(x, y, z), Q.setFromAxisAngle(Y, ry), new THREE.Vector3(sx, sy, sz)).clone());
+    for (const z of [-4.6, -0.4, 3.6]) for (let i = -2; i <= 2; i++) { const x = i * 2.5, y = tierY(z) + 0.795, sd = r() < 0.5 ? -1 : 1;
+      if (r() < 0.75) at(mugs, x + sd * (0.78 + r() * 0.2), y + 0.05, z + 0.05 + r() * 0.25, r() * TAU);
+      const np = r() * 4 | 0; for (let k = 0; k < np; k++) at(papers, x - sd * (0.72 + r() * 0.12), y + 0.002 + k * 0.004, z + 0.15 + r() * 0.1, (r() - 0.5) * 0.5);
+      if (r() < 0.35) at(binders, x - sd * (0.95 + r() * 0.05), y + 0.015, z - 0.05, (r() - 0.5) * 0.3); }
+    const inst = (geo, m, arr) => { if (!arr.length) return; const im = new THREE.InstancedMesh(geo, m, arr.length); arr.forEach((mm, i) => im.setMatrixAt(i, mm)); S.add(im); };
+    inst(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 12), mat(0xd8d2c0, { roughness: 0.5 }), mugs); inst(new THREE.BoxGeometry(0.21, 0.003, 0.297), mat(0xc9c6b8, { roughness: 0.95 }), papers); inst(new THREE.BoxGeometry(0.06, 0.03, 0.31), mat(0x1d3550, { roughness: 0.7 }), binders); }
+  // dust drifting through the light of the main screen
+  { const n = 700, r = mulberry(33), pos = new Float32Array(n * 3); for (let i = 0; i < n; i++) pos.set([(r() - 0.5) * 18, 1 + r() * 7.5, -10.4 + r() * 15], i * 3);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); M3.dust = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xa9c6d8, size: 0.03, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })); M3.dust.userData.base = pos.slice(); S.add(M3.dust); }
   operator(7.6, 0, -6.4, true).rotation.y = 0.5; operator(-3.2, 2.8, 7.6, true).rotation.y = -0.2;
   // IceCube array hologram: 86 strings of optical modules in a hex grid, with cascades running through it
   { const pts = []; let n = 0; for (let q = -5; q <= 5 && n < 86; q++) for (let r = -5; r <= 5 && n < 86; r++) { if (Math.abs(q + r) > 5) continue; const x = (q + r * 0.5) * 0.25, z = r * 0.2165; if (Math.hypot(x, z) > 1.32) continue; n++; for (let k = 0; k < 20; k++) pts.push(x, 1.05 + k * 0.105, z); }
@@ -3598,6 +3697,7 @@ function updateCommandCenter(t, dt) {
   const g = M3.hdr.getContext('2d'), d = new Date(), hh = o => String((d.getUTCHours() + o + 24) % 24).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
   if ((t * 2 | 0) !== M3.hdrT) { M3.hdrT = t * 2 | 0; g.fillStyle = '#04090b'; g.fillRect(0, 0, 2048, 96); g.font = 'bold 40px "Barlow Condensed", "Arial Narrow", sans-serif'; g.fillStyle = '#7fd8bd'; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText('ICECUBE NEUTRINO OBSERVATORY · SOUTH POLE STATION · SKYWATCH', 24, 50, 1050); g.font = '27px "Share Tech Mono", monospace'; g.fillStyle = '#ffb030'; g.textAlign = 'right'; g.fillText(`ZULU ${hh(0)}  McMURDO ${hh(13)}  WASHINGTON ${hh(-5)}  MOSCOW ${hh(3)}`, 2024, 52, 900); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     updateTerminals(t); }
+  drawPasses(t); if (M3.dust) { const p = M3.dust.geometry.attributes.position.array, b0 = M3.dust.userData.base; for (let i = 0; i < p.length; i += 3) { p[i] = b0[i] + Math.sin(t * 0.07 + i) * 0.4; p[i + 1] = b0[i + 1] + Math.sin(t * 0.05 + i * 1.7) * 0.5; p[i + 2] = b0[i + 2] + Math.cos(t * 0.06 + i * 0.3) * 0.4; } M3.dust.geometry.attributes.position.needsUpdate = true; }
   for (const tx of M3.tex) tx.needsUpdate = true; M3.auroraU.uT.value = t;
   if (M3.snow) { const p = M3.snow.geometry.attributes.position.array, g = M3.gust || 0.6, dt = Math.min(0.05, t - (M3.snowT || t)); M3.snowT = t; for (let i = 0; i < p.length; i += 3) { p[i + 2] += (9 + 16 * g) * dt + Math.sin(t * 3 + i) * 0.02; p[i + 1] -= (1.2 + 2 * g) * dt + Math.sin(t * 5 + i * 0.3) * 0.01; p[i] += Math.sin(t * 2 + i * 0.7) * 0.01; if (p[i + 2] > 14) { p[i + 2] = -6; p[i + 1] = 1 + Math.random() * 8; p[i] = -12.2 - Math.random() * 6; } if (p[i + 1] < 0.5) p[i + 1] = 9; } M3.snow.geometry.attributes.position.needsUpdate = true; M3.cam.position.x += (Math.random() - 0.5) * 0.004 * g; } // snow driven sideways past the windows; the room shudders a little in the gusts
   for (const o of M3.ops) { o.hd.rotation.y = Math.sin(t * 0.3 + o.ph) * 0.35 + Math.sin(t * 0.07 + o.ph * 2) * 0.2; o.hd.rotation.x = Math.sin(t * 0.21 + o.ph) * 0.06 - (o.standing ? 0 : 0.05); }
@@ -3630,11 +3730,27 @@ function updateTerminals(t) {
     else { T.rows.forEach((s, i) => { g.fillStyle = i === T.rows.length - 1 ? '#6dff8f' : /UNCOR|WARN/.test(s) ? '#b8ff5a' : '#39c85f'; g.fillText(s, 8, 30 + i * 14); }); if (Math.floor(t * 2) % 2 === 0) { g.fillStyle = '#6dff8f'; g.fillRect(8, 30 + T.rows.length * 14, 8, 12); } }
     g.fillStyle = 'rgba(0,0,0,0.28)'; for (let y = 0; y < H; y += 3) g.fillRect(0, y, W, 1); const vg = g.createRadialGradient(W / 2, H / 2, 60, W / 2, H / 2, 220); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.45)'); g.fillStyle = vg; g.fillRect(0, 0, W, H); }
 }
+// right side screen: polar sky plot of satellite passes over the station, with an AOS/LOS list. Polar orbits cross the pole every pass, so something is always up.
+const PASSES = [['NOAA-20', 0.0, 101, 80], ['METOP-C', 1.9, 101, 62], ['SKYWATCH 3', 3.7, 96, 88], ['DMSP F18', 5.2, 102, 48], ['TERRA', 7.1, 99, 71], ['AQUA', 8.8, 99, 55]];
+function drawPasses(t) {
+  const g = M3.pass && M3.pass.getContext('2d'); if (!g) return; g.setTransform(2, 0, 0, 2, 0, 0); g.fillStyle = '#03080a'; g.fillRect(0, 0, 256, 192); g.fillStyle = '#04090b'; g.fillRect(0, 0, 256, 13); g.fillStyle = '#7fd8bd'; g.font = '9px "Share Tech Mono", monospace'; g.fillText('SATELLITE PASSES · SOUTH POLE · AOS/LOS', 6, 9);
+  const cx = 82, cy = 104, R = 72; g.strokeStyle = 'rgba(127,216,189,0.28)'; g.lineWidth = 0.6; for (const k of [1, 2 / 3, 1 / 3]) { g.beginPath(); g.arc(cx, cy, R * k, 0, TAU); g.stroke(); } g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke();
+  g.fillStyle = 'rgba(127,216,189,0.6)'; g.font = '7px "Share Tech Mono", monospace'; g.fillText('N', cx - 2, cy - R - 2); g.fillText('E', cx + R + 2, cy + 2); g.fillText('S', cx - 2, cy + R + 8); g.fillText('W', cx - R - 8, cy + 2); g.fillText('30°', cx + 2, cy - R * 2 / 3 + 7); g.fillText('60°', cx + 2, cy - R / 3 + 7);
+  const sweep = (t * 0.6) % TAU; g.save(); g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, sweep - 0.5, sweep); g.closePath(); const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R); gr.addColorStop(0, 'rgba(70,245,154,0)'); gr.addColorStop(1, 'rgba(70,245,154,0.12)'); g.fillStyle = gr; g.fill(); g.restore();
+  let row = 0; for (const [name, ph, per, maxEl] of PASSES) {
+    const P = per * 0.6, u = ((t / P + ph / 10) % 1), az0 = ph * 1.3, up = u < 0.55, f = u / 0.55, track = s => { const az = az0 + (s - 0.5) * 2.6, el = maxEl * Math.sin(Math.PI * s), rr = R * (1 - el / 90); return [cx + Math.sin(az) * rr, cy - Math.cos(az) * rr]; };
+    g.strokeStyle = up ? 'rgba(150,230,255,0.35)' : 'rgba(150,230,255,0.08)'; g.setLineDash([2, 2]); g.beginPath(); for (let s = 0; s <= 1.001; s += 0.05) { const [x, y] = track(s); s ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); g.setLineDash([]);
+    const el = up ? maxEl * Math.sin(Math.PI * f) : 0, lbl = up ? `EL ${el.toFixed(0).padStart(2)}° LOS ${((1 - f) * P * 0.55).toFixed(0).padStart(3)}s` : `AOS ${((1 - (u - 0.55) / 0.45) * P * 0.45).toFixed(0).padStart(3)}s`;
+    if (up) { const [x, y] = track(f); g.fillStyle = '#c8ffe0'; g.beginPath(); g.arc(x, y, 2, 0, TAU); g.fill(); g.strokeStyle = 'rgba(70,245,154,0.5)'; g.beginPath(); g.arc(x, y, 4 + (t * 3 % 1) * 3, 0, TAU); g.stroke(); g.fillStyle = 'rgba(200,255,224,0.8)'; g.font = '6px "Share Tech Mono", monospace'; g.fillText(name, x + 5, y - 3); }
+    const ry = 30 + row++ * 25; g.fillStyle = up ? '#c8ffe0' : '#5d7a72'; g.font = '8px "Share Tech Mono", monospace'; g.fillText(name, 166, ry); g.fillStyle = up ? '#ffb030' : '#4f6660'; g.font = '7px "Share Tech Mono", monospace'; g.fillText(lbl, 166, ry + 9);
+    if (up) { g.fillStyle = 'rgba(70,245,154,0.55)'; for (let k = 0; k < 6; k++) if (k < el / 15) g.fillRect(232 + k * 3, ry - 6, 2, 6); } }
+  g.fillStyle = 'rgba(127,216,189,0.55)'; g.font = '7px "Share Tech Mono", monospace'; g.fillText('X-BAND DOWNLINK · 8.2 GHz · LOCK', 6, 186);
+}
 
 // ===== the main screen: a satellite view of Earth that flies from site to site =====
-// An equirectangular "satellite" image is painted once from the continent outlines (ocean depth, land cover by latitude and noise,
-// ice caps, city lights). Each frame the view is an orthographic globe at a chosen centre and zoom, drawn by inverse mapping into a
-// small pixel buffer and scaled up. The camera cruises between the four hotspots on its own, and jumps to whatever the player picks.
+// The view is an orthographic globe at a chosen centre and zoom. It is drawn with NASA Blue Marble imagery on a lit WebGL sphere (globeGL, at the end
+// of this file) and a 2D overlay of markers and sensor text on top. A procedural stand-in painted from the continent outlines (globeTexture) is
+// kept as the fallback while the images load or if they can't. The camera cruises between the four hotspots, and jumps to whatever the player picks.
 const GLOBE = { tex: null, W: 2048, H: 1024, buf: null, bw: 420, bh: 420, cam: { lon: 0, lat: -20, zoom: 1 }, tgt: { lon: 0, lat: -20, zoom: 1 }, tour: 0, tourT: 4, hold: 0, user: 0 };
 function noiseCanvas(W, H, seed, oct, base) { // layered value noise painted with the canvas scaler: cheap, smooth, good enough for terrain and cloud
   const out = document.createElement('canvas'); out.width = W; out.height = H; const g = out.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, W, H); const r = mulberry(seed);
@@ -3665,13 +3781,13 @@ function globeTexture() {
   GLOBE.tex = c; return c;
 }
 function globeFrame(t) {
-  globeTexture(); const c = $('earth'), g = c.getContext('2d'), W = c.width, H = c.height, bw = GLOBE.bw, bh = GLOBE.bh; if (!GLOBE.buf) { GLOBE.buf = g.createImageData(bw, bh); GLOBE.off = document.createElement('canvas'); GLOBE.off.width = bw; GLOBE.off.height = bh; }
+  const useGL = globeGL() && GLOBE.ready, useCPU = !useGL && (GLOBE.failed || t - (GLOBE.t0 ??= t) > 4); if (useCPU) globeTexture(); const c = $('earth'), g = c.getContext('2d'), W = c.width, H = c.height, bw = GLOBE.bw, bh = GLOBE.bh; if (!GLOBE.buf) { GLOBE.buf = g.createImageData(bw, bh); GLOBE.off = document.createElement('canvas'); GLOBE.off.width = bw; GLOBE.off.height = bh; }
   const cam = GLOBE.cam, tg = GLOBE.tgt, k = 1 - Math.exp(-0.016 * 1.4); let dl = tg.lon - cam.lon; dl = ((dl + 540) % 360) - 180; cam.lon += dl * k; cam.lat += (tg.lat - cam.lat) * k; cam.zoom += (tg.zoom - cam.zoom) * k;
   // the tour: linger on each site, pull back, swing to the next. A pick from the player overrides it for a while.
-  GLOBE.tourT -= 0.016; if (GLOBE.user > 0) GLOBE.user -= 0.016; else if (GLOBE.tourT <= 0) { const ids = Object.keys(MAPS); GLOBE.tour = (GLOBE.tour + 1) % (ids.length * 2); const site = ids[GLOBE.tour >> 1]; if (GLOBE.tour % 2 === 0) { const m = MAPS[site]; Object.assign(tg, { lon: m.lon, lat: m.lat, zoom: 3.2 }); GLOBE.tourT = 7; GLOBE.cruise = site; } else { tg.zoom = 1.15; tg.lat = clamp(tg.lat, -45, 45); GLOBE.tourT = 3.5; GLOBE.cruise = null; } }
+  GLOBE.tourT -= 0.016; if (GLOBE.user > 0) GLOBE.user -= 0.016; else if (GLOBE.tourT <= 0) { const ids = Object.keys(MAPS); GLOBE.tour = (GLOBE.tour + 1) % (ids.length * 2); const site = ids[GLOBE.tour >> 1]; if (GLOBE.tour % 2 === 0) { const m = MAPS[site]; Object.assign(tg, { lon: m.lon, lat: m.lat, zoom: 2.7 }); GLOBE.tourT = 7; GLOBE.cruise = site; } else { tg.zoom = 1.15; tg.lat = clamp(tg.lat, -45, 45); GLOBE.tourT = 3.5; GLOBE.cruise = null; } }
   const data = GLOBE.buf.data, day = GLOBE.day, night = GLOBE.night, cloud = GLOBE.cloud, cw = GLOBE.cw, ch = GLOBE.ch, TW = GLOBE.W, TH = GLOBE.H, lon0 = cam.lon * Math.PI / 180, lat0 = cam.lat * Math.PI / 180, sl = Math.sin(lat0), cl = Math.cos(lat0), zoom = cam.zoom, drift = t * 0.0025;
   const sunLon = -(t * 0.6 % 360) * Math.PI / 180 + 1.0, sx = Math.cos(sunLon) * Math.cos(0.3), sy = Math.sin(0.3), sz = Math.sin(sunLon) * Math.cos(0.3);
-  for (let py = 0; py < bh; py++) for (let px = 0; px < bw; px++) {
+  if (useCPU) for (let py = 0; py < bh; py++) for (let px = 0; px < bw; px++) {
     const o = (py * bw + px) * 4, x = (px - bw / 2) / (bw / 2) / zoom * 1.02, y = -(py - bh / 2) / (bh / 2) / zoom * 1.02, r2 = x * x + y * y;
     if (r2 > 1) { const rim = r2 < 1.1 ? (1.1 - r2) / 0.1 : 0; data[o] = data[o + 1] = data[o + 2] = 70 * rim * rim; data[o + 3] = 255; continue; }
     const z = Math.sqrt(1 - r2), lat = Math.asin(y * cl + z * sl), lon = lon0 + Math.atan2(x, z * cl - y * sl);
@@ -3682,26 +3798,28 @@ function globeFrame(t) {
     let L = day[ti] / 255; L = L * (1 - cd) + 0.92 * cd; L *= lit; const nk = clamp(-ndl * 3, 0, 1); L += (night[ti + 3] / 255) * nk * (1 - cd) * 0.4; L = L * (1 - limb) + 0.35 * limb;
     const g8 = Math.pow(clamp(L, 0, 1), 0.85) * 215 + 12; data[o] = g8; data[o + 1] = g8 + 3; data[o + 2] = g8 + 2; data[o + 3] = 255;
   }
-  GLOBE.off.getContext('2d').putImageData(GLOBE.buf, 0, 0);
-  g.fillStyle = '#0a0b0b'; g.fillRect(0, 0, W, H); const S = Math.min(W, H) * 1.0 * (zoom > 1.5 ? 1.9 : 1.0), gx = W / 2 - S / 2, gy = H / 2 - S / 2; g.imageSmoothingEnabled = true; g.drawImage(GLOBE.off, gx, gy, S, S);
-  g.fillStyle = 'rgba(255,255,255,0.4)'; const rs = mulberry(4); for (let i = 0; i < 110; i++) { const x = rs() * W, y = rs() * H; if (Math.hypot(x - W / 2, y - H / 2) < S / 2 * 0.98) continue; g.fillRect(x, y, 1 + rs(), 1 + rs()); }
+  if (useCPU) GLOBE.off.getContext('2d').putImageData(GLOBE.buf, 0, 0);
+  const zs = clamp((zoom - 1.15) / 1.6, 0, 1), S = Math.min(W, H) * (1 + 0.9 * zs * zs * (3 - 2 * zs)), gx = W / 2 - S / 2, gy = H / 2 - S / 2; /* screen size of the globe eases in with the zoom (it used to jump at 1.5) */
+  if (GLOBE.screenU) GLOBE.screenU.on.value = useGL ? 1 : 0;
+  if (useGL) { g.clearRect(0, 0, W, H); globeRenderGL(t, cam.lon, cam.lat, zoom / 1.02 * S / 2, W, H); } else { g.fillStyle = '#0a0b0b'; g.fillRect(0, 0, W, H); if (useCPU) { g.imageSmoothingEnabled = true; g.drawImage(GLOBE.off, gx, gy, S, S); } }
+  if (!useGL) { g.fillStyle = 'rgba(255,255,255,0.4)'; const rs = mulberry(4); for (let i = 0; i < 110; i++) { const x = rs() * W, y = rs() * H; if (Math.hypot(x - W / 2, y - H / 2) < S / 2 * 0.98) continue; g.fillRect(x, y, 1 + rs(), 1 + rs()); } }
   const proj = (lon, lat) => { const la = lat * Math.PI / 180, lo = lon * Math.PI / 180 - lon0, cx = Math.cos(la) * Math.sin(lo), cy = Math.sin(la) * cl - Math.cos(la) * Math.cos(lo) * sl, cz = Math.sin(la) * sl + Math.cos(la) * Math.cos(lo) * cl; return { x: W / 2 + cx * zoom / 1.02 * S / 2, y: H / 2 - cy * zoom / 1.02 * S / 2, vis: cz > 0.05, depth: cz }; };
   // graticule every 15°, faint, only on the lit hemisphere of the view
-  g.strokeStyle = 'rgba(200,210,205,0.13)'; g.lineWidth = 1; for (let la = -75; la <= 75; la += 15) { g.beginPath(); let pen = false; for (let lo = -180; lo <= 180; lo += 3) { const p = proj(lo, la); if (!p.vis) { pen = false; continue; } pen ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); pen = true; } g.stroke(); }
+  g.strokeStyle = useGL ? 'rgba(200,225,215,0.07)' : 'rgba(200,210,205,0.13)'; g.lineWidth = 1; for (let la = -75; la <= 75; la += 15) { g.beginPath(); let pen = false; for (let lo = -180; lo <= 180; lo += 3) { const p = proj(lo, la); if (!p.vis) { pen = false; continue; } pen ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); pen = true; } g.stroke(); }
   for (let lo = -180; lo < 180; lo += 15) { g.beginPath(); let pen = false; for (let la = -85; la <= 85; la += 3) { const p = proj(lo, la); if (!p.vis) { pen = false; continue; } pen ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); pen = true; } g.stroke(); }
   // site markers: project each hotspot; only draw those on the visible hemisphere
   g.font = '18px "Share Tech Mono", monospace';
-  for (const id in MAPS) { const m = MAPS[id], p = proj(m.lon, m.lat); if (!p.vis) continue; const sel = id === selMap, ph = (t * 0.7 + (m.lon + 200) * 0.01) % 1, col = sel ? '#e8c890' : 'rgba(225,230,228,0.8)';
+  for (const id in MAPS) { const m = MAPS[id], p = proj(m.lon, m.lat); if (!p.vis) continue; const sel = id === selMap, ph = (t * 0.7 + (m.lon + 200) * 0.01) % 1, col = sel ? '#46f59a' : 'rgba(225,230,228,0.8)'; g.shadowColor = sel ? 'rgba(70,245,154,0.9)' : 'transparent'; g.shadowBlur = sel ? 10 : 0;
     g.strokeStyle = col; g.lineWidth = sel ? 2 : 1.2; g.globalAlpha = 1 - ph; g.beginPath(); g.arc(p.x, p.y, 8 + ph * 30, 0, TAU); g.stroke(); g.globalAlpha = 1; g.beginPath(); g.arc(p.x, p.y, 6, 0, TAU); g.stroke(); g.fillStyle = col; g.beginPath(); g.arc(p.x, p.y, 2.5, 0, TAU); g.fill();
-    if (sel || GLOBE.cruise === id) { g.strokeStyle = col; g.strokeRect(p.x - 22, p.y - 22, 44, 44); g.beginPath(); g.moveTo(p.x + 22, p.y - 22); g.lineTo(p.x + 60, p.y - 48); g.lineTo(p.x + 320, p.y - 48); g.stroke(); g.fillStyle = sel ? '#f0dcb0' : '#dcdcd4'; g.font = 'bold 20px "Share Tech Mono", monospace'; g.fillText(m.site.toUpperCase(), p.x + 66, p.y - 56); g.font = '15px "Share Tech Mono", monospace'; g.fillStyle = '#b9c4be'; g.fillText(`${Math.abs(m.lat).toFixed(1)}°${m.lat < 0 ? 'S' : 'N'} ${Math.abs(m.lon).toFixed(1)}°${m.lon < 0 ? 'W' : 'E'} · ${m.cond}`, p.x + 66, p.y - 36); }
-    else { g.fillStyle = '#cfd4d0'; g.font = '16px "Share Tech Mono", monospace'; g.fillText(m.site, p.x + 12, p.y + 20); } }
+    if (sel || GLOBE.cruise === id) { g.strokeStyle = col; g.strokeRect(p.x - 22, p.y - 22, 44, 44); g.beginPath(); g.moveTo(p.x + 22, p.y - 22); g.lineTo(p.x + 60, p.y - 48); g.lineTo(p.x + 320, p.y - 48); g.stroke(); g.fillStyle = sel ? '#c8ffe0' : '#dcdcd4'; g.font = 'bold 20px "Share Tech Mono", monospace'; g.fillText(m.site.toUpperCase(), p.x + 66, p.y - 56); g.font = '15px "Share Tech Mono", monospace'; g.fillStyle = '#b9c4be'; g.fillText(`${Math.abs(m.lat).toFixed(1)}°${m.lat < 0 ? 'S' : 'N'} ${Math.abs(m.lon).toFixed(1)}°${m.lon < 0 ? 'W' : 'E'} · ${m.cond}`, p.x + 66, p.y - 36); }
+    else { g.fillStyle = '#cfd4d0'; g.font = '16px "Share Tech Mono", monospace'; g.fillText(m.site, p.x + 12, p.y + 20); } g.shadowBlur = 0; }
   // live tracks from the array: a short vector that drags the camera toward it briefly
   if (Math.random() < 0.01 && menu.tracks.length < 4) { const ids = Object.keys(MAPS), near = MAPS[pick(ids)], lon = near.lon + rand(-14, 14), lat = near.lat + rand(-9, 9), id = 'E-' + String(1000 + Math.random() * 9000 | 0), unc = Math.random() < 0.35; menu.tracks.push({ lon, lat, dl: rand(-6, 6), dt: rand(-4, 4), t0: t, id, unc }); menu.log.unshift({ id, pos: `${Math.abs(lat).toFixed(1)}°${lat < 0 ? 'S' : 'N'} ${Math.abs(lon).toFixed(1)}°${lon < 0 ? 'W' : 'E'}`, txt: unc ? 'UNCORRELATED — tasking psionic assets' : pick(['meteoric', 'debris re-entry', 'aircraft']) }); menu.log.length = Math.min(menu.log.length, 12); if (unc && GLOBE.user <= 0 && GLOBE.cruise) { GLOBE.tgt.lon = lon; GLOBE.tgt.lat = lat; GLOBE.tourT = Math.max(GLOBE.tourT, 3); } }
   menu.tracks = menu.tracks.filter(k => t - k.t0 < 7);
   for (const k of menu.tracks) { const a = (t - k.t0) / 7, p0 = proj(k.lon, k.lat), p1 = proj(k.lon + k.dl * Math.min(a * 2, 1), k.lat + k.dt * Math.min(a * 2, 1)); if (!p0.vis || !p1.vis) continue; g.strokeStyle = k.unc ? `rgba(240,190,150,${1 - a})` : `rgba(255,255,255,${0.8 * (1 - a)})`; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(p0.x, p0.y); g.lineTo(p1.x, p1.y); g.stroke(); g.setLineDash([]); g.fillStyle = g.strokeStyle; g.fillRect(p1.x - 2, p1.y - 2, 4, 4); g.font = '15px "Share Tech Mono", monospace'; g.fillText(k.id + (k.unc ? ' ◆' : ''), p1.x + 7, p1.y - 5); }
   // sensor furniture: frame, crosshair ticks, scale bar, timestamp and a slow scan line like a real feed
   g.strokeStyle = 'rgba(200,210,205,0.3)'; g.lineWidth = 1; g.strokeRect(14, 14, W - 28, H - 28); for (const [x, y, dx, dy] of [[W / 2, 30, 0, 18], [W / 2, H - 30, 0, -18], [30, H / 2, 18, 0], [W - 30, H / 2, -18, 0]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx, y + dy); g.stroke(); }
-  const d = new Date(), zt = `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}${String(d.getUTCSeconds()).padStart(2, '0')}Z`; g.fillStyle = '#c4ccc8'; g.font = '16px "Share Tech Mono", monospace'; g.textAlign = 'left'; g.fillText(`SKYWATCH · EO/PAN · ${cam.zoom > 2 ? 'TRACK' : 'SEARCH'}`, 24, 36);
+  const d = new Date(), zt = `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}${String(d.getUTCSeconds()).padStart(2, '0')}Z`; g.fillStyle = '#c4ccc8'; g.font = '16px "Share Tech Mono", monospace'; g.textAlign = 'left'; g.fillText(`SKYWATCH · ${useGL ? 'EO/RGB TRUE COLOUR' : 'EO/PAN'} · ${cam.zoom > 2 ? 'TRACK' : 'SEARCH'}`, 24, 36);
   g.textAlign = 'right'; g.fillText(`${zt} · GSD ${(820 / cam.zoom).toFixed(0)} M · SELECT A SITE`, W - 24, 36); g.textAlign = 'left';
   const sb = Math.round(S / 2 / zoom * 0.2); g.fillRect(24, H - 34, sb, 2); g.fillRect(24, H - 38, 1, 8); g.fillRect(24 + sb, H - 38, 1, 8); g.font = '13px "Share Tech Mono", monospace'; g.fillText(`${Math.round(1274 / zoom)} KM`, 28 + sb, H - 32);
   const scan = (t * 0.11 % 1) * H; g.fillStyle = 'rgba(255,255,255,0.035)'; g.fillRect(0, scan, W, 3);
@@ -3710,7 +3828,71 @@ function globeFrame(t) {
 function globePick(x, y) { // x,y in earth-canvas pixels
   if (!GLOBE.proj) return null; let best = null, bd = 60; for (const id in MAPS) { const p = GLOBE.proj(MAPS[id].lon, MAPS[id].lat); if (!p.vis) continue; const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = id; } } return best;
 }
-function globeGoto(id) { const m = MAPS[id]; Object.assign(GLOBE.tgt, { lon: m.lon, lat: m.lat, zoom: 3.2 }); GLOBE.user = 12; GLOBE.cruise = id; }
+function globeGoto(id) { const m = MAPS[id]; Object.assign(GLOBE.tgt, { lon: m.lon, lat: m.lat, zoom: 2.7 }); GLOBE.user = 12; GLOBE.cruise = id; }
+
+// ----- the satellite globe proper: NASA Blue Marble imagery on a lit WebGL sphere, rendered off-screen and shown on the main wall screen -----
+// img/earth_day.jpg  4096x2048 true-colour Blue Marble (public domain, NASA Visible Earth).
+// img/earth_aux.jpg  2048x1024 data map: R = city lights (NASA Earth at Night), G = cloud cover (Blue Marble clouds), B = water mask for sun glint.
+// The camera is orthographic so a lon/lat lands on exactly the pixel proj() in globeFrame gives it: markers, tracks and clicks stay on the imagery.
+// Until both images arrive (or if they cannot load, e.g. opened from file://) the procedural globe above is drawn instead.
+const GLOBE_VS = 'varying vec3 vN; varying vec2 vUv; void main() { vN = normal; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+const GLOBE_FS = `uniform sampler2D day, aux; uniform vec3 sun, view; uniform float drift;
+varying vec3 vN; varying vec2 vUv;
+void main() {
+  vec3 n = normalize(vN); float ndl = dot(n, sun), mu = max(dot(n, view), 0.0);
+  vec3 d = texture2D(day, vUv).rgb; vec4 a = texture2D(aux, vUv);
+  vec2 cuv = vec2(vUv.x + drift, vUv.y); float cl = 0.25 * (texture2D(aux, cuv + vec2(0.00025, 0.0005)).g + texture2D(aux, cuv - vec2(0.00025, 0.0005)).g + texture2D(aux, cuv + vec2(-0.00025, 0.0005)).g + texture2D(aux, cuv + vec2(0.00025, -0.0005)).g), cs = texture2D(aux, cuv + vec2(0.0016, 0.001)).g;
+  float dayK = smoothstep(-0.14, 0.22, ndl), diff = max(ndl, 0.0) * 0.82 + 0.16 * smoothstep(-0.3, 0.25, ndl) + 0.018;
+  vec3 col = d * 1.08 * (1.0 - 0.4 * cs * (1.0 - cl)) * diff;
+  vec3 h = normalize(sun + view); float nh = max(dot(n, h), 0.0);
+  col += vec3(1.0, 0.9, 0.75) * a.b * (pow(nh, 400.0) * 0.3 + pow(nh, 40.0) * 0.04) * dayK * (1.0 - cl);
+  col = mix(col, vec3(0.97, 0.98, 1.0) * diff * 1.05, cl * 0.9);
+  float term = exp(-ndl * ndl * 40.0); col *= mix(vec3(1.0), vec3(1.2, 0.78, 0.55), term * 0.55 * dayK);
+  col += vec3(1.0, 0.7, 0.36) * pow(a.r, 1.3) * 1.6 * (1.0 - smoothstep(-0.06, 0.12, ndl)) * (1.0 - cl * 0.85);
+  float fr = pow(1.0 - mu, 2.6); col = mix(col, vec3(0.3, 0.55, 1.0) * (0.12 + 0.9 * smoothstep(-0.35, 0.5, ndl)), fr * 0.7);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+const HALO_FS = `uniform vec3 sun, view; varying vec3 vN; varying vec2 vUv;
+void main() {
+  vec3 n = normalize(vN); float rho = length(cross(n, view)) * 1.07, k = clamp((1.07 - rho) / 0.07, 0.0, 1.0);
+  vec3 flat_ = normalize(n - dot(n, view) * view); float lit = smoothstep(-0.45, 0.55, dot(flat_, sun));
+  gl_FragColor = vec4(vec3(0.3, 0.55, 1.0) * pow(k, 2.2) * (0.15 + 0.85 * lit) * 0.9, 1.0);
+}`;
+function globeGL() {
+  if (GLOBE.gl !== undefined) return GLOBE.gl;
+  GLOBE.gl = null; if (typeof THREE === 'undefined' || typeof renderer === 'undefined') return null;
+  const S = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 12), L = new THREE.TextureLoader(); let n = 0;
+  S.background = new THREE.Color(0x020406);
+  const done = () => { if (++n === 2) GLOBE.ready = true; }, fail = () => { GLOBE.failed = true; };
+  const day = L.load('img/earth_day.jpg', done, undefined, fail), aux = L.load('img/earth_aux.jpg', done, undefined, fail);
+  day.colorSpace = THREE.SRGBColorSpace; day.anisotropy = aux.anisotropy = 8; aux.wrapS = THREE.RepeatWrapping;
+  const U = { day: { value: day }, aux: { value: aux }, sun: { value: new THREE.Vector3(0, 0, 1) }, view: { value: new THREE.Vector3(0, 0, 1) }, drift: { value: 0 } };
+  S.add(new THREE.Mesh(new THREE.SphereGeometry(1, 160, 80), new THREE.ShaderMaterial({ uniforms: U, vertexShader: GLOBE_VS, fragmentShader: GLOBE_FS })));
+  S.add(new THREE.Mesh(new THREE.SphereGeometry(1.07, 96, 48), new THREE.ShaderMaterial({ uniforms: U, vertexShader: GLOBE_VS, fragmentShader: HALO_FS, side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })));
+  // star field on a far shell: it wheels past behind the globe as the camera swings between sites
+  const r = mulberry(12), N = 7000, pos = new Float32Array(N * 3), colr = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) { const z = r() * 2 - 1, a = r() * TAU, s = Math.sqrt(1 - z * z), b = Math.pow(r(), 3) * 0.9 + 0.08, warm = r(); pos.set([Math.cos(a) * s * 6, z * 6, Math.sin(a) * s * 6], i * 3); colr.set([b * (0.85 + 0.15 * warm), b * 0.92, b * (1.05 - 0.2 * warm)], i * 3); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('color', new THREE.BufferAttribute(colr, 3));
+  S.add(new THREE.Points(sg, new THREE.PointsMaterial({ size: 1.25, sizeAttenuation: false, vertexColors: true, depthWrite: false })));
+  const rt = new THREE.WebGLRenderTarget(1200, 600, { type: THREE.HalfFloatType });
+  return GLOBE.gl = { S, cam, U, rt };
+}
+function globeRenderGL(t, lon, lat, R, W, H) {
+  const G3 = GLOBE.gl, D = Math.PI / 180, lo = lon * D, la = lat * D, V = new THREE.Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), -Math.cos(la) * Math.sin(lo));
+  const c = G3.cam; c.left = -W / 2 / R; c.right = W / 2 / R; c.top = H / 2 / R; c.bottom = -H / 2 / R; c.updateProjectionMatrix(); c.position.copy(V).multiplyScalar(4); c.up.set(0, 1, 0); c.lookAt(0, 0, 0); c.updateMatrixWorld();
+  // sun fixed relative to the view: high on the upper left, so the site in the middle is always in daylight and the night side with its city lights curls round the right limb
+  const right = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 1), sw = 0.5 + 0.12 * Math.sin(t * 0.05);
+  G3.U.sun.value.copy(V).multiplyScalar(0.62).addScaledVector(right, -sw).addScaledVector(up, 0.38).normalize(); G3.U.view.value.copy(V); G3.U.drift.value = (t * 0.0009) % 1;
+  const prev = renderer.getRenderTarget(); renderer.setRenderTarget(G3.rt); renderer.render(G3.S, c); renderer.setRenderTarget(prev);
+}
+// material for the wall screen: the rendered globe underneath, the 2D overlay canvas (markers, tracks, sensor text) composited on top
+function globeScreenMat(canvas, k, push) {
+  const ov = new THREE.CanvasTexture(canvas); ov.colorSpace = THREE.SRGBColorSpace; ov.anisotropy = 8; push(ov); const gl = globeGL();
+  const U = { ov: { value: ov }, glt: { value: gl ? gl.rt.texture : null }, on: { value: 0 }, k: { value: k } };
+  GLOBE.screenU = U;
+  return new THREE.ShaderMaterial({ uniforms: U, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform sampler2D ov, glt; uniform float on, k; varying vec2 vUv; void main() { vec4 o = texture2D(ov, vUv); vec3 c = o.rgb; if (on > 0.5) c = mix(texture2D(glt, vUv).rgb * 0.82, o.rgb, o.a); gl_FragColor = vec4(c * k, 1.0); }' });
+}
 
 // ===== intro briefing =====
 // Plays before the title the first time the page is opened (and from the title's "Replay briefing" button). A typed memo: the
