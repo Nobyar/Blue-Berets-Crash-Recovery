@@ -3248,17 +3248,12 @@ function teamDrive(v, dt) {
   const lead = P.veh && P.veh !== v ? P.veh : null, R = TM; R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
   let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
-  // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
-  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
-  if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
   const want = lead ? clamp((dist - 10) * 0.7, 0, Math.min(26, lead.vel.length() + 4)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, 1); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
-  if (!v.chk) v.chk = { t: 0, x: v.pos.x, z: v.pos.z }; v.chk.t += dt; v.stuck = 0; if (v.chk.t > 1.5) { if (t > 0.15 && Math.hypot(v.pos.x - v.chk.x, v.pos.z - v.chk.z) < 1.2) v.stuck = 9; v.chk.t = 0; v.chk.x = v.pos.x; v.chk.z = v.pos.z; } if (v.stuck > 1.2) { v.backT = 1.8; v.stuck = 0; v.stuckN = (v.stuckN || 0) + 1; v.backS = (ang > 0 ? -1 : 1) * (v.stuckN % 2 ? 1 : -1); v.detT = 3.5; v.detS = -v.backS; }
-  if (Math.abs(spd) > 5) v.stuckN = 0;
-  if (v.backT > 0) { v.backT -= dt; return { t: -0.8, s: v.backS, hb: false }; }
-  if (v.detT > 0) { v.detT -= dt; return { t: 0.7, s: v.detS * (v.detT > 1.5 ? 1 : 0.3), hb: false }; } // after backing out, swing wide round whatever it was before aiming at the target again
-  if (t > 0) { const look = 6 + Math.abs(spd) * 0.6, rt = T1.set(-fwd.z, 0, fwd.x); let blocked = 0; for (const sd of [-1, 1]) { const a0 = T4.copy(v.pos).addScaledVector(rt, sd * 1.1), b0 = T2.copy(a0).addScaledVector(fwd, look); if (segColliders(a0, b0)) { s += sd * -0.8; t = Math.min(t, 0.35); blocked++; } } if (blocked === 2) s = (v.stuckN || 0) % 2 ? -1 : 1; s = clamp(s, -1, 1); } // both feelers blocked: commit to one side instead of driving straight in
+  v.stuck = (t > 0.4 && Math.abs(spd) < 0.6) ? (v.stuck || 0) + dt : 0; if (v.stuck > 1.2) { v.backT = 1.6; v.stuck = 0; v.backS = ang > 0 ? -1 : 1; }
+  if (v.backT > 0) { v.backT -= dt; return { t: -0.7, s: v.backS, hb: false }; }
+  if (t > 0) { const look = 6 + Math.abs(spd) * 0.6, rt = T1.set(-fwd.z, 0, fwd.x); for (const sd of [-1, 1]) { const a0 = T4.copy(v.pos).addScaledVector(rt, sd * 1.1), b0 = T2.copy(a0).addScaledVector(fwd, look); if (segColliders(a0, b0)) { s += sd * -0.8; t = Math.min(t, 0.35); } } s = clamp(s, -1, 1); }
   if (spd < -0.5) s = -s;
   return { t, s, hb: !lead && spd < 1 && dist < 16 };
 }
@@ -3666,18 +3661,15 @@ function updateTeam(dt) {
     if (c.riding) { c.hidden = true; c.pos.copy(c.riding.pos); if (!P.veh && tv.vel.length() < 1.5 && tv.pos.distanceTo(P.pos) < 36) { c.riding = null; c.hidden = false; const o = FORM[c.role]; T3.set(o[0] * 0.5, 0, 1.2 + Math.abs(o[1]) * 0.4).applyQuaternion(tv.quat); c.pos.x += T3.x; c.pos.z += T3.z; c.pos.y = heightAt(c.pos.x, c.pos.z); fxDust(c.pos, 3, 0.5, 2, 1); if (!tv.saidOut || G.t - tv.saidOut > 20) { tv.saidOut = G.t; radio('a1', 'Bravo element dismounting on your six.'); } } updateChar(c, dt); continue; }
     const dP = c.pos.distanceTo(P.pos), o = FORM[c.role]; let tx, tz, speed = 4.2, crouch = 0, stop = 0.8;
     const tgt = nearestHostile(c.pos, 95); c.cool -= dt;
-    const down = !!w || ph === 'secure' || ph === 'recover' || ph === 'extract'; // once the craft is on the ground the team stops travelling on foot: they hold for the player and move by truck
-    if ((ph === 'secure' || ph === 'recover') && w && !P.veh && P.pos.distanceTo(w.pos) < 85 && c.pos.distanceTo(w.pos) < 135) {
+    if ((ph === 'secure' || ph === 'recover') && w && dP < 260) {
       const idx = G.team.indexOf(c), a = idx / 5 * TAU + 0.6, rad = c.role === 'lead' ? 26 : c.role === 'tech' ? 30 : 21; tx = w.pos.x + Math.cos(a) * rad; tz = w.pos.z + Math.sin(a) * rad; speed = 5.8;
       if (tgt) { let cover = null, cd = 16; for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key) { const dd = Math.hypot(d.p.x - c.pos.x, d.p.z - c.pos.z); if (dd < cd) { cd = dd; cover = d; } } for (const b of boulders) { const dd = Math.hypot(b.x - c.pos.x, b.z - c.pos.z); if (dd < cd) { cd = dd; cover = { p: T3.set(b.x, 0, b.z).clone(), r: b.r }; } } if (cover) { const dx = cover.p.x - tgt.pos.x, dz = cover.p.z - tgt.pos.z, L = Math.hypot(dx, dz) || 1; tx = cover.p.x + dx / L * (cover.r + 1); tz = cover.p.z + dz / L * (cover.r + 1); c.inCover = true; } }
       if (ph === 'recover' && c.role === 'tech') { let it = null, bd = 1e9; for (const d of G.debris) if (d.tagged && !d.collected) { const dd = d.p.distanceTo(c.pos); if (dd < bd) { bd = dd; it = d; } } if (it) { tx = it.p.x; tz = it.p.z; stop = 1.4; if (bd < 1.8) { c.workT = (c.workT || 0) + dt; crouch = 1; if (c.workT > 3) { c.workT = 0; it.collected = true; it.gone = true; G.stats.collected = (G.stats.collected || 0) + 1; radio('tech', pick(['Item bagged and logged.', 'Bagged. It is lighter than it should be.', 'Sealed and logged.'])); } } } else if (G.bodyBag) { tx = G.bodyBag.position.x + 2; tz = G.bodyBag.position.z + 1; } }
       crouch = Math.max(crouch, 1);
     } else {
       tx = P.pos.x + rt.x * o[0] - fw.x * o[1]; tz = P.pos.z + rt.z * o[0] - fw.z * o[1]; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 1.2;
-      if (down && !P.veh) { // player on foot after the crash: stay close at a walk; if he gets ahead, go back to the truck and bring it up
-        const dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z); if (dP > 42) { if (dT < 26) { c.riding = tv; c.hidden = true; if (!tv.saidUp || G.t - tv.saidUp > 40) { tv.saidUp = G.t; radio('lead', 'Hold up, Six. We are bringing the truck to you.', { pri: 2 }); } } else { tx = tv.pos.x; tz = tv.pos.z; speed = 4; stop = 3; } } else { speed = Math.min(speed, 3); if (dP < 14 && (!tv.saidWait || G.t - tv.saidWait > 90) && P.vel.lengthSq() < 1) { tv.saidWait = G.t; radio('lead', 'Bravo is holding on you, Six. Take a vehicle and we will follow.', { pri: 1 }); } } }
       if (P.veh && P.veh !== tv) { c.riding = tv; c.hidden = true; if (!tv.saidIn || G.t - tv.saidIn > 30) { tv.saidIn = G.t; radio('lead', 'Bravo is mounted. We are behind you, Six. Lead the way.', { pri: 2 }); } }
-      if (dP > 240 && !P.veh && !down) { T3.copy(P.pos).addScaledVector(fw, -45).addScaledVector(rt, o[0] * 2); c.pos.set(T3.x, heightAt(T3.x, T3.z), T3.z); if (!G.catchT || G.t - G.catchT > 60) { G.catchT = G.t; radio('a1', 'Bravo element dismounting on your six.'); } }
+      if (dP > 240 && !P.veh) { T3.copy(P.pos).addScaledVector(fw, -45).addScaledVector(rt, o[0] * 2); c.pos.set(T3.x, heightAt(T3.x, T3.z), T3.z); if (!G.catchT || G.t - G.catchT > 60) { G.catchT = G.t; radio('a1', 'Bravo element dismounting on your six.'); } }
     }
     const arrived = moveChar(c, tx, tz, tgt && c.inCover ? 6.5 : speed, dt, stop);
     if (dP < 1.3 && !P.veh) { const dx = c.pos.x - P.pos.x, dz = c.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; c.pos.x += dx / L * dt * 3; c.pos.z += dz / L * dt * 3; }
