@@ -63,7 +63,7 @@ function spawnCraft(species, flyby) {
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
 // The craft works a patch of sky 750 to 1,000 m from the bunker, toward the lake, so the crash lands in that band: a short drive or a walk.
-const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = 875; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
+const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
 function craftFly(c, dt) {
   const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
   const pickPt = (minD, maxD) => { for (let i = 0; i < 8; i++) { const a = rand(TAU), d = rand(minD, maxD), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d; if (Math.hypot(x - AREA.x, z - AREA.z) < AREA.r) return ai.tgt.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); } return ai.tgt.set(AREA.x + rand(-0.7, 0.7) * AREA.r, heightAt(AREA.x, AREA.z) + rand(S.alt[0], S.alt[1]), AREA.z + rand(-0.7, 0.7) * AREA.r); };

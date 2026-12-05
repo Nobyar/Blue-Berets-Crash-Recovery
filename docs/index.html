@@ -352,7 +352,7 @@ const MESAS = [ // x, z, rx, rz, height, steepness (inner fraction)
 // ---- sites, building pads and dirt trails ----
 // SITES places the crash area and the two abandoned clusters on the line from the FOB toward the lake. PADS are levelled when the
 // terrain is generated, so every structure stands on flat, open ground. TRAILS are unpaved tracks that follow the lie of the land.
-const SITES = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L0 = Math.hypot(dx, dz), ux = dx / L0, uz = dz / L0, at = (a, s) => [F.x + ux * a - uz * s, F.z + uz * a + ux * s]; return { d: 875, at, area: at(875, 0), c1: at(875 * 0.42, -150), c2: at(875 * 0.78, 170), guard: at(70, 24) }; })();
+const SITES = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L0 = Math.hypot(dx, dz), ux = dx / L0, uz = dz / L0, at = (a, s) => [F.x + ux * a - uz * s, F.z + uz * a + ux * s]; const d = 656; /* crash area: 25% closer to the base than the original 875 m */ return { d, at, area: at(d, 0), c1: at(875 * 0.42, -150), c2: at(875 * 0.78, 170), guard: at(70, 24) }; })();
 const PADS = [[LM.fob.x + 10, LM.fob.z + 2, 88], [LM.gas.x + 10, LM.gas.z + 2, 46], [LM.bunkers.x + 18, LM.bunkers.z - 2, 84], [...SITES.c1, 50], [...SITES.c2, 50], [...SITES.guard, 14]];
 function inPad(x, z, k = 1) { for (const p of PADS) if ((x - p[0]) ** 2 + (z - p[1]) ** 2 < (p[2] * k) ** 2) return true; return false; }
 const TRAIL_RAW = [
@@ -2793,7 +2793,7 @@ function spawnCraft(species, flyby) {
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
 // The craft works a patch of sky 750 to 1,000 m from the bunker, toward the lake, so the crash lands in that band: a short drive or a walk.
-const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = 875; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
+const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
 function craftFly(c, dt) {
   const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
   const pickPt = (minD, maxD) => { for (let i = 0; i < 8; i++) { const a = rand(TAU), d = rand(minD, maxD), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d; if (Math.hypot(x - AREA.x, z - AREA.z) < AREA.r) return ai.tgt.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); } return ai.tgt.set(AREA.x + rand(-0.7, 0.7) * AREA.r, heightAt(AREA.x, AREA.z) + rand(S.alt[0], S.alt[1]), AREA.z + rand(-0.7, 0.7) * AREA.r); };
