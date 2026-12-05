@@ -3,7 +3,7 @@
 // someone goes through alienShoot / hurtPlayer / damageChar, which are gated by hostileGate. Nothing here fires early.
 const TAC = {
   // reptilian: fights from cover, peeks to fire a short burst, relocates or flanks when pinned, charges a reloading player
-  rep: { coverWait: [1.1, 2.4], hurtWait: [2.2, 3.6], peekShots: [2, 4], peekGap: [0.32, 0.55], flankDist: [15, 22], flankAngle: [1.25, 1.85], chargeDist: 9, dodgeCool: [1.6, 2.6], dodgeDur: 0.42, dodgeSpeed: 2.1, moveShotGap: [0.9, 1.6] },
+  rep: { coverWait: [1.1, 2.4], hurtWait: [2.2, 3.6], peekShots: [2, 4], peekGap: [0.32, 0.55], flankDist: [15, 22], flankAngle: [1.25, 1.85], chargeDist: 9, pinned: 2.5, dodgeCool: [1.0, 1.8], dodgeDur: 0.42, dodgeSpeed: 2.1, moveShotGap: [0.9, 1.6] },
   // insectoid: rings the target, circles, lunges in up to three at a time, bites and falls back out to the ring
   ins: { ring: [7, 10.5], orbitRate: 0.55, lunges: 3, ringMin: 0.8, lungeSpeed: 1.55, lungeWait: [0.4, 1.4], retreat: [0.6, 1.1], dodgeCool: [0.9, 1.7], dodgeDur: 0.3, dodgeSpeed: 2.4 },
   // grey: keeps 14-24 m, circles, slips behind the hull or a rock, throws a weak psionic bolt, blinks sideways when aimed at
@@ -28,7 +28,7 @@ function findCover(a, tx, tz, maxR = 22, minFromThreat = 8) {
     const cx = cand[i], cz = cand[i + 1], r = cand[i + 2], dx = cx - tx, dz = cz - tz, L = Math.hypot(dx, dz) || 1; if (Math.abs(cx - a.pos.x) > maxR + r || Math.abs(cz - a.pos.z) > maxR + r) continue;
     const sx = cx + dx / L * (r + 0.9), sz = cz + dz / L * (r + 0.9), dA = Math.hypot(sx - a.pos.x, sz - a.pos.z), dT = Math.hypot(sx - tx, sz - tz); if (dA > maxR || dT < minFromThreat) continue;
     let taken = false; for (const o of G.aliens) if (o !== a && o.cover && Math.hypot(o.cover.x - sx, o.cover.z - sz) < 3) { taken = true; break; } if (taken) continue;
-    const s = dA + Math.max(0, dT - 30) * 0.6 + (a.lastCover && Math.hypot(a.lastCover.x - sx, a.lastCover.z - sz) < 2 ? 12 : 0); // prefer close, not too far back, and not the rock it just left
+    const s = dA * (a.flinch > 0.3 ? 2 : 1) + Math.max(0, dT - 30) * 0.6 + (a.lastCover && Math.hypot(a.lastCover.x - sx, a.lastCover.z - sz) < 2 ? 12 : 0); // prefer close, not too far back, and not the rock it just left
     if (s < bs) { bs = s; best = { x: sx, z: sz, cx, cz, r }; }
   }
   return best;
@@ -50,16 +50,19 @@ function repFight(a, nh, dt) {
   if (!a.roared) { a.roared = true; sfxTone(140, 45, 1.3, 0.5 / (1 + d / 40), 'sawtooth'); sfxNoise(1.2, 400, 0.3 / (1 + d / 40), 'lowpass', 0, 2, 100); }
   if (!a.tac) { a.tac = 'cover'; a.cover = null; a.tacT = 0; }
   // a hurt reptilian that has nowhere left to go, or a target that is reloading close by, gets charged
-  const reloading = nh.h === P && P.reload > 0, enrage = a.hp < a.kd.hp * 0.25 && !a.enraged;
+  const reloading = nh.h === P && P.reload > 0, enrage = a.hp < a.kd.hp * 0.25 && !a.enraged && d < 25;
   if (a.tac !== 'charge' && (d < C.chargeDist || (reloading && d < 20) || enrage)) { if (enrage) a.enraged = true; a.tac = 'charge'; a.tacT = rand(2.5, 4); a.cover = null; sfxTone(110, 40, 0.9, 0.45 / (1 + d / 40), 'sawtooth'); }
   if (a.dodgeCool <= 0 && !(a.tac === 'cover' && a.cover && Math.hypot(a.cover.x - a.pos.x, a.cover.z - a.pos.z) < 1.2) && underFire(a)) { a.dodgeCool = rr(C.dodgeCool); startDodge(a, nh.pos.x, nh.pos.z, C.dodgeDur, C.dodgeSpeed); }
   if (stepDodge(a, dt)) { faceChar(a, nh.pos.x, nh.pos.z, dt, 10); a.aim = 1; return; }
   const shoot = (gap, spread) => { if (a.cool <= 0 && d < 70 && clearShot(a.eye.clone(), tp)) { a.cool = rr(gap); a.shots = (a.shots || 0) + 1; T3.set(rand(-spread, spread), rand(-spread, spread) * 0.5, rand(-spread, spread)); alienShoot(a, tp.add(T3), 22, [1, 0.4, 0.1], 95, 1.1); } };
   if (a.tac === 'cover') { // run to cover, then hold low
     if (!a.cover) { a.cover = findCover(a, nh.pos.x, nh.pos.z); a.peeks = 0; if (!a.cover) { a.tac = 'flank'; a.tacT = 0; return; } }
-    const there = moveChar(a, a.cover.x, a.cover.z, a.kd.speed * 1.15, dt, 0.7);
+    const cx = a.cover.x - a.pos.x, cz = a.cover.z - a.pos.z, cL = Math.hypot(cx, cz) || 1, wv = Math.sin(a.t * 3.2 + a.phase) * Math.min(2.5, cL * 0.3); // weaves on the run so a tracking shooter keeps missing
+    const there = moveChar(a, a.cover.x - cz / cL * wv, a.cover.z + cx / cL * wv, a.kd.speed * 1.15, dt, 0.7) || cL < 0.9;
     if (!there) { a.crouch = lerp(a.crouch, 0.35, dt * 4); if (d < 40) { faceChar(a, nh.pos.x, nh.pos.z, dt, 2); shoot(C.moveShotGap, 1.2); } a.tacT = Math.max(a.tacT, rr(a.hp < a.kd.hp * 0.5 ? C.hurtWait : C.coverWait)); return; }
     a.crouch = lerp(a.crouch, 1, dt * 6); a.speedNow = lerp(a.speedNow, 0, dt * 8); faceChar(a, nh.pos.x, nh.pos.z, dt, 4);
+    a.pinnedT = underFire(a) ? (a.pinnedT || 0) + dt : Math.max(0, (a.pinnedT || 0) - dt * 0.5); // pinned down too long: break out and go round instead of waiting to be flanked
+    if (a.pinnedT > C.pinned) { a.pinnedT = 0; a.lastCover = a.cover; a.cover = null; a.tac = 'flank'; a.flankP = null; a.tacT = 0; return; }
     if (a.tacT <= 0 || (reloading && a.tacT < 1.2)) { a.peekSide = a.peekSide ? -a.peekSide : (Math.random() < 0.5 ? -1 : 1); a.tac = 'peek'; a.peekN = a.peekN0 = Math.round(rr(C.peekShots)); a.tacT = 2.4; a.cool = Math.min(a.cool, 0.25); }
   } else if (a.tac === 'peek') { // lean out round the side of the cover, fire a short burst, duck back
     const c = a.cover, dx = c.cx - nh.pos.x, dz = c.cz - nh.pos.z, L = Math.hypot(dx, dz) || 1, px = c.cx + dx / L * (c.r * 0.4) - dz / L * a.peekSide * (c.r + 1.1), pz = c.cz + dz / L * (c.r * 0.4) + dx / L * a.peekSide * (c.r + 1.1);
