@@ -734,6 +734,7 @@ function fireWeapon(W) {
 }
 function updateWeapons(dt) {
   if (P.dead || P.veh) { G.beamOn = false; return; }
+  if (pressed.wnext) cycleWeapon(1); else if (pressed.wprev) cycleWeapon(-1); // ←/→ keys (rebindable)
   for (let i = 0; i < WEAPONS.length; i++) if (pressed['slot' + (i + 1)] && P.w !== i) { P.w = i; P.swap = 1; P.reload = 0; sfxNoise(0.06, 2500, 0.08, 'bandpass'); }
   const W = WEAPONS[P.w]; G.beamOn = false; G.desOn = false;
   if (P.carry) { if (mouse.lp) dropCarry(true); return; }
