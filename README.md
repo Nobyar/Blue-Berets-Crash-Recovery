@@ -26,7 +26,7 @@ the Department of Defense / Department of War, the IceCube Neutrino Observatory,
 | 5, 6, T | Directed-energy emitter, laser designator, pulse-array burst |
 | 7 | Radiation survey meter (recoverable items read hot) |
 | G, B | Frag, flashbang |
-| F | Interact: vehicles, bunker door, breaching charge, tag / carry debris, restrain, talk |
+| F | Interact: vehicles, bunker door, breaching charge, tag key debris, restrain, talk |
 | X | Ask the psionic assets for an update |
 | N, L, M | Night vision, flashlight, map |
 | Esc / P, F1 / ` | Pause menu, debug menu |
