@@ -14,6 +14,11 @@ for k, m in meta.items():
     b = base64.b64encode(open(os.path.join(OUT, 'vo', k + '.mp3'), 'rb').read()).decode()
     if m['role'] == 'brief': sfx[k] = b; sfxdur[k] = m['dur']
     else: clips[k] = b; dur[k] = m['dur']
+# base-camp chatter (tools/gen_camp.py) is not in vo_meta: carry it over from the current voices.json
+if os.path.exists('voices.json'):
+    ov = json.load(open('voices.json'))
+    for k, v in ov['clips'].items():
+        if k.startswith('camp_'): clips[k] = v; dur[k] = ov['dur'][k]
 pre = [k for k in old['pre'] if k in sfx]
 json.dump({'v': 2, 'loops': old['loops'], 'dur': sfxdur, 'pre': pre, 'clips': sfx}, open('audio.json', 'w'))
 json.dump({'v': 2, 'dur': dur, 'clips': clips}, open('voices.json', 'w'))
