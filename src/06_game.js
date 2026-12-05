@@ -316,7 +316,7 @@ function updateRad(dt) {
   $('radv').textContent = radm.v < 10 ? radm.v.toFixed(2) : radm.v < 100 ? radm.v.toFixed(1) : Math.round(radm.v); $('radfill').style.width = k * 100 + '%'; $('radfill').style.background = k > 0.75 ? '#ff5030' : k > 0.4 ? '#ffb030' : '#58ff90';
   // tracker: the bearing eases toward the target (with a slow wander that grows with range), the dial and the text follow it
   const n = G.debris.filter(d => d.key && !d.tagged && !d.collected && !d.gone).length, td = radm.td;
-  if (tgt) { const want = radm.tdir + Math.sin(G.t * 0.7) * RAD_WANDER * td / 100; radm.dir = radm.show ? radm.dir + angDiff(want, radm.dir) * (1 - Math.exp(-dt * 5)) : want; }
+  if (tgt) { const want = radm.tdir + Math.sin(G.t * 0.7) * RAD_WANDER * td / 100; radm.dir = angDiff(radm.show ? radm.dir + angDiff(want, radm.dir) * (1 - Math.exp(-dt * 5)) : want, 0); /* keep it in -pi..pi, or a bearing that went round once reads as LEFT forever */ }
   radm.show = lerp(radm.show, tgt ? 1 : 0, 1 - Math.exp(-dt * 4));
   const band = td < 3.2 ? 'AT YOUR FEET' : td < 15 ? 'CLOSE' : td < 40 ? 'NEAR' : `~${Math.round(td / 10) * 10} m`;
   $('raddir').textContent = !tgt ? (n ? 'NO SOURCE IN RANGE — HEAD FOR THE WRECK' : 'ALL KEY SOURCES TAGGED') : td < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : Math.abs(radm.dir) < 0.14 + RAD_WANDER * td / 100 ? `▲ SOURCE AHEAD · ${band}` : radm.dir > 0 ? `◀ STRONGER LEFT · ${band}` : `STRONGER RIGHT ▶ · ${band}`;
