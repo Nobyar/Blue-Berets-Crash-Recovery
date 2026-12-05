@@ -3,6 +3,14 @@
 ## Code, art, music, writing
 Original to this project. All models and textures are generated in code at run time; the menu score is synthesized live.
 
+## Imagery (`img/`)
+The main-menu globe uses NASA imagery, which is in the public domain (NASA Visible Earth, https://visibleearth.nasa.gov/):
+- `img/earth_day.jpg`: Blue Marble Next Generation true-colour Earth with bathymetry, 4096x2048.
+- `img/earth_aux.jpg`: a data map packed from three NASA images, 2048x1024: red = city lights (Earth at Night),
+  green = cloud cover (Blue Marble clouds), blue = water mask (used for sun glint on the sea).
+These were taken from the copies redistributed with the three-globe examples (MIT) and webgl-earth (thematicmapping.org),
+resized and recompressed for the game.
+
 ## Libraries
 - three.js r160, MIT licence, loaded from jsDelivr.
 
