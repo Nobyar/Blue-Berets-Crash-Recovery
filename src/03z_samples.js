@@ -46,7 +46,7 @@ sfxShot = function (dist, kind = 'rifle') {
   if (dist < 3 && kind !== 'supp') { sfxNoise(0.012, 5200, 0.06, 'bandpass', 0.055, 7); sfxNoise(0.02, 2400, 0.04, 'bandpass', 0.085, 5); }  // bolt carrier
   if (dist < 3 && AU.amb) { const t = AU.ctx.currentTime, d = kind === 'supp' ? 0.75 : 0.4; AU.amb.gain.cancelScheduledValues(t); AU.amb.gain.setValueAtTime(d, t); AU.amb.gain.setTargetAtTime(1, t + 0.06, 0.3); } // your own shot briefly swallows the ambience
 };
-// ---- footsteps: shaped noise per surface (heel, sole, grit); no recorded source ----
+// ---- shaped-noise helper (also used for the wet impact of hits in 04_chars) ----
 function stepNoise(dur, freq, gain, type = 'lowpass', q = 0.7, sweepTo = 0, attack = 0.004, delay = 0, pan = 0) {
   if (!AU.on || G.mute || gain <= 0.0005) return; const c = AU.ctx, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = AU.noise; s.loop = true;
   const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur); f.Q.value = q;
@@ -58,18 +58,32 @@ function groundSurface(x, z) {
   if (k === 'ice') return b === 2 ? 'ice' : 'snow'; if (k === 'tundra') return b === 2 ? 'ice' : b === 4 ? 'gravel' : 'snow';
   if (k === 'jungle') return b === 2 || b === 6 ? 'mud' : b === 4 ? 'gravel' : 'litter'; return b === 4 ? 'gravel' : b === 6 ? 'soil' : b === 2 ? 'hardpan' : b === 1 || b === 5 ? 'rock' : 'soil';
 }
+// ---- footsteps: rendered takes per surface (see 03y_render). Each take is a boot heel (body thump + the surface's grain), a
+// roll onto the toe, and the material's own texture: gravel and grit as clusters of tiny resonant clicks, snow as a dense
+// rising crunch, mud as a low squelch with a suction pop as the boot lifts, leaf litter as dry crackle. Five takes per surface,
+// never the same take twice running, small pitch and level changes on top, and a quiet kit rattle on the heavier steps. ----
+const STEP = { takes: 5, gain: 0.65, kit: 0.16 };
+function stepFill(surface, d, sr) {
+  const G_ = (at, len, f, q, a, t) => rbGrain(d, sr, at, len, f, q, a, t), T_ = (at, len, f0, f1, a, atk, sh) => rbTone(d, sr, at, len, f0, f1, a, atk, sh);
+  const toe = rand(0.075, 0.115), heelBody = (f, dec, a) => { T_(0, dec, f * rand(1.05, 1.2), f * 0.8, a, 0.0015); G_(0, dec * 0.8, f * 2.2, 0.7, a * 0.6, 'lp'); T_(toe, dec * 0.7, f * 1.3, f, a * 0.35, 0.002); };
+  const cluster = (n, t0, spread, f0, f1, q0, q1, l0, l1, a0, a1) => { for (let k = 0; k < n; k++) G_(t0 + spread * Math.pow(Math.random(), 1.7), rand(l0, l1), rand(f0, f1), rand(q0, q1), rand(a0, a1)); };
+  if (surface === 'gravel') { heelBody(95, 0.035, 0.5); cluster(55, 0, 0.07, 1500, 6500, 2, 6, 0.0008, 0.003, 0.08, 0.35); cluster(35, toe, 0.06, 1800, 7000, 2, 6, 0.0008, 0.0025, 0.05, 0.25); cluster(10, toe + 0.05, 0.12, 2500, 6000, 3, 8, 0.001, 0.003, 0.02, 0.08); }
+  else if (surface === 'soil') { heelBody(90, 0.04, 0.55); cluster(40, 0, 0.09, 700, 2600, 1, 2.5, 0.002, 0.006, 0.05, 0.18); cluster(18, toe, 0.07, 900, 3000, 1, 2.5, 0.002, 0.005, 0.03, 0.12); G_(0.01, 0.09, 1600, 0.7, 0.05); }
+  else if (surface === 'hardpan') { heelBody(110, 0.028, 0.55); cluster(18, 0, 0.04, 2000, 4500, 2, 4, 0.0008, 0.002, 0.08, 0.3); G_(toe, 0.002, 3200, 2, 0.25); G_(toe + 0.01, 0.05, 2400, 0.8, 0.04); }
+  else if (surface === 'rock') { heelBody(125, 0.022, 0.6); G_(0, 0.0016, 2600, 1.2, 0.8); G_(0.002, 0.004, 1400, 3, 0.25); G_(toe, 0.0014, 3100, 1.2, 0.45); G_(toe + 0.006, rand(0.03, 0.06), 3200, 0.8, 0.06); cluster(4, toe, 0.05, 3000, 6000, 3, 6, 0.001, 0.002, 0.03, 0.1); }
+  else if (surface === 'snow') { heelBody(80, 0.045, 0.45); for (let k = 0; k < 220; k++) { const x = Math.pow(Math.random(), 0.7); G_(x * 0.15, rand(0.0008, 0.002), rand(900, 2400) * (0.85 + x * 0.3), rand(2, 4), rand(0.04, 0.16) * (0.4 + x)); } for (let k = 0; k < 4; k++) G_(rand(0.04, 0.15), rand(0.006, 0.012), rand(1200, 1900), 14, rand(0.05, 0.12)); cluster(60, toe + 0.03, 0.1, 1000, 2600, 2, 4, 0.0008, 0.002, 0.03, 0.1); }
+  else if (surface === 'ice') { heelBody(130, 0.016, 0.5); G_(0, 0.0018, 3600, 4, 0.7); T_(0.001, 0.035, rand(2700, 4100), rand(2600, 3900), 0.06); G_(toe, 0.0015, 4200, 4, 0.35); G_(toe + 0.004, 0.04, 6000, 0.7, 0.03, 'hp'); }
+  else if (surface === 'mud') { heelBody(70, 0.055, 0.6); for (let k = 0; k < 5; k++) G_(0.005 + k * 0.012, 0.03, 420 - k * 45, 4, 0.22); T_(toe + 0.07, 0.05, rand(650, 800), rand(220, 280), 0.12, 0.004, 1); G_(toe + 0.075, 0.03, 900, 3, 0.1); cluster(6, toe + 0.08, 0.05, 1200, 2500, 3, 6, 0.002, 0.005, 0.03, 0.07); }
+  else if (surface === 'litter') { heelBody(85, 0.04, 0.45); cluster(80, 0, 0.11, 2000, 8000, 1.5, 4, 0.0005, 0.002, 0.06, 0.4); cluster(40, toe, 0.09, 2500, 8500, 1.5, 4, 0.0005, 0.0018, 0.04, 0.3); if (Math.random() < 0.4) G_(rand(0.02, 0.1), 0.0012, rand(1500, 2200), 1.2, 0.8); G_(0.01, 0.12, 4000, 0.6, 0.03); }
+  else { heelBody(140, 0.018, 0.6); G_(0, 0.002, 1800, 1.5, 0.7); T_(0.001, 0.03, 900, 880, 0.08); T_(0.001, 0.02, 2400, 2350, 0.04); G_(toe, 0.0018, 2100, 1.5, 0.35); G_(toe + 0.004, 0.025, 3000, 0.8, 0.04); } // hard floor: bunker, rooms
+  rbNorm(d, 0.9);
+}
+// kit rattle: buckles, a sling swivel, magazines shifting in a pouch; a few metal tings and a soft fabric scuff
+function kitFill(d, sr) { const n = 2 + (Math.random() * 4 | 0); for (let k = 0; k < n; k++) { const at = rand(0.005, 0.07), f = rand(2400, 6200); rbTone(d, sr, at, rand(0.02, 0.06), f, f * 0.995, rand(0.15, 0.4), 0.0005); rbGrain(d, sr, at, 0.0015, f * 0.7, 2, 0.3); } rbGrain(d, sr, 0, 0.06, 1800, 0.7, 0.12); rbGrain(d, sr, rand(0.05, 0.09), 0.01, rand(900, 1400), 3, 0.25); rbNorm(d, 0.8); }
 function sfxStep(surface, power = 0.6, pan = 0) {
-  const v = power * rand(0.8, 1.1), r = rand(0.9, 1.12), toe = rand(0.07, 0.1);
-  stepNoise(0.07, 150 * r, 0.5 * v, 'lowpass', 0.8, 60, 0.003, 0, pan);                                    // boot heel: the weight of the step, on every surface
-  if (surface === 'soil') { stepNoise(0.11, 1900 * r, 0.14 * v, 'bandpass', 0.7, 900, 0.008, 0.004, pan); stepNoise(0.08, 2800 * r, 0.07 * v, 'bandpass', 0.8, 1500, 0.01, toe, pan); }
-  else if (surface === 'gravel') { stepNoise(0.1, 2600 * r, 0.16 * v, 'bandpass', 0.6, 1400, 0.004, 0.003, pan); for (let i = 0; i < 4; i++) stepNoise(0.014, rand(3200, 6200), rand(0.05, 0.11) * v, 'bandpass', 3, 0, 0.001, rand(0.005, 0.11), pan); }
-  else if (surface === 'hardpan') { stepNoise(0.05, 2300 * r, 0.12 * v, 'bandpass', 1, 1200, 0.002, 0.002, pan); if (Math.random() < 0.5) stepNoise(0.02, rand(3500, 5000), 0.06 * v, 'bandpass', 4, 0, 0.001, rand(0.02, 0.06), pan); }
-  else if (surface === 'rock') { stepNoise(0.035, 1800 * r, 0.16 * v, 'bandpass', 1.4, 0, 0.001, 0, pan); stepNoise(0.06, 3200 * r, 0.05 * v, 'highpass', 0.7, 0, 0.004, toe, pan); }
-  else if (surface === 'snow') { stepNoise(0.16, 1250 * r, 0.2 * v, 'bandpass', 2.2, 620, 0.012, 0.004, pan); stepNoise(0.1, 3400 * r, 0.06 * v, 'highpass', 0.7, 0, 0.02, 0.02, pan); stepNoise(0.09, 1000 * r, 0.09 * v, 'bandpass', 2.5, 700, 0.01, toe + 0.03, pan); }
-  else if (surface === 'ice') { stepNoise(0.03, 2600 * r, 0.14 * v, 'bandpass', 2, 0, 0.001, 0, pan); stepNoise(0.09, 4200 * r, 0.035 * v, 'highpass', 0.7, 0, 0.01, 0.03, pan); }
-  else if (surface === 'mud') { stepNoise(0.13, 520 * r, 0.3 * v, 'lowpass', 2.5, 180, 0.01, 0.003, pan); stepNoise(0.1, 900 * r, 0.12 * v, 'bandpass', 3, 380, 0.03, toe + 0.05, pan); }
-  else if (surface === 'litter') { stepNoise(0.1, 700 * r, 0.16 * v, 'lowpass', 1, 300, 0.006, 0.003, pan); for (let i = 0; i < 3; i++) stepNoise(0.02, rand(2400, 5200), rand(0.03, 0.08) * v, 'bandpass', 2.5, 0, 0.001, rand(0.01, 0.12), pan); }
-  else { stepNoise(0.04, 900 * r, 0.22 * v, 'bandpass', 1.2, 0, 0.001, 0, pan); stepNoise(0.05, 2400 * r, 0.05 * v, 'bandpass', 1, 0, 0.003, toe, pan); } // hard floor
+  if (!AU.on || G.mute || power <= 0.01) return; const takes = rbTakes('step_' + surface, STEP.takes, 0.45, ([d], sr) => stepFill(surface, d, sr));
+  rbPlay('step_' + surface, takes, { gain: STEP.gain * power * rand(0.85, 1.05), rate: rand(0.93, 1.07), pan });
+  if (power > 0.35 && Math.random() < power * 0.8) rbPlay('kit', rbTakes('kit', 6, 0.2, ([d], sr) => kitFill(d, sr)), { gain: STEP.kit * power * rand(0.6, 1), rate: rand(0.95, 1.05), pan: -pan * 0.5, delay: rand(0.02, 0.06) });
 }
 const sfxBoomSynth = sfxBoom;
 sfxBoom = function (dist, big = 1) { if (!useSamples()) return sfxBoomSynth(dist, big); const a = clamp(big, 0.35, 2.2) / (1 + dist / 280), dl = dist / 343; playClip(pick(['exp1', 'exp2']), { gain: a * 1.2, rate: clamp(1.08 - big * 0.14, 0.62, 1.1) * rand(0.96, 1.04), delay: dl, lp: dist > 90 ? 350 + 14000 * Math.exp(-dist / 520) : 0 }); sfxTone(72, 22, 1.1 * Math.min(big, 1.6), 0.9 * a, 'sine', dl); };
