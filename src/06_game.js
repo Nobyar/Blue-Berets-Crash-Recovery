@@ -75,7 +75,8 @@ function spawnOccupants(w) {
   else { out('plead'); for (let i = 0; i < 2; i++) mk('plead', { delay: i * 1.5 }); }
 }
 function releaseOccupants(w, all) { for (const a of G.aliens) if (a.inside && (all || a.hostile || a.beh === 'flee')) { a.inside = false; a.releaseT = Math.max(0.05, a.delay || 0); } if (!w.released) { w.released = true; sfxCreak(); } }
-function alienShoot(a, tgtPos, dmg, col, speed, size) { if (!hostileGate('projectile_spawn')) return; const o = a.pts[8].clone(), dir = T3.copy(tgtPos).sub(o).normalize(); dir.x += rand(-0.03, 0.03); dir.y += rand(-0.02, 0.02); dir.z += rand(-0.03, 0.03); G.bullets.push({ p: o, v: dir.normalize().multiplyScalar(speed), life: 4, dmg, owner: 'alien', bolt: true, col, size, o: o.clone() }); sfxTone(900, 200, 0.18, 0.25 / (1 + o.distanceTo(camera.position) / 40), 'sawtooth'); }
+// the bolt keeps dir as its velocity, so dir must be its own vector (a shared temp like T3 sent bolts wherever T3 was next used)
+function alienShoot(a, tgtPos, dmg, col, speed, size) { if (!hostileGate('projectile_spawn')) return; const o = a.pts[8].clone(), dir = v3().copy(tgtPos).sub(o).normalize(); dir.x += rand(-0.03, 0.03); dir.y += rand(-0.02, 0.02); dir.z += rand(-0.03, 0.03); G.bullets.push({ p: o, v: dir.normalize().multiplyScalar(speed), life: 4, dmg, owner: 'alien', bolt: true, col, size, o: o.clone() }); sfxTone(900, 200, 0.18, 0.25 / (1 + o.distanceTo(camera.position) / 40), 'sawtooth'); }
 function nearestHuman(p) { let best = P.dead ? null : P, bd = P.dead ? 1e9 : P.pos.distanceTo(p); for (const c of G.team) if (c.state === 'alive' && !c.hidden && !c.static) { const d = c.pos.distanceTo(p); if (d < bd) { bd = d; best = c; } } return { h: best, d: bd, pos: best ? best.pos : p }; }
 // the hive hisses together: when the player is close to any live, hostile insectoid, every insectoid on the site hisses at once
 function hiveHiss(dt) {
@@ -106,24 +107,24 @@ function updateAliens(dt) {
       a.stareCool = (a.stareCool || 3) - dt; const see = dP < 40 && terrainLOS(a.eye.clone(), camera.position);
       if (a.staring > 0) { a.staring -= dt; faceChar(a, P.pos.x, P.pos.z, dt, 12); a.speedNow = 0; G.stare = Math.max(G.stare || 0, 1); if (a.staring <= 0) { a.stareCool = rand(9, 15); a.fleeT = 4; } }
       else if (a.fleeT > 0) { a.fleeT -= dt; const dx = a.pos.x - P.pos.x, dz = a.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; moveChar(a, a.pos.x + dx / L * 20 + Math.sin(a.t * 3) * 8, a.pos.z + dz / L * 20 + Math.cos(a.t * 3) * 8, a.kd.speed * 1.2, dt); }
-      else if (see && dP < 16 && a.stareCool <= 0 && !G.god && !P.veh && hostileGate('ability_stare')) { a.staring = 1.7; P.frozen = 1.7; sfxTone(90, 2400, 1.6, 0.25, 'sine', 0, AU.master); headText(pick(['▒▒ BE STILL ▒▒', 'YOU SHOULD NOT HAVE COME', '▒ LOOK AT ME ▒']), 2); }
-      else if (dP > 13) moveChar(a, P.pos.x + Math.sin(a.t * 0.8) * 9, P.pos.z + Math.cos(a.t * 0.8) * 9, a.kd.speed * 0.8, dt, 2); else { faceChar(a, P.pos.x, P.pos.z, dt); a.speedNow = lerp(a.speedNow, 0, dt * 6); }
+      else if (see && dP < 18 && a.stareCool <= 0 && !G.god && !P.veh && hostileGate('ability_stare')) { a.staring = 1.7; P.frozen = 1.7; sfxTone(90, 2400, 1.6, 0.25, 'sine', 0, AU.master); headText(pick(['▒▒ BE STILL ▒▒', 'YOU SHOULD NOT HAVE COME', '▒ LOOK AT ME ▒']), 2); }
+      else greyMove(a, dP, dt, see && a.stareCool <= 0 && !P.veh); // circles, takes cover, throws bolts, blinks (06b_alientactics.js)
       if (a.hp < a.kd.hp * 0.4) { a.beh = 'flee'; a.hostile = false; }
     } else if (a.beh === 'flee') { // runs, then cowers; can be captured
       const dW = a.pos.distanceTo(w.pos); if (!a.cower) { const dx = a.pos.x - nh.pos.x, dz = a.pos.z - nh.pos.z, L = Math.hypot(dx, dz) || 1; moveChar(a, a.pos.x + dx / L * 20, a.pos.z + dz / L * 20, a.kd.speed, dt); if (dW > 55 || a.t > 14) a.cower = true; } else { a.pose = 'cower'; a.speedNow = 0; a.canCapture = true; faceChar(a, P.pos.x, P.pos.z, dt, 2); }
     } else if (a.beh === 'swarm') { // insectoid: rush, bite, burrow
       if (a.t > a.life && !a.burrow) { a.burrow = 1.4; sfxChitter(0.25 / (1 + dP / 20)); }
       if (a.burrow > 0) { a.burrow -= dt; a.speedNow = 0; a.pose = 'cower'; a.pos.y -= dt * 0.9; fxDust(a.pos, 1, 0.5, 1.5, 1.2); if (a.burrow <= 0) { G.stats.escaped = (G.stats.escaped || 0) + 1; a.remove(); if (!G.burrowSaid) { G.burrowSaid = true; radio('a2', 'They are going into the ground. Digging. They are under us.'); } } updateChar(a, dt); continue; }
-      if (nh.h) { moveChar(a, nh.pos.x + Math.sin(a.t * 5 + a.phase) * 3, nh.pos.z + Math.cos(a.t * 4 + a.phase) * 3, a.kd.speed, dt, 1.3); a.cool -= dt; if (nh.d < 1.9 && a.cool <= 0) { a.cool = 0.9; a.flinch = 0.6; a.swipe = 1; if (nh.h === P) hurtPlayer(13, 'alien'); else damageChar(nh.h, 16, null, 'alien'); sfxChitter(0.3); } }
+      if (nh.h) insFight(a, nh, dt); // rings the target, circles, lunges up to three at a time, falls back (06b_alientactics.js)
     } else if (a.beh === 'stalk') { // reptilian: flank out of sight, ambush
       a.ambush = a.ambush || (a.alert > 0 || dP < 20 || a.t > 30); a.cool -= dt;
       if (!a.ambush) { const dx = w.pos.x - P.pos.x, dz = w.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; const arrived = moveChar(a, w.pos.x + dx / L * (w.R + 6) + (a.delay ? 5 : -5), w.pos.z + dz / L * (w.R + 6), a.kd.speed * 0.7, dt, 1.5); a.crouch = lerp(a.crouch, arrived ? 1 : 0.4, dt * 4); if (arrived) faceChar(a, P.pos.x, P.pos.z, dt, 3); }
-      else if (nh.h) { a.crouch = lerp(a.crouch, 0, dt * 4); if (!a.roared) { a.roared = true; sfxTone(140, 45, 1.3, 0.5 / (1 + dP / 40), 'sawtooth'); sfxNoise(1.2, 400, 0.3 / (1 + dP / 40), 'lowpass', 0, 2, 100); } const tp = nh.h === P ? T4.set(P.pos.x, P.pos.y + 1.2, P.pos.z) : nh.h.pts[1]; if (nh.d > 14) moveChar(a, nh.pos.x, nh.pos.z, a.kd.speed, dt, 10); else { faceChar(a, nh.pos.x, nh.pos.z, dt, 8); a.speedNow = lerp(a.speedNow, 0, dt * 5); } if (nh.d < 70) { a.aim = 1; if (a.cool <= 0 && terrainLOS(a.eye.clone(), tp)) { a.cool = rand(0.6, 1.3); alienShoot(a, tp, 22, [1, 0.4, 0.1], 95, 1.1); } } if (nh.d < 2.6 && a.cool < 0.4) { a.cool = 1.2; a.swipe = 1; if (nh.h === P) { if (hostileEnabled()) P.vel.add(fwdOf(a.yaw, T1).multiplyScalar(7)); hurtPlayer(35, 'alien'); } else damageChar(nh.h, 70, fwdOf(a.yaw, T1), 'alien'); } }
+      else if (nh.h) { a.crouch = lerp(a.crouch, 0, dt * 4); repFight(a, nh, dt); } // cover, peek, flank, charge (06b_alientactics.js)
     } else if (a.beh === 'plead') { // nordic: stands, pleads silently
       const k = G.aliens.indexOf(a); const sx = w.exitP.x + Math.cos(w.hatchA + (k - 1) * 0.7) * 4, sz = w.exitP.z + Math.sin(w.hatchA + (k - 1) * 0.7) * 4; const arrived = moveChar(a, sx, sz, a.kd.speed, dt, 0.8); if (arrived) faceChar(a, P.pos.x, P.pos.z, dt, 2); a.pose = arrived ? 'hands' : 'stand'; a.canCapture = true; if (a.shamed) a.pose = 'kneel';
       a.pleadT = (a.pleadT || rand(3, 8)) - dt; if (dP < 14 && a.pleadT <= 0 && G.horror !== undefined) { a.pleadT = rand(14, 24); headText(pick(['we did not come to harm you', 'please. the others are already awake', 'you were told we fell. we were brought down', 'do not let them take us below', 'your viewer can hear us. ask her', 'we remember your grandfathers']), 5); }
     }
-    a.pos.y = a.burrow > 0 ? a.pos.y : heightAt(a.pos.x, a.pos.z); updateChar(a, dt);
+    a.pos.y = a.burrow > 0 ? a.pos.y : heightAt(a.pos.x, a.pos.z); if (a.hop > 0) { a.hop = Math.max(0, a.hop - dt); a.pos.y += Math.sin(a.hop / 0.35 * Math.PI) * 0.55; } updateChar(a, dt);
   }
   if (G.vanishT && G.t > G.vanishT) { G.vanishT = 0; radio('a3', 'Six, the body by the hull. It was right there. It is gone.'); }
 }
@@ -138,7 +139,7 @@ function clearMission() {
   if (G.craft) G.craft.dispose(); G.craft = null; if (G.flyby) { G.flyby.dispose(); G.flyby = null; }
   const w = G.wreck; LP.site.forEach(freeLight); freeLight(LP.spot); if (w) { if (w.hatchG && w.hatchG.parent) w.hatchG.parent.remove(w.hatchG); for (const o of w.props || []) scene.remove(o); if (w.pools) w.pools.forEach(p => scene.remove(p)); if (w.fused) w.fused.remove(); } G.wreck = null;
   for (const a of G.aliens.slice()) a.remove(); G.aliens = []; for (const d of G.debris) d.gone = true; updateDebris(0); for (const e of emitters) e.dead = true; if (G.bodyBag) scene.remove(G.bodyBag); G.bodyBag = null; G.bodyBagSrc = null; if (G.lz) scene.remove(G.lz.m); G.lz = null;
-  G.predict = null; G.lastPing = null; G.fix = null; G.blast = null; G.slowT = 0; G.stats = { start: G.t }; env.hush = 0; G.lightsOut = false; G.scares = null; G.finalEv = null; G.burrowSaid = G.warnedFire = false; G.vanishT = 0; setCraftVoice(null); $('cam').style.display = 'none'; down.pulseCool = 0; down.desCool = 0;
+  G.predict = null; G.lastPing = null; G.fix = null; G.blast = null; G.slowT = 0; G.stats = { start: G.t }; env.hush = 0; G.lightsOut = false; G.scares = null; G.finalEv = null; G.burrowSaid = G.warnedFire = G.ringSaid = G.blinkSaid = false; G.flankSaid = -99; G.vanishT = 0; setCraftVoice(null); $('cam').style.display = 'none'; down.pulseCool = 0; down.desCool = 0;
 }
 function startMission(species) {
   clearMission(); G.phase = 'intercept'; const c = spawnCraft(species); G.stats.species = species;
