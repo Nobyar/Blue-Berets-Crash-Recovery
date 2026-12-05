@@ -7,3 +7,6 @@ print(len(js),'bytes js')
 import shutil, os
 for f in ('audio.json','voices.json'):
     if os.path.exists(f): shutil.copy(f,'docs/'+f)
+# self-hosted imagery (main-menu globe textures)
+if os.path.isdir('img'):
+    shutil.copytree('img','docs/img',dirs_exist_ok=True)
