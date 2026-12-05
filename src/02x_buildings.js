@@ -35,8 +35,8 @@ function buildOutbuildings() {
     drums(K, p.x + 8.5, p.z - 3.5, 6); container(K, p.x - 3, p.z + 9, 0.08); mast(K, p.x - 3.6, p.z + 12.2, 11); shed(K, p.x + 9, p.z + 9.5, 4, 3, 2.6, -0.1, { wall: K.olive, roof: K.olive, door: true, lit: true, sign: 'COMMS', signBg: '#2a3328', signFg: '#d8e0c8' });
     cyl(1.2, 1.2, 2.2, K.white, p.x + 14, y + 1.1, p.z + 3, world, 14); cyl(0.08, 0.08, 1.2, K.rust, p.x + 14.5, y + 0.6, p.z + 4.3, world, 6); addCollider(p.x + 14, p.z + 3, 1.3, 1.3, 0, y, y + 2.3);
     shed(K, p.x + 16, p.z - 4, 1.4, 1.4, 2.3, 0.3, { wall: K.olive, roof: K.olive, door: true, back: false }); }
-  // --- guard post where the road leaves the FOB ---
-  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); cyl(0.05, 0.05, 1.1, K.white, p.x + 3, y + 0.55, p.z, world, 6); const arm = bx(5.5, 0.08, 0.08, mat(0xd04030), p.x + 5.7, y + 1.05, p.z, 0); for (let i = 0; i < 4; i++) bx(0.9, 0.09, 0.09, K.white, p.x + 3.9 + i * 1.4, y + 1.05, p.z, 0); for (let i = 0; i < 3; i++) bx(0.7, 0.26, 0.42, K.hesco, p.x - 1.9, y + 0.13 + i * 0.26, p.z + 1.8, 0); }
+  // --- guard post where the road leaves the FOB (no barrier arm across the road) ---
+  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); for (let i = 0; i < 3; i++) bx(0.7, 0.26, 0.42, K.hesco, p.x - 1.9, y + 0.13 + i * 0.26, p.z + 1.8, 0); }
   // --- two abandoned clusters between the FOB and the crash area, by map ---
   const c1 = { x: SITES.c1[0], z: SITES.c1[1] }, c2 = { x: SITES.c2[0], z: SITES.c2[1] };
   if (kind === 'desert') {

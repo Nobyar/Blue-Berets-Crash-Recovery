@@ -22,7 +22,7 @@ function clearShot(from, to) {
 // pick a spot that puts something solid between the occupant and the threat. Candidates are rocks, big settled debris and
 // the hull itself; spots another occupant has already claimed, or that sit right on top of the threat, are skipped.
 function findCover(a, tx, tz, maxR = 22, minFromThreat = 8) {
-  const w = G.wreck, cand = []; for (const b of boulders) if (b.r > 0.75) cand.push(b.x, b.z, b.r); for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key && !d.held) cand.push(d.p.x, d.p.z, d.r); if (w) for (const f of wreckFoot(w)) cand.push(f.x, f.z, f.r);
+  const w = G.wreck, cand = []; for (const b of boulders) if (b.r > 0.75) cand.push(b.x, b.z, b.r); for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key) cand.push(d.p.x, d.p.z, d.r); if (w) for (const f of wreckFoot(w)) cand.push(f.x, f.z, f.r);
   let best = null, bs = 1e9;
   for (let i = 0; i < cand.length; i += 3) {
     const cx = cand[i], cz = cand[i + 1], r = cand[i + 2], dx = cx - tx, dz = cz - tz, L = Math.hypot(dx, dz) || 1; if (Math.abs(cx - a.pos.x) > maxR + r || Math.abs(cz - a.pos.z) > maxR + r) continue;

@@ -92,7 +92,7 @@ body.kcam #hud,body.kcam #touch{opacity:0}
 #mapwrap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}#map{width:min(86vh,94vw);height:min(86vh,94vw);border:1px solid var(--line)}
 #cam{position:absolute;right:18px;top:74px;display:none;border:1px solid var(--line);background:#000}#camcv{display:block;width:180px;height:102px;image-rendering:pixelated}#camlbl{font:10px "Share Tech Mono",monospace;padding:2px 5px;color:#9fd8a8}#cam.lost #camlbl{color:#ff5040}
 #tr{position:absolute;right:18px;top:12px;text-align:right}
-#rad{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:260px;display:none;text-align:center;background:rgba(0,0,0,.45);border:1px solid var(--line);padding:6px 10px}#rad .rl2{font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.16em}#radv{font:30px "Share Tech Mono",monospace;color:#9fffb8;line-height:1.1}#radv:after{content:" µSv/h";font-size:12px;color:var(--dim)}#raddir{font:12px "Share Tech Mono",monospace;color:var(--amber);margin-top:4px;letter-spacing:.08em}#rad .bar i{width:0;transition:width .12s}
+#rad{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);width:260px;display:none;text-align:center;background:rgba(0,0,0,.45);border:1px solid var(--line);padding:6px 10px}#rad.dial{width:340px;text-align:left;display:grid;grid-template-columns:88px 1fr;column-gap:10px;align-items:center}#raddial{grid-row:1/span 5;width:88px;height:88px}#radsrc{font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.14em;margin-top:3px}#rad .rl2{font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.16em}#radv{font:30px "Share Tech Mono",monospace;color:#9fffb8;line-height:1.1}#radv:after{content:" µSv/h";font-size:12px;color:var(--dim)}#raddir{font:12px "Share Tech Mono",monospace;color:var(--amber);margin-top:4px;letter-spacing:.08em}#rad .bar i{width:0;transition:width .12s}
 </style>
 <div id="kcam" style="position:fixed;inset:0;z-index:12;display:none;pointer-events:none"><div style="position:absolute;left:0;right:0;top:0;height:11%;background:#000"></div><div style="position:absolute;left:0;right:0;bottom:0;height:11%;background:#000"></div></div><div id="cut" style="position:fixed;inset:0;z-index:13;display:none;background:#000;pointer-events:none"></div>
 <div id="hud">
@@ -107,7 +107,7 @@ body.kcam #hud,body.kcam #touch{opacity:0}
   <div id="psy"><div class="cd" id="rv">PSIONIC ASSETS [X]<div class="bar"><i id="rvfill"></i></div></div><div class="cd" id="sn" style="display:none"><div class="bar"><i id="snfill"></i></div></div></div>
   <div id="cross"></div><div id="hit">+</div>
   <div id="ret"><div id="dis"><div class="bar"><i id="disfill"></i></div><div id="distxt"></div></div></div>
-  <div id="rad"><div class="rl2">RAD-7 · DOSE RATE</div><div id="radv">0.10</div><div class="bar"><i id="radfill"></i></div><div id="raddir"></div></div>
+  <div id="rad" class="dial"><canvas id="raddial" width="240" height="240"></canvas><div class="rl2">RAD-7 · DOSE RATE</div><div id="radv">0.10</div><div class="bar"><i id="radfill"></i></div><div id="raddir"></div><div id="radsrc"></div></div>
   <div id="prompt"></div><div id="psimark"><div id="psilbl"></div></div><div id="head"></div>
   <div id="scope"></div>
   <div id="mapwrap"><canvas id="map" width="900" height="900"></canvas></div>

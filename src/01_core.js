@@ -118,8 +118,12 @@ let MAP = MAPS.desert;
 function setMap(id) { MAP = MAPS[id] || MAPS.desert; G.mapId = MAPS[id] ? id : 'desert'; for (const k in MAP.lm) LM[k].name = MAP.lm[k]; }
 const ROAD = [[-900, -640], [-860, -360], [-640, 20], [-430, 500], [-250, 900], [150, 1150], [800, 1260], [1400, 1230]];
 const CANYON = [[450, -1950], [700, -1600], [1000, -1450], [1250, -1150], [1600, -1000], [1900, -650]];
+/* FOB_H: height of the low ridge the FOB stands on (m). It was a 26 m mesa, which put the base ~24 m above the crash area. */
+const FOB_H = 3;
+/* VIEW_W: half-width (m) of the corridor from the FOB to the crash area where the rolling hills are eased off, so the crash can be seen from the base */
+const VIEW_W = 70;
 const MESAS = [ // x, z, rx, rz, height, steepness (inner fraction)
-  [-900, -760, 420, 220, 26, 0.8], [1500, -300, 190, 150, 115, 0.9], [-300, -1650, 260, 170, 95, 0.9], [300, 1780, 160, 130, 85, 0.9], [-1250, 1500, 200, 240, 60, 0.88],
+  [-900, -760, 420, 220, FOB_H, 0.8], [1500, -300, 190, 150, 115, 0.9], [-300, -1650, 260, 170, 95, 0.9], [300, 1780, 160, 130, 85, 0.9], [-1250, 1500, 200, 240, 60, 0.88],
 ];
 // ---- sites, building pads and dirt trails ----
 // SITES places the crash area and the two abandoned clusters on the line from the FOB toward the lake. PADS are levelled when the
@@ -158,7 +162,7 @@ function polyDist(px, pz, pts) {
 function hBase(x, z, out) {
   const T = MAP.t; let h = (fbm(x / 620 + 3.1, z / 620 + 7.7, 4) * 30 - 12) * T.amp + fbm(x / 70, z / 70, 3) * 2.2, bio = 0;
   // rolling hills between the landmarks: broad, rounded, a few tens of meters high; eased off around the crash area
-  { const hv = fbm(x / 270 + 9.3, z / 270 + 2.1, 3), ha = Math.hypot(x - SITES.area[0], z - SITES.area[1]); h += Math.pow(Math.max(0, hv - 0.4), 1.25) * 105 * (T.hill ?? 1) * (0.35 + 0.65 * sstep(160, 420, ha)) + (fbm(x / 120 + 4, z / 120 + 8, 2) - 0.5) * 7 * (T.hill ?? 1); }
+  { const hv = fbm(x / 270 + 9.3, z / 270 + 2.1, 3), ha = Math.hypot(x - SITES.area[0], z - SITES.area[1]); const ux = SITES.area[0] - LM.fob.x, uz = SITES.area[1] - LM.fob.z, ut = clamp(((x - LM.fob.x) * ux + (z - LM.fob.z) * uz) / (ux * ux + uz * uz), 0, 1), hc = Math.hypot(x - LM.fob.x - ux * ut, z - LM.fob.z - uz * ut), cv = 0.15 + 0.85 * sstep(VIEW_W, VIEW_W * 2.5, hc); /* view corridor: hills eased off along the line from the FOB to the crash area */ h += Math.pow(Math.max(0, hv - 0.4), 1.25) * 105 * (T.hill ?? 1) * (0.35 + 0.65 * sstep(160, 420, ha)) * cv + (fbm(x / 120 + 4, z / 120 + 8, 2) - 0.5) * 7 * (T.hill ?? 1); }
   for (const m of MESAS) {
     const d = Math.hypot((x - m[0]) / m[2], (z - m[1]) / m[3]) + (fbm(x / 90 + m[0], z / 90, 3) - 0.5) * 0.22;
     const k = sstep(1.32, m[5], d);

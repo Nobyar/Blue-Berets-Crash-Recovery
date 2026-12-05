@@ -145,7 +145,7 @@ const BRIEF = { grey: 'a classic saucer. Silver disc, domed top. One white light
 function clearMission() {
   for (const m of BLOOD.m) m.visible = false;
   if (G.craft) G.craft.dispose(); G.craft = null; if (G.flyby) { G.flyby.dispose(); G.flyby = null; }
-  const w = G.wreck; LP.site.forEach(freeLight); freeLight(LP.spot); if (w) { if (w.hatchG && w.hatchG.parent) w.hatchG.parent.remove(w.hatchG); for (const o of w.props || []) scene.remove(o); if (w.pools) w.pools.forEach(p => scene.remove(p)); if (w.fused) w.fused.remove(); } G.wreck = null;
+  const w = G.wreck; LP.site.forEach(freeLight); freeLight(LP.spot); if (w) { if (w.hatchG && w.hatchG.parent) w.hatchG.parent.remove(w.hatchG); for (const o of w.props || []) { scene.remove(o); freeGPU(o); } if (w.pools) w.pools.forEach(p => scene.remove(p)); if (w.fused) w.fused.remove(); } G.wreck = null;
   for (const a of G.aliens.slice()) a.remove(); G.aliens = []; for (const d of G.debris) d.gone = true; updateDebris(0); for (const e of emitters) e.dead = true; if (G.bodyBag) scene.remove(G.bodyBag); G.bodyBag = null; G.bodyBagSrc = null; if (G.lz) scene.remove(G.lz.m); G.lz = null;
   G.predict = null; G.lastPing = null; G.fix = null; G.blast = null; G.slowT = 0; G.stats = { start: G.t }; env.hush = 0; G.lightsOut = false; G.scares = null; G.finalEv = null; G.burrowSaid = G.warnedFire = G.ringSaid = G.blinkSaid = false; G.flankSaid = -99; G.vanishT = 0; setCraftVoice(null); $('cam').style.display = 'none'; down.pulseCool = 0; down.desCool = 0;
 }
@@ -242,7 +242,7 @@ function doPing(force) {
     if (a.playDead) { psiSay([PSI.still, PSI.brg, brg3(a.pos), PSI.rng, rngStr(a.pos, 5), PSI.m]); return; }
     psiSay([PSI.count, String(Math.min(live.length, 9)), ...where, a.beh === 'flee' ? PSI.flee : a.hostile ? PSI.hostile[a.kind] : PSI.calm[a.kind]]); return;
   }
-  const held = G.aliens.some(a => a.captured), d = G.debris.filter(x => x.key && !x.tagged && !x.gone && !x.held).sort((x, y) => x.p.distanceTo(P.pos) - y.p.distanceTo(P.pos))[0];
+  const held = G.aliens.some(a => a.captured), d = G.debris.filter(x => x.key && !x.tagged && !x.gone).sort((x, y) => x.p.distanceTo(P.pos) - y.p.distanceTo(P.pos))[0];
   if (d) { fixOn(d.p, 0, 'tech'); psiSay([held ? PSI.held : PSI.dead, PSI.tech, PSI.brg, brg3(d.p), PSI.rng, rngStr(d.p, 5), PSI.m, PSI.techFeel]); }
   else psiSay([held ? PSI.held : PSI.dead, PSI.done]);
 }
@@ -298,29 +298,56 @@ function updateHorror(dt) {
   if (dread.v > 0.35 && Math.random() < dt * 0.25 && dread.falseC.length < 4) dread.falseC.push({ x: P.pos.x + rand(-200, 200), z: P.pos.z + rand(-200, 200), t: G.t + rand(3, 8) }); dread.falseC = dread.falseC.filter(f => f.t > G.t);
 }
 // ---------- radiation survey meter: key items (and the hull) are hot; reading peaks when the probe points at one ----------
-const radm = { v: 0.1, dir: 0, click: 0, src: null };
+// Two fields: the dose rate (clicks, needle, number) is what the probe reads, strongest where it points; the tracker on top finds the
+// hottest untagged piece out to RAD_RANGE m whichever way you face and shows its bearing on the dial, with a rough range band.
+// Far away the bearing wanders a little (RAD_WANDER rad per 100 m) so it reads as a sensor, not a waypoint.
+const RAD_RANGE = 450, RAD_FAR = 60, RAD_WANDER = 0.04;
+const radm = { v: 0.1, dir: 0, click: 0, src: null, tgt: null, td: 0, tdir: 0, show: 0 };
 function updateRad(dt) {
-  const on = WEAPONS[P.w].id === 'rad' && !P.veh && !P.dead; $('rad').style.display = on ? 'block' : 'none'; if (!on) return;
-  const fw = camera.getWorldDirection(T1), cp = camera.position; let total = 0.09 + Math.random() * 0.03, best = null, bs = 0;
-  const addSrc = (pos, str, fall, o) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > 220) return; const dot = to.dot(fw) / (d || 1), gain = 0.18 + 0.82 * Math.max(0, dot) ** 3, s = str / (1 + (d / fall) ** 2) * gain; total += s; if (o && s > bs) { bs = s; best = o; radm.dir = angDiff(yawTo(to.x, to.z), yawTo(fw.x, fw.z)); radm.d = d; } };
+  const on = WEAPONS[P.w].id === 'rad' && !P.veh && !P.dead; $('rad').style.display = on ? 'grid' : 'none'; if (!on) return;
+  const fw = camera.getWorldDirection(T1), cp = camera.position, fy = yawTo(fw.x, fw.z); let total = 0.09 + Math.random() * 0.03, best = null, bs = 0, tgt = null, ts = 0;
+  const addSrc = (pos, str, fall, o) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > RAD_RANGE) return; const dot = to.dot(fw) / (d || 1), gain = 0.18 + 0.82 * Math.max(0, dot) ** 3, s = str / (1 + (d / fall) ** 2) * gain; total += s;
+    if (o) { total += str * 0.06 / (1 + (d / RAD_FAR) ** 2) * gain; if (s > bs) { bs = s; best = o; } const s2 = str / (1 + (d / RAD_FAR) ** 2); if (s2 > ts) { ts = s2; tgt = o; radm.td = d; radm.tdir = angDiff(yawTo(to.x, to.z), fy); } } };
   for (const d of G.debris) if (d.key && !d.collected && !d.gone) addSrc(d.p, d.tagged ? 6 : 95, 5, d.tagged ? null : d);
   if (G.wreck) addSrc(G.wreck.pos, 14, 30, null); if (G.craft && G.craft.state !== 'wrecked') addSrc(G.craft.pos, 40, 120, null);
-  radm.v = lerp(radm.v, total * (1 + rand(-0.08, 0.08)), 1 - Math.exp(-dt * 7)); radm.src = best;
+  radm.v = lerp(radm.v, total * (1 + rand(-0.08, 0.08)), 1 - Math.exp(-dt * 7)); radm.src = best; radm.tgt = tgt;
   radm.click -= dt; const rate = clamp(1.5 + radm.v * 1.4, 1.5, 70); if (radm.click <= 0) { radm.click = -Math.log(Math.random() + 1e-6) / rate; sfxNoise(0.004, 3200, 0.16, 'highpass'); sfxTone(2400, 1800, 0.004, 0.05, 'square'); }
   const g = vmModels[6].userData, k = clamp(Math.log10(1 + radm.v) / 2, 0, 1); g.needle.rotation.y = 1.0 - k * 2.0 + rand(-0.04, 0.04) * (0.3 + k); g.lamp.material.emissiveIntensity = radm.click > 0 && Math.random() < 0.5 ? 0 : k * 6;
   $('radv').textContent = radm.v < 10 ? radm.v.toFixed(2) : radm.v < 100 ? radm.v.toFixed(1) : Math.round(radm.v); $('radfill').style.width = k * 100 + '%'; $('radfill').style.background = k > 0.75 ? '#ff5030' : k > 0.4 ? '#ffb030' : '#58ff90';
-  $('raddir').textContent = !best || bs < 0.25 ? 'BACKGROUND — SWEEP THE AREA' : Math.abs(radm.dir) < 0.14 ? (radm.d < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : '▲ SOURCE AHEAD') : radm.dir > 0 ? '◀ STRONGER LEFT' : 'STRONGER RIGHT ▶';
+  // tracker: the bearing eases toward the target (with a slow wander that grows with range), the dial and the text follow it
+  const n = G.debris.filter(d => d.key && !d.tagged && !d.collected && !d.gone).length, td = radm.td;
+  if (tgt) { const want = radm.tdir + Math.sin(G.t * 0.7) * RAD_WANDER * td / 100; radm.dir = angDiff(radm.show ? radm.dir + angDiff(want, radm.dir) * (1 - Math.exp(-dt * 5)) : want, 0); /* keep it in -pi..pi, or a bearing that went round once reads as LEFT forever */ }
+  radm.show = lerp(radm.show, tgt ? 1 : 0, 1 - Math.exp(-dt * 4));
+  const band = td < 3.2 ? 'AT YOUR FEET' : td < 15 ? 'CLOSE' : td < 40 ? 'NEAR' : `~${Math.round(td / 10) * 10} m`;
+  $('raddir').textContent = !tgt ? (n ? 'NO SOURCE IN RANGE — HEAD FOR THE WRECK' : 'ALL KEY SOURCES TAGGED') : td < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : Math.abs(radm.dir) < 0.14 + RAD_WANDER * td / 100 ? `▲ SOURCE AHEAD · ${band}` : radm.dir > 0 ? `◀ STRONGER LEFT · ${band}` : `STRONGER RIGHT ▶ · ${band}`;
+  $('radsrc').textContent = n ? `${n} HOT SOURCE${n > 1 ? 'S' : ''} UNTAGGED` : 'NO UNTAGGED SOURCES';
+  radDial(k, tgt ? radm.dir : null, td);
+}
+// the tracker dial: a bearing ring with the wedge pointing at the source (up = where you face), tightening and brightening as you close in
+function radDial(k, dir, d) {
+  const c = $('raddial'), g = c.getContext('2d'), W = c.width, cx = W / 2, R = W * 0.42, t = G.t; g.clearRect(0, 0, W, W);
+  g.strokeStyle = 'rgba(232,226,207,0.25)'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cx, R, 0, TAU); g.stroke();
+  for (let i = 0; i < 24; i++) { const a = i / 24 * TAU, l = i % 6 ? 6 : 12; g.beginPath(); g.moveTo(cx + Math.sin(a) * R, cx - Math.cos(a) * R); g.lineTo(cx + Math.sin(a) * (R - l), cx - Math.cos(a) * (R - l)); g.stroke(); }
+  g.fillStyle = 'rgba(232,226,207,0.55)'; g.beginPath(); g.moveTo(cx, cx - R - 10); g.lineTo(cx - 6, cx - R - 2); g.lineTo(cx + 6, cx - R - 2); g.fill();
+  const col = k > 0.75 ? [255, 80, 48] : k > 0.4 ? [255, 176, 48] : [88, 255, 144], rgba = a => `rgba(${col[0]},${col[1]},${col[2]},${a})`;
+  if (dir === null) { g.fillStyle = 'rgba(232,226,207,0.35)'; g.font = '22px "Share Tech Mono", monospace'; g.textAlign = 'center'; g.fillText('NO FIX', cx, cx + 8); return; }
+  if (d < 3.2) { const p = (t * 1.5) % 1; g.strokeStyle = rgba(1 - p); g.lineWidth = 4; g.beginPath(); g.arc(cx, cx, R * (0.2 + 0.7 * p), 0, TAU); g.stroke(); g.fillStyle = rgba(0.9); g.beginPath(); g.arc(cx, cx, 10, 0, TAU); g.fill(); return; }
+  const a = -dir, spread = clamp(0.12 + d / 600, 0.12, 0.7), close = clamp(1 - d / 120, 0.15, 1);
+  const gr = g.createRadialGradient(cx, cx, R * 0.15, cx, cx, R); gr.addColorStop(0, rgba(0)); gr.addColorStop(1, rgba(0.25 + 0.45 * close));
+  g.fillStyle = gr; g.beginPath(); g.moveTo(cx, cx); g.arc(cx, cx, R - 2, a - spread - Math.PI / 2, a + spread - Math.PI / 2); g.closePath(); g.fill();
+  g.strokeStyle = rgba(0.95); g.lineWidth = 4; g.beginPath(); g.moveTo(cx + Math.sin(a) * R * 0.25, cx - Math.cos(a) * R * 0.25); g.lineTo(cx + Math.sin(a) * (R - 4), cx - Math.cos(a) * (R - 4)); g.stroke();
+  g.fillStyle = rgba(0.95); g.beginPath(); g.arc(cx + Math.sin(a) * (R - 4), cx - Math.cos(a) * (R - 4), 6 + 3 * Math.sin(t * (4 + 10 * close)), 0, TAU); g.fill();
+  g.fillStyle = 'rgba(232,226,207,0.8)'; g.font = '20px "Share Tech Mono", monospace'; g.textAlign = 'center'; g.fillText(d < 15 ? 'CLOSE' : d < 40 ? 'NEAR' : Math.round(d / 10) * 10 + ' m', cx, cx + 7);
 }
 // ---------- interaction ----------
-function dropCarry(thr) { const d = P.carry; if (!d) return; d.held = false; d.rest = false; d.sleep = 0; camera.getWorldDirection(T1); d.v.copy(P.vel).addScaledVector(T1, thr ? 11 : 1.5); if (thr) d.v.y += 3; d.w.set(rand(-4, 4), rand(-4, 4), rand(-4, 4)); P.carry = null; }
 function findInteract() {
-  if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle }; if (P.carry) return { text: 'Drop (LMB throws)', fn: () => dropCarry(false) };
+  if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle };
   const cp = camera.position, dir = camera.getWorldDirection(T1).clone(); let best = null, bs = 0.5; const consider = (pos, reach, text, fn) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > reach) return; const s = to.dot(dir) / d + (1 - d / reach) * 0.3; if (s > bs) { bs = s; best = { text, fn }; } };
   for (const v of G.vehicles) { const up = T3.set(0, 1, 0).applyQuaternion(v.quat).y; consider(T4.copy(v.pos).setY(v.pos.y + 0.8), 4.2, up < 0.3 ? 'Flip vehicle' : (v.type === 'pulse' ? 'Drive pulse-array truck' : 'Drive 4x4'), up < 0.3 ? () => { v.quat.setFromAxisAngle(UP, 0); v.pos.y = heightAt(v.pos.x, v.pos.z) + 1.4; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); } : () => enterVehicle(v)); }
   if (BK.on && BK.door && !BK.door.open) consider(BK.door.pos, 2.7, 'Open blast door', openBunkerDoor);
   const w = G.wreck;
   if (w) { if (!w.hatch && !w.charge) { const h = w.hatchP, gap = Math.max(0, ...wreckFoot(w).map(f => f.r + 0.38 - Math.hypot(h.x - f.x, h.z - f.z))), up = Math.max(0, h.y - heightAt(h.x, h.z) - 1.6); consider(h, Math.max(3.4, Math.hypot(gap, up) + 1.5), 'Place breaching charge', () => placeCharge(w)); } // the hull keeps you R*0.8 out: reach far enough to touch a hatch set back or high on the skin
-    for (const d of G.debris) { if (d.gone || d.held) continue; if (d.key && !d.tagged && d.rest) consider(d.p, 3, `Tag: ${d.key}`, () => { d.tagged = true; w.tagged++; P.tagAnim = 1; sfxUi(1200); evidenceMarker(d, w.tagged); G.stats.tagged = w.tagged; const line = { vibrate: 'It\'s vibrating. Like it knows.', hum: 'It hums when you get close.', warm: 'It\'s warm. Body-temperature warm.', geometry: 'I can\'t tell how many sides it has.' }[d.react]; if (w.tagged < w.need) { const say2 = Math.random() < 0.6 ? line : ''; radio('tech', `Tag received — ${d.key.toLowerCase()}. ${say2}`, { vo: ['Tag received.', say2 || null], cat: 'tag' }); } }); else if (!d.key && d.rest && d.size < 0.95 && d.species !== 'struct') consider(d.p, 2.4, 'Pick up debris', () => { d.held = true; P.carry = d; }); }
+    for (const d of G.debris) { if (d.gone) continue; if (d.key && !d.tagged && d.rest) consider(d.p, 3, `Tag: ${d.key}`, () => { d.tagged = true; w.tagged++; P.tagAnim = 1; sfxUi(1200); evidenceMarker(d, w.tagged); G.stats.tagged = w.tagged; const line = { vibrate: 'It\'s vibrating. Like it knows.', hum: 'It hums when you get close.', warm: 'It\'s warm. Body-temperature warm.', geometry: 'I can\'t tell how many sides it has.' }[d.react]; if (w.tagged < w.need) { const say2 = Math.random() < 0.6 ? line : ''; radio('tech', `Tag received — ${d.key.toLowerCase()}. ${say2}`, { vo: ['Tag received.', say2 || null], cat: 'tag' }); } }); }
     for (const a of G.aliens) if (a.state === 'alive' && a.canCapture && !a.captured && !a.hidden) consider(a.pts[1], 3, a.kind === 'nordic' ? 'Detain occupant' : 'Restrain occupant', () => { a.captured = true; a.hostile = false; P.tagAnim = 1; sfxNoise(0.1, 2500, 0.2, 'bandpass'); G.stats.captured = (G.stats.captured || 0) + 1; radio('lead', pick(['One in custody. Hood it. Don\'t look it in the eyes.', 'Occupant secured. Salvage, get a cage on the truck.'])); if (a.kind === 'nordic') headText(pick(['thank you for not being what they said you were', 'we will go with you. remember that we chose to']), 5); });
   }
   for (const c of G.team) if (c.state === 'alive' && !c.hidden) consider(c.pts[1], 2.6, `Talk: ${c.name}`, () => opTalk(c));
