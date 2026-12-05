@@ -102,8 +102,8 @@ function craftFly(c, dt) {
     c.g.rotation.y = lerp(c.g.rotation.y, c.g.rotation.y + angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y), dt * 2); c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 0.5) * 0.1 + clamp(angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y) * 1.2, -0.45, 0.45), Math.min(1, dt * 2));
   }
   // the leash: whatever it is doing, the craft is held to its working area, so it comes down where the mission expects it. Past
-  // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt.
-  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od > lim) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
+  // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
+  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
