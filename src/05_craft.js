@@ -52,8 +52,10 @@ class Craft {
     this.light = takeLight(LP.craft, S.light, 0, 1500, pos) || LP.craft[0];
     this.drones = []; if (species === 'insectoid' && !o.flyby) for (let i = 0; i < 5; i++) { const d = buildCraftModel('insectoid'); d.scale.setScalar(0.3); scene.add(d); this.drones.push({ g: d, off: v3(rand(-40, 40), rand(-15, 15), rand(-40, 40)), ph: rand(6) }); }
   }
-  dispose() { scene.remove(this.g); freeLight(this.light); for (const d of this.drones) scene.remove(d.g); }
+  dispose() { scene.remove(this.g); freeLight(this.light); freeGPU(this.g); for (const d of this.drones) { scene.remove(d.g); freeGPU(d.g); } }
 }
+/* every craft, its wreck, hatch, breach decals and drones are built fresh per mission: hand their buffers and shader programs back to the GPU when it goes, or each mission leaves a few hundred behind. A shared geometry or material that is still in use elsewhere is simply uploaded again on its next draw. */
+function freeGPU(root) { const ms = new Set(); root.traverse(o => { if (o.geometry && o.geometry !== unitCyl) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) ms.add(m); }); for (const m of ms) m.dispose(); }
 function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
