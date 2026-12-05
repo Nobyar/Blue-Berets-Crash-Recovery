@@ -519,8 +519,8 @@ function teamDrive(v, dt) {
   let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
   // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
-  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
-  if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
+  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
+  if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; v.tpN = (v.tpN || 0) + 1; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
   const want = lead ? clamp((dist - 10) * 0.7, 0, Math.min(26, lead.vel.length() + 4)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, 1); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
@@ -528,7 +528,13 @@ function teamDrive(v, dt) {
   if (Math.abs(spd) > 5) v.stuckN = 0;
   if (v.backT > 0) { v.backT -= dt; return { t: -0.8, s: v.backS, hb: false }; }
   if (v.detT > 0) { v.detT -= dt; return { t: 0.7, s: v.detS * (v.detT > 1.5 ? 1 : 0.3), hb: false }; } // after backing out, swing wide round whatever it was before aiming at the target again
-  if (t > 0) { const look = 6 + Math.abs(spd) * 0.6, rt = T1.set(-fwd.z, 0, fwd.x); let blocked = 0; for (const sd of [-1, 1]) { const a0 = T4.copy(v.pos).addScaledVector(rt, sd * 1.1), b0 = T2.copy(a0).addScaledVector(fwd, look); if (segColliders(a0, b0)) { s += sd * -0.8; t = Math.min(t, 0.35); blocked++; } } if (blocked === 2) s = (v.stuckN || 0) % 2 ? -1 : 1; s = clamp(s, -1, 1); } // both feelers blocked: commit to one side instead of driving straight in
+  // local route-finding: try the straight line to the target, then headings fanned out to either side of it, and take the first
+  // whose path is clear for the width of the truck. The side last chosen is tried first so it does not dither in front of a wall.
+  if (t > 0) { const look = clamp(7 + Math.abs(spd) * 1.1, 7, 26), lx = fwd.z, lz = -fwd.x, pref = v.navS || 1; v.navHold = Math.max(0, (v.navHold || 0) - dt); let pick = null;
+    const clear = b => { const cb = Math.cos(b), sb = Math.sin(b), dx2 = fwd.x * cb + lx * sb, dz2 = fwd.z * cb + lz * sb; for (const sd of [-1.25, 0, 1.25]) { const a0 = T4.set(v.pos.x - dz2 * sd, v.pos.y, v.pos.z + dx2 * sd), b0 = T2.set(a0.x + dx2 * look, a0.y, a0.z + dz2 * look); if (segColliders(a0, b0)) return false; } return true; };
+    const order = [0, 0.3 * pref, -0.3 * pref, 0.6 * pref, -0.6 * pref, 0.95 * pref, -0.95 * pref, 1.35 * pref, -1.35 * pref, 1.8 * pref, -1.8 * pref]; if (v.navHold > 0 && v.navDa) order.unshift(v.navDa);
+    for (const da of order) { if (v.navHold > 0 && v.navDa && da === 0) continue; if (clear(ang + da)) { pick = da; break; } }
+    if (pick === null) { s = pref; t = Math.min(t, 0.3); } else if (pick !== 0) { s = clamp((ang + pick) * 1.6, -1, 1); t = Math.min(t, Math.abs(pick) < 0.7 ? 0.65 : 0.4); if (pick !== v.navDa) { v.navDa = pick; v.navS = Math.sign(pick); v.navHold = 1.4; } } else v.navDa = 0; }
   if (spd < -0.5) s = -s;
   return { t, s, hb: !lead && spd < 1 && dist < 16 };
 }
