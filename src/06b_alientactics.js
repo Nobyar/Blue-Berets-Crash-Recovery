@@ -16,13 +16,13 @@ const underFire = a => (G.t - (P.lastShot || -99) < 0.7 && aimedAt(a, 0.22)) || 
 // clear shot from an occupant to a target: terrain, the hull (bolts spark off it) and solid structures all block
 function clearShot(from, to) {
   if (!terrainLOS(from, to)) return false; const w = G.wreck;
-  if (w) { const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z, L2 = dx * dx + dy * dy + dz * dz || 1, t = clamp(((w.pos.x - from.x) * dx + (w.pos.y - from.y) * dy + (w.pos.z - from.z) * dz) / L2, 0, 1); if (Math.hypot(from.x + dx * t - w.pos.x, from.y + dy * t - w.pos.y, from.z + dz * t - w.pos.z) < w.R * 0.72) return false; }
+  if (w && segHitsWreck(from, to)) return false;
   const s = segColliders(from, to); return !s || s.t > 0.97;
 }
 // pick a spot that puts something solid between the occupant and the threat. Candidates are rocks, big settled debris and
 // the hull itself; spots another occupant has already claimed, or that sit right on top of the threat, are skipped.
 function findCover(a, tx, tz, maxR = 22, minFromThreat = 8) {
-  const w = G.wreck, cand = []; for (const b of boulders) if (b.r > 0.75) cand.push(b.x, b.z, b.r); for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key && !d.held) cand.push(d.p.x, d.p.z, d.r); if (w) cand.push(w.pos.x, w.pos.z, w.R * 0.85);
+  const w = G.wreck, cand = []; for (const b of boulders) if (b.r > 0.75) cand.push(b.x, b.z, b.r); for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key && !d.held) cand.push(d.p.x, d.p.z, d.r); if (w) for (const f of wreckFoot(w)) cand.push(f.x, f.z, f.r);
   let best = null, bs = 1e9;
   for (let i = 0; i < cand.length; i += 3) {
     const cx = cand[i], cz = cand[i + 1], r = cand[i + 2], dx = cx - tx, dz = cz - tz, L = Math.hypot(dx, dz) || 1; if (Math.abs(cx - a.pos.x) > maxR + r || Math.abs(cz - a.pos.z) > maxR + r) continue;

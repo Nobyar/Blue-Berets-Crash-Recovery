@@ -190,7 +190,7 @@ function frame(now) {
   else if (eye) { T1.copy(camera.position); TQ.copy(camera.quaternion); const sv = T1.clone(), sq = TQ.clone(); camera.position.copy(dread.eyeSrc.pts[0]); camera.position.y += 0.15; camera.lookAt(sv); vm.visible = false; composer.render(); camera.position.copy(sv); camera.quaternion.copy(sq); }
   else composer.render();
 }
-function soundZone() { const p = P.pos; if (P.under) return 'room'; if (G.wreck && p.distanceTo(G.wreck.pos) < G.wreck.R * 0.95) return 'room'; if (G.viewerTent && Math.hypot(p.x - G.viewerTent.position.x, p.z - G.viewerTent.position.z) < 5) return 'room'; if (Math.hypot(p.x - LM.gas.x - 14, p.z - LM.gas.z) < 9 || [[0, 0], [30, 14], [-26, 20]].some(o => Math.hypot(p.x - LM.bunkers.x - o[0], p.z - LM.bunkers.z - o[1]) < 10)) return 'room'; return polyDist(p.x, p.z, CANYON).d < 42 ? 'canyon' : 'open'; }
+function soundZone() { const p = P.pos; if (P.under) return 'room'; if (G.wreck && inWreck(p, 0.7)) return 'room'; if (G.viewerTent && Math.hypot(p.x - G.viewerTent.position.x, p.z - G.viewerTent.position.z) < 5) return 'room'; if (Math.hypot(p.x - LM.gas.x - 14, p.z - LM.gas.z) < 9 || [[0, 0], [30, 14], [-26, 20]].some(o => Math.hypot(p.x - LM.bunkers.x - o[0], p.z - LM.bunkers.z - o[1]) < 10)) return 'room'; return polyDist(p.x, p.z, CANYON).d < 42 ? 'canyon' : 'open'; }
 function step(dt) {
   if (pressed.interact) { const it = findInteract(); if (it) { it.fn(); lastAct = G.t; } }
   updateShock(dt); updateOutbuildings(dt); updateBunkerDoor(dt); updatePlayer(dt); updateVehicles(dt); updateWeapons(dt); updateDowning(dt); updateCraft(dt); updateDebris(dt); updateProjectiles(dt);

@@ -1,11 +1,13 @@
 // ===== alien craft, crash physics, debris, structures breaking, vehicles =====
+/* the crafts are modelled in their own units and drawn CRAFT_SCALE times bigger; SPECIES R is in model units, a Craft's R in metres */
+const CRAFT_SCALE = 3;
 const SPECIES = {
   grey: { name: 'GREY', craft: 'classic saucer', R: 7, light: 0xcfe8ff, col: [0.75, 0.9, 1], jam: 0.5, alt: [130, 360], occ: 3, keys: ['Memory-metal foil', 'Navigation orb', 'Six-fingered control panel', 'Glyph-marked I-beam', 'Power-core fragment'] },
   insectoid: { name: 'INSECTOID', craft: 'chitin saucer', R: 6, light: 0x60ff90, col: [0.4, 1, 0.5], jam: 0.15, alt: [90, 260], occ: 6, keys: ['Chitin hull plate', 'Resin hive cell', 'Bioluminescent sac', 'Wing-fin membrane', 'Queen-signal node'] },
   reptilian: { name: 'REPTILIAN', craft: 'tic-tac gunship', R: 9, light: 0xff5a20, col: [1, 0.45, 0.15], jam: 0.1, alt: [110, 240], occ: 3, keys: ['Seamless hull shard', 'Plasma cannon breech', 'Inertial core fragment', 'Command harness', 'Amber running band'] },
   nordic: { name: 'NORDIC', craft: 'luminous boomerang', R: 8, light: 0xffdc70, col: [1, 0.93, 0.7], jam: 0.75, alt: [180, 420], occ: 3, keys: ['Pale-gold hull petal', 'Light-loom filament', 'Star chart crystal', 'Unmarked sphere', 'Woven-metal garment'] },
 };
-function buildCraftModel(sp) {
+function buildCraftModel(sp, detail) {
   const g = new THREE.Group(), lights = [], hull = [], add = (geo, m, x = 0, y = 0, z = 0) => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = true; g.add(me); return me; };
   const glow = (c, i = 5) => { const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: c, emissiveIntensity: i }); m.userData.i0 = i; lights.push(m); return m; };
   if (sp === 'grey') {
@@ -42,15 +44,16 @@ function buildCraftModel(sp) {
     const orb = glow(0xffe890, 0.45); for (let i = -3; i <= 3; i++) { const t = Math.abs(i) / 3, o = add(new THREE.SphereGeometry(i === 0 ? 0.75 : 0.5, 14, 10), orb, i * 2.45, -0.75, -3.6 + t * t * 6.4); o.scale.y = 0.45; }
     for (const s2 of [-1, 1]) { const tr = add(new THREE.CapsuleGeometry(0.07, 9.6, 4, 8), gold, s2 * 4.1, 0.72, -0.9); tr.rotation.set(Math.PI / 2, 0, 0); tr.rotation.y = -s2 * 0.6; tr.rotation.order = 'YXZ'; }
   }
+  if (detail) craftDetail(sp, g, hull, lights);
   for (const m of hull) if (m.material.metalness >= 0.2 && !m.material.envMap) regMetal(m.material, sp === 'grey' ? 1.4 : 0.8);
   g.userData = { lights, hull }; return g;
 }
 class Craft {
   constructor(species, pos, o = {}) {
-    const S = this.S = SPECIES[species]; this.species = species; this.R = S.R; this.pos = pos.clone(); this.vel = v3(); this.quat = new THREE.Quaternion(); this.angVel = v3(); this.state = 'flying'; this.dis = 0; this.t = 0; this.beamT = 0; this.ai = { t: 0, tgt: pos.clone(), hold: 2 }; this.lightK = 1; Object.assign(this, o);
-    this.g = buildCraftModel(species); this.g.rotation.order = 'YXZ'; scene.add(this.g);
+    const S = this.S = SPECIES[species]; this.species = species; this.R = S.R * CRAFT_SCALE; this.pos = pos.clone(); this.vel = v3(); this.quat = new THREE.Quaternion(); this.angVel = v3(); this.state = 'flying'; this.dis = 0; this.t = 0; this.beamT = 0; this.ai = { t: 0, tgt: pos.clone(), hold: 2 }; this.lightK = 1; Object.assign(this, o);
+    this.g = buildCraftModel(species, true); this.g.scale.setScalar(CRAFT_SCALE); this.g.rotation.order = 'YXZ'; scene.add(this.g);
     this.light = takeLight(LP.craft, S.light, 0, 1500, pos) || LP.craft[0];
-    this.drones = []; if (species === 'insectoid' && !o.flyby) for (let i = 0; i < 5; i++) { const d = buildCraftModel('insectoid'); d.scale.setScalar(0.3); scene.add(d); this.drones.push({ g: d, off: v3(rand(-40, 40), rand(-15, 15), rand(-40, 40)), ph: rand(6) }); }
+    this.drones = []; if (species === 'insectoid' && !o.flyby) for (let i = 0; i < 5; i++) { const d = buildCraftModel('insectoid'); d.scale.setScalar(0.55); scene.add(d); this.drones.push({ g: d, off: v3(rand(-40, 40), rand(-15, 15), rand(-40, 40)), ph: rand(6) }); }
   }
   dispose() { scene.remove(this.g); freeLight(this.light); for (const d of this.drones) scene.remove(d.g); }
 }
@@ -138,8 +141,8 @@ function craftFall(c, dt) {
     if (vn < 0) {
       const imp = -vn; const e = imp > 12 ? 0.32 : imp > 4 ? 0.18 : 0; c.vel.addScaledVector(n, -(1 + e) * vn);
       if (imp > 6) {
-        const first = !c.hitOnce; c.hitOnce = true; const pw = clamp(imp / 40, 0.2, 1.5);
-        deformTerrain(c.pos.x, c.pos.z, c.R * (1.5 + pw), 0.5 + pw * 1.7, 0.55);
+        const first = !c.hitOnce; c.hitOnce = true; if (first) c.inDir = v3(c.vel.x, 0, c.vel.z).normalize(); const pw = clamp(imp / 40, 0.2, 1.5);
+        deformTerrain(c.pos.x, c.pos.z, c.R * (0.9 + pw * 0.7), (0.5 + pw * 1.7) * 1.4, 0.55);
         c.pos.y = heightAt(c.pos.x, c.pos.z) + r;
         (c.path = c.path || []).push(c.pos.clone()); impactFx(c, pw, first); const nd = (6 + pw * 16) | 0; for (let i = 0; i < nd; i++) { const d = makeDebris(c.species, c.pos, T2.copy(c.vel).multiplyScalar(rand(0.3, 1.1)).add(v3(rand(-1, 1) * imp * 0.5, rand(0.2, 1) * imp * 0.7, rand(-1, 1) * imp * 0.5)), rand(0.3, 1.6)); if (d && first && Math.random() < 0.45) d.burn = rand(8, 30); }
         if (first) for (let i = 0; i < 4; i++) { const big = makeDebris(c.species, c.pos, T2.copy(c.vel).multiplyScalar(rand(0.4, 0.9)).add(v3(rand(-14, 14), rand(6, 16), rand(-14, 14))), rand(2, 3.4)); if (big) big.burn = rand(40, 110); }
@@ -149,7 +152,7 @@ function craftFall(c, dt) {
     }
     // sliding: friction + ploughing
     const vt = T2.copy(c.vel).addScaledVector(n, -c.vel.dot(n)), vs = vt.length();
-    if (vs > 0.2) { const dec = Math.min(vs, (9.81 * 0.9 + vs * 0.55) * dt); c.vel.addScaledVector(vt, -dec / vs); c.slide = (c.slide || 0) + vs * dt; if (c.slide > 5 && vs > 3) { c.slide = 0; (c.path = c.path || []).push(c.pos.clone()); deformTerrain(c.pos.x, c.pos.z, c.R * 0.95, clamp(vs / 14, 0.5, 2.6), 0.4, 0.45); c.pos.y = Math.max(c.pos.y, heightAt(c.pos.x, c.pos.z) + r * 0.6); fxDust(c.pos, 10, c.R, vs * 0.4, 9, undefined, 0.6, 7); fxSparks(c.pos, 12, vs * 0.5, S.col); if (Math.random() < 0.85) { const dd = makeDebris(c.species, c.pos, T3.copy(c.vel).multiplyScalar(rand(0.2, 0.5)).add(v3(rand(-5, 5), rand(3, 8), rand(-5, 5))), rand(0.3, 1.2)); if (dd && Math.random() < 0.3) dd.burn = rand(20, 60); } shakeAt(c.pos, 0.5); if (Math.random() < 0.4) sfxNoise(0.5, 300, 0.5 / (1 + c.pos.distanceTo(P.pos) / 200), 'lowpass', c.pos.distanceTo(P.pos) / 343); } T3.crossVectors(n, vt).multiplyScalar(1 / (c.R * 0.6)); c.angVel.lerp(T3, Math.min(1, dt * 3)); }
+    if (vs > 0.2) { const dec = Math.min(vs, (9.81 * 0.9 + vs * 0.55) * dt); c.vel.addScaledVector(vt, -dec / vs); c.slide = (c.slide || 0) + vs * dt; if (c.slide > 5 && vs > 3) { c.slide = 0; (c.path = c.path || []).push(c.pos.clone()); deformTerrain(c.pos.x, c.pos.z, c.R * 0.62, clamp(vs / 12, 0.6, 3.2), 0.4, 0.6); c.pos.y = Math.max(c.pos.y, heightAt(c.pos.x, c.pos.z) + r * 0.6); fxDust(c.pos, 10, c.R, vs * 0.4, 9, undefined, 0.6, 7); fxSparks(c.pos, 12, vs * 0.5, S.col); if (Math.random() < 0.85) { const dd = makeDebris(c.species, c.pos, T3.copy(c.vel).multiplyScalar(rand(0.2, 0.5)).add(v3(rand(-5, 5), rand(3, 8), rand(-5, 5))), rand(0.3, 1.2)); if (dd && Math.random() < 0.3) dd.burn = rand(20, 60); } shakeAt(c.pos, 0.5); if (Math.random() < 0.4) sfxNoise(0.5, 300, 0.5 / (1 + c.pos.distanceTo(P.pos) / 200), 'lowpass', c.pos.distanceTo(P.pos) / 343); } T3.crossVectors(n, vt).multiplyScalar(1 / (c.R * 0.6)); c.angVel.lerp(T3, Math.min(1, dt * 3)); }
     if (c.vel.length() < 1.2) { c.restT = (c.restT || 0) + dt; if (c.restT > 0.8) settleWreck(c); } else c.restT = 0;
   }
   const w = c.angVel.length(); if (w > 1e-4) { TQ.setFromAxisAngle(T1.copy(c.angVel).multiplyScalar(1 / w), w * dt); c.quat.premultiply(TQ); } c.angVel.multiplyScalar(1 - 0.25 * dt);
@@ -196,17 +199,17 @@ const _ray = new THREE.Raycaster(), _ray2 = new THREE.Raycaster();
 function hullNormal(h, dir, out) { out.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (out.dot(dir) > 0) out.negate(); return out; }
 function hullFrame(n, base) { const up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y); if (up.lengthSq() < 0.02) up.set(Math.cos(base), 0, Math.sin(base)).addScaledVector(n, -n.dot(T2.set(Math.cos(base), 0, Math.sin(base)))); up.normalize(); return { up, xa: new THREE.Vector3().crossVectors(up, n) }; }
 function findHatchSpot(c) {
-  const hull = c.g.userData.hull || [], solid = [], base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3(), n = new THREE.Vector3(), o = new THREE.Vector3(); c.g.updateMatrixWorld(true); let best = null; c.g.traverse(o => { if (o.isMesh && !o.material.transparent) solid.push(o); }); // rings, ribs, studs: anything solid that could sit over the spot
+  const hull = c.g.userData.hull || [], solid = [], base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3(), n = new THREE.Vector3(), o = new THREE.Vector3(); c.g.updateMatrixWorld(true); let best = null; const foot = G.wreck && G.wreck.craft === c ? wreckFoot(G.wreck) : []; c.g.traverse(o => { if (o.isMesh && !o.material.transparent) solid.push(o); }); // rings, ribs, studs: anything solid that could sit over the spot
   const flat = (p, n) => { const { up, xa } = hullFrame(n, base); let miss = 0; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.9], [0, -0.9], [0.6, 0.65], [-0.6, -0.65]]) { o.copy(p).addScaledVector(xa, a).addScaledVector(up, b).addScaledVector(n, 0.9); _ray2.set(o, T4.copy(n).negate()); _ray2.far = 1.25; const h = _ray2.intersectObjects(solid, false)[0];
     if (!h || !h.face || !hull.includes(h.object)) { miss += h ? 3 : 1; continue; } if (hullNormal(h, _ray2.ray.direction, T3).dot(n) < 0.6) miss++; } return miss; }; // skin, and only skin, under the whole breach: not a thin edge, a rib or a sac
   const consider = (h, d, src, lax) => { if (!h.face) return; hullNormal(h, d, n); const p = h.point, up = p.y - heightAt(p.x, p.z); if (up < (lax ? 0.25 : 0.45) || up > (lax ? 3.2 : 2.3)) return; if (n.dot(d) > (lax ? -0.05 : -0.2)) return; // too grazing to hold a charge
     _ray2.set(o.copy(p).addScaledVector(n, 0.03), n); _ray2.far = 0.9; if (!lax && _ray2.intersectObjects(solid, false).length) return; // hull or a rib or ring overhangs it
-    const miss = flat(p, n); if (!lax && miss > 0) return; const ha = Math.atan2(p.z - c.pos.z, p.x - c.pos.x), da = Math.abs(Math.atan2(Math.sin(ha - base), Math.cos(ha - base)));
-    const s = da * 1.4 + Math.abs(up - 1.25) * 0.8 + Math.max(0, n.y - 0.6) + miss * 0.6 + (src === 'deck' ? 0.25 : 0); if (!best || s < best.s) best = { s, p: p.clone(), n: n.clone(), m: h.object, src }; };
+    const miss = flat(p, n); if (!lax && miss > 0) return; const reach = foot.reduce((m, f) => Math.max(m, f.r + 0.4 - Math.hypot(p.x - f.x, p.z - f.z)), 0); if (!lax && reach > 1.3) return; /* the hull keeps a soldier out: the spot has to be within arm's reach of where they can stand */ const ha = Math.atan2(p.z - c.pos.z, p.x - c.pos.x), da = Math.abs(Math.atan2(Math.sin(ha - base), Math.cos(ha - base)));
+    const s = reach * 0.8 + da * 1.4 + Math.abs(up - 1.25) * 0.8 + Math.max(0, n.y - 0.6) + miss * 0.6 + (src === 'deck' ? 0.25 : 0); if (!best || s < best.s) best = { s, p: p.clone(), n: n.clone(), m: h.object, src }; };
   for (const lax of [false, true]) { if (best) break; for (let k = 0; k < 24; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * TAU / 24, cx = Math.cos(ha), sz = Math.sin(ha), gy = heightAt(c.pos.x + cx * c.R * 1.1, c.pos.z + sz * c.R * 1.1);
     dir.set(-cx, 0, -sz); for (const hgt of [0.6, 0.9, 1.2, 1.5, 1.9]) { _ray.set(T1.set(c.pos.x + cx * c.R * 2.4, gy + hgt, c.pos.z + sz * c.R * 2.4), dir); _ray.far = c.R * 2.6; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'side', lax); }   // walls, wrapping round the hull
-    dir.set(0, -1, 0); for (const rf of [1, 0.85, 0.7, 0.55, 0.4, 0.25]) { _ray.set(T1.set(c.pos.x + cx * c.R * rf, c.pos.y + 14, c.pos.z + sz * c.R * rf), dir); _ray.far = 30; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'deck', lax); } } } // upper skin within arm's reach on low, flat hulls
-  if (!best) { dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x, c.pos.y + 14, c.pos.z), dir); _ray.far = 30; const h = _ray.intersectObjects(hull, false)[0]; if (h && h.face) best = { p: h.point.clone(), n: hullNormal(h, dir, n).clone(), m: h.object, src: 'top' }; } // always on the skin, never in the air
+    dir.set(0, -1, 0); for (const rf of [1, 0.85, 0.7, 0.55, 0.4, 0.25]) { _ray.set(T1.set(c.pos.x + cx * c.R * rf, c.pos.y + c.R, c.pos.z + sz * c.R * rf), dir); _ray.far = c.R * 2.5; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'deck', lax); } } } // upper skin within arm's reach on low, flat hulls
+  if (!best) { dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x, c.pos.y + c.R, c.pos.z), dir); _ray.far = c.R * 2.5; const h = _ray.intersectObjects(hull, false)[0]; if (h && h.face) best = { p: h.point.clone(), n: hullNormal(h, dir, n).clone(), m: h.object, src: 'top' }; } // always on the skin, never in the air
   if (!best) best = { p: c.pos.clone().setY(c.pos.y + 1), n: v3(Math.cos(base), 0, Math.sin(base)), m: hull[0], src: 'none' };
   best.base = base; return best;
 }
@@ -266,7 +269,7 @@ function buildHatch(c, w) {
   const breach = new THREE.Group(); breach.visible = false; g.add(breach); g.updateMatrixWorld(true);
   const HU = { m: { value: new THREE.Matrix4().copy(g.matrixWorld).invert() }, r: { value: new THREE.Vector4(HOLE_RX, HOLE_RY, 0.5, 0) } };
   _ray.set(T1.copy(pt).addScaledVector(n, -0.02), T2.copy(n).negate()); _ray.far = 3; const th = _ray.intersectObjects(hullMeshes, false), thick = th.length ? th[0].distance : 1.5, depth = clamp(thick * 0.85, 0.22, 1.5) / sc; // how deep the hull goes behind the hole
-  HU.r.value.z = Math.min(0.6, thick * 0.6) / sc; for (const m of hullMeshes) holeCut(m.material, HU);
+  HU.r.value.z = Math.min(0.6, thick * 0.6) / sc; for (const m of hullMeshes) holeCut(m.material, HU); for (const m of w.dmgMats || []) holeCut(m, HU);
   const cav = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, TAU, 0, Math.PI / 2).rotateX(-Math.PI / 2), inner); cav.material.side = THREE.BackSide; cav.scale.set(HOLE_RX * 1.35, HOLE_RY * 1.35, depth); breach.add(cav);
   { const rr = mulberry(57), fm = new THREE.MeshStandardMaterial({ color: 0x0d0e10, metalness: 0.8, roughness: 0.45 }), lit = new THREE.MeshStandardMaterial({ color: 0x080808, emissive: S.light, emissiveIntensity: 1.2 }), z0 = -Math.min(0.32, depth * 0.45);
     for (const y of [-0.3, 0.22]) pc(RB(HOLE_RX * 2.2, 0.07, 0.07, 0.02), fm, 0, y, z0, breach).rotation.z = rr() * 0.3 - 0.15;     // internal frame members across the opening
@@ -285,7 +288,7 @@ function buildHatch(c, w) {
     const burn = decalMat({ color: 0x0a0908, alphaMap: blastMap(), opacity: 0.95, roughness: 1 }), heat = new THREE.MeshBasicMaterial({ map: heatMap(), transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, side: THREE.DoubleSide, fog: false });
     holeCut(burn, HU); holeCut(heat, HU); for (const [sz, m, ro] of [[3.4, burn, 2], [2.1, heat, 3]]) { const d = hullDecal(hullMeshes, pt, q, sz * sc, sz * 1.12 * sc, Math.min(1.2, thick * 1.6 + 0.2), m); d.traverse(o => o.renderOrder = ro); breach.attach(d); } w.heatM = heat; }
   w.holeU = HU;
-  { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 24 && made < 4; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + 14, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = 30; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(4, 7), size: rand(0.3, 0.55), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
+  { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 40 && made < 7; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + c.R, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = c.R * 2.5; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(5, 9), size: rand(0.5, 1), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
   w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
@@ -327,7 +330,7 @@ function settleWreck(c) {
   // align toward ground plane, tilted and half-buried
   const n = normalAt(c.pos.x, c.pos.z, T1), up = T2.set(0, 1, 0).applyQuaternion(c.quat); if (up.dot(n) < 0) up.negate(); TQ.setFromUnitVectors(up, T3.copy(n).add(v3(rand(-0.25, 0.25), 0, rand(-0.25, 0.25))).normalize()); c.quat.premultiply(TQ); c.g.quaternion.copy(c.quat);
   deformTerrain(c.pos.x, c.pos.z, c.R * 1.3, 0.7, 0.5, 0.5); c.pos.y = heightAt(c.pos.x, c.pos.z) + c.R * 0.12; c.g.position.copy(c.pos);
-  for (const m of c.g.userData.hull) { m.geometry = m.geometry.clone(); const pa = m.geometry.attributes.position; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), k = 1 - 0.16 * vnoise(x * 0.9 + 3, z * 0.9 + y); pa.setXYZ(i, x * k, y * (k - 0.1 * vnoise(x * 2, z * 2)), z * k); } m.geometry.computeVertexNormals(); m.material = m.material.clone(); m.material.color.multiplyScalar(c.species === 'reptilian' ? 0.45 : c.species === 'grey' ? 0.7 : 0.6); if (m.material.map !== undefined) { m.material.bumpMap = groundBump; m.material.bumpScale = 3; } m.material.roughness = Math.min(1, m.material.roughness + 0.25); }
+  crumpleWreck(c);
   if (c.trail) c.trail.dead = true; if (c.smokeT) c.smokeT.dead = true;
   const w = G.wreck = { pos: c.pos.clone(), R: c.R, species: c.species, craft: c, hatch: false, alive: 1, t: 0, lightOn: c.species === 'nordic' ? 1 : 0, power: 0 };
   w.smoke = addEmitter({ type: 'smoke', pos: c.pos.clone().setY(c.pos.y + 2), rate: c.species === 'reptilian' ? 5 : c.species === 'grey' ? 1.6 : 2.5, size: c.species === 'reptilian' ? 3 : 1.6, t: 1e5, long: 1.6, rise: 1.3 });
@@ -338,17 +341,12 @@ function settleWreck(c) {
   else { w.fl = 60; addEmitter({ type: 'glow', pos: c.pos.clone(), rate: 2.5, size: 5, col: [0.6, 0.55, 0.4], t: 1e5 }); }
   addEmitter({ type: 'dust', pos: c.pos.clone(), rate: 3, size: 4, t: 40 });
   // fiery site: ring of fires on the hull, burning furrow, embers, glowing fused ground, secondary smoke
-  const fc = FIRECOL[c.species], props = w.props = [], decals = w.decals = [], nf = c.species === 'reptilian' ? 4 : 2;
-  for (let i = 0; i < nf; i++) { const a = rand(TAU), d = rand(0.3, 1.25) * c.R, fp = c.pos.clone().add(v3(Math.cos(a) * d, 0, Math.sin(a) * d)); fp.y = heightAt(fp.x, fp.z) + (d < c.R * 0.8 ? rand(0.5, 2) : 0.2); addEmitter({ type: 'fire', pos: fp, rate: rand(6, 11), size: rand(0.5, 1.1), t: rand(70, 200), col: i % 3 === 2 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: fp.clone(), rate: 0.9, size: 1.2, t: 420, long: 1 }); }
+  const fc = FIRECOL[c.species], props = w.props = [], decals = w.decals = [], nf = c.species === 'reptilian' ? 7 : 4;
+  crashScar(c, w); wreckDamage(c, w);
+  for (let i = 0; i < nf; i++) { const a = rand(TAU), d = rand(0.3, 1.25) * c.R, fp = c.pos.clone().add(v3(Math.cos(a) * d, 0, Math.sin(a) * d)); fp.y = heightAt(fp.x, fp.z) + (d < c.R * 0.8 ? rand(0.5, 2) : 0.2); addEmitter({ type: 'fire', pos: fp, rate: rand(7, 12), size: rand(0.8, 1.6), t: rand(70, 200), col: i % 3 === 2 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: fp.clone(), rate: 0.9, size: 1.2, t: 420, long: 1 }); }
   addEmitter({ type: 'embers', pos: c.pos.clone().setY(c.pos.y + 1), rate: 2, size: c.R * 0.6, t: 160, col: fc.map(v => v * 0.6) }); addEmitter({ type: 'smoke', pos: c.pos.clone().add(v3(rand(-6, 6), 1, rand(-6, 6))), rate: 1.8, size: 2.2, t: 400, long: 1.1 });
-  // the fire follows the track the craft actually took: scorched, glowing furrow from first contact to the hull, burning hotter toward the wreck
-  const full = c.path || [], np = Math.min(Math.max(full.length, 2), 26), path = []; for (let i = 0; i < np; i++) path.push(full[Math.round(i / Math.max(1, np - 1) * (full.length - 1))]);
-  path.forEach((pp, i) => { const t = np > 1 ? i / (np - 1) : 1, nx = path[Math.min(i + 1, np - 1)], pv = path[Math.max(i - 1, 0)], ang = Math.atan2(nx.x - pv.x, nx.z - pv.z), fp = pp.clone(); fp.x += rand(-2.5, 2.5); fp.z += rand(-2.5, 2.5); fp.y = heightAt(fp.x, fp.z) + 0.2;
-    for (let q = 0; q < 2; q++) { const sp = fp.clone(); sp.x += rand(-3, 3); sp.z += rand(-3, 3); sp.y = heightAt(sp.x, sp.z) + 0.1; addEmitter({ type: 'fire', pos: sp, rate: lerp(5, 9, t) * rand(0.7, 1.2), size: lerp(0.35, 0.7, t) * rand(0.8, 1.2), t: lerp(90, 260, t) * rand(0.7, 1.3), col: Math.random() < 0.6 ? FIRE_DEF : fc }); } addEmitter({ type: 'smoke', pos: fp.clone(), rate: lerp(0.4, 0.9, t), size: 1, t: 300, long: 0.9 });
-    if (i === Math.floor(np / 2)) { const l = takeLight(LP.site, FIREHEX[c.species], 45, 40, T4.copy(fp).setY(fp.y + 1.5)); if (l) addEmitter({ light: l, li: 45, t: 160, type: 'embers', pos: fp, rate: 1.5, size: 2, col: fc.map(v => v * 0.6) }); }
-    // scorch: a long dark smear laid along the direction of travel, faintly glowing where it is still hot
-    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 18), new THREE.MeshStandardMaterial({ color: 0x080705, emissive: i % 3 ? 0xa03008 : FIREHEX[c.species], emissiveIntensity: 0.32, emissiveMap: scorchMap(), alphaMap: scorchMap(), roughness: 0.5, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); const n = normalAt(pp.x, pp.z, T1); m.position.set(pp.x, heightAt(pp.x, pp.z) + 0.06, pp.z); m.quaternion.setFromUnitVectors(v3(0, 0, 1), n); m.rotateZ(-ang); m.scale.set(rand(1.6, 2.8) * (0.7 + t * 0.6), rand(4.5, 7), 1); scene.add(m); props.push(m); decals.push(m); });
-  for (let i = 0; i < 5; i++) { const a = rand(TAU), d = rand(0, c.R * 1.4), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d, m = new THREE.Mesh(new THREE.CircleGeometry(rand(0.6, 2.2), 16), new THREE.MeshStandardMaterial({ color: 0x0a0806, emissive: i % 3 ? 0xa03008 : FIREHEX[c.species], emissiveIntensity: 0.32, emissiveMap: scorchMap(), alphaMap: scorchMap(), roughness: 0.4, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); m.rotation.z = rand(3); m.position.set(x, heightAt(x, z) + 0.05, z); const n = normalAt(x, z, T1); m.quaternion.setFromUnitVectors(v3(0, 0, 1), n); scene.add(m); props.push(m); decals.push(m); }
+  const full = c.path || [];
+  for (let i = 0; i < 9; i++) { const a = rand(TAU), d = rand(0.6, 1.5) * c.R, x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d, m = new THREE.Mesh(new THREE.CircleGeometry(rand(1.2, 3.2), 16), new THREE.MeshStandardMaterial({ color: 0x0a0806, emissive: i % 3 ? 0xa03008 : FIREHEX[c.species], emissiveIntensity: 0.32, emissiveMap: scorchMap(), alphaMap: scorchMap(), roughness: 0.4, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); m.rotation.z = rand(3); m.position.set(x, heightAt(x, z) + 0.05, z); const n = normalAt(x, z, T1); m.quaternion.setFromUnitVectors(v3(0, 0, 1), n); scene.add(m); props.push(m); decals.push(m); }
   // hatch marker
   buildHatch(c, w);
   // key debris items
@@ -391,7 +389,7 @@ function updateDowning(dt) {
   down.d = d; down.range = 1700 * storm;
   const bp = beamLine.geometry.attributes.position.array; beamLine.visible = false; hideBeamFx();
   if (G.beamOn) {
-    const soft = c ? clamp(c.dis / 40, 0, 1) : 0, cone = DEW_CONE + soft * 0.06 + (c ? c.R / d : 0); let hit = fl && los && d < down.range && ang < cone; if (hit) down.grace = DEW_GRACE; else if (fl && los && down.grace > 0 && ang < cone * 2.2) { down.grace -= dt; hit = true; } down.onTgt = hit;
+    const soft = c ? clamp(c.dis / 40, 0, 1) : 0, cone = DEW_CONE + soft * 0.06 + (c ? c.S.R / d : 0); let hit = fl && los && d < down.range && ang < cone; if (hit) down.grace = DEW_GRACE; else if (fl && los && down.grace > 0 && ang < cone * 2.2) { down.grace -= dt; hit = true; } down.onTgt = hit;
     if (hit) { c.dis = Math.min(100, c.dis + 8.2 * dt * (G.god ? 3 : 1)); c.beamT = 0.4; }
     const em = vmModels[4], o = T3; if (em && em.userData.glow && !P.veh && vm.visible) { em.userData.glow.updateWorldMatrix(true, false); o.set(0, 0, -0.04).applyMatrix4(em.userData.glow.matrixWorld); } else { o.copy(cam).addScaledVector(rightOf(P.yaw, T4), 0.18).addScaledVector(dir, 0.6); o.y -= 0.14; } // the beam leaves the emitter's own aperture
     const e = hit ? c.pos : T4.copy(cam).addScaledVector(dir, 900), jit = hit ? 2.2 : 0.5;
@@ -400,7 +398,7 @@ function updateDowning(dt) {
     updateBeamFx(o, e, hit, dt);
     const gl = vmModels[4].userData.glow; gl.material.emissiveIntensity = 3 + rand(5);
   }
-  if (G.desOn && down.desCool <= 0 && down.strikeT < 0) { const hit = fl && los && d < 3600 * storm && ang < 0.02 + c.R / d; down.onTgt = hit; down.des = hit ? down.des + dt : Math.max(0, down.des - dt * 2); if (hit && Math.random() < dt * 5) sfxTone(64, 38, 0.12, 0.3, 'sine', 0, AU.master); if (down.des >= 3) { down.des = 0; down.strikeT = 2.4; down.desCool = 24; radio('weapons', 'Good paint. Off-map array firing — two seconds.'); } } else if (!G.desOn) down.des = Math.max(0, down.des - dt);
+  if (G.desOn && down.desCool <= 0 && down.strikeT < 0) { const hit = fl && los && d < 3600 * storm && ang < 0.02 + c.S.R / d; down.onTgt = hit; down.des = hit ? down.des + dt : Math.max(0, down.des - dt * 2); if (hit && Math.random() < dt * 5) sfxTone(64, 38, 0.12, 0.3, 'sine', 0, AU.master); if (down.des >= 3) { down.des = 0; down.strikeT = 2.4; down.desCool = 24; radio('weapons', 'Good paint. Off-map array firing — two seconds.'); } } else if (!G.desOn) down.des = Math.max(0, down.des - dt);
   if (down.strikeT >= 0) { down.strikeT -= dt; if (down.strikeT < 0 && fl) { const top = c.pos.clone().add(v3(rand(-300, 300), 2500, rand(-300, 300))); for (let i = 0; i < 60; i++) { const t = i / 60; PA.emit(lerp(top.x, c.pos.x, t), lerp(top.y, c.pos.y, t), lerp(top.z, c.pos.z, t), 0, 0, 0, 0.5, 14, 2, 1.5, 2.5, 4, 1, 0, 0); } fxFlash(c.pos, 0x80c8ff, 4e6, 0.5, 3500); fxSparks(c.pos, 80, 40, [0.6, 0.8, 1], 2); sfxBoom(d, 1.6); c.dis = Math.min(100, c.dis + 55); c.beamT = 1.5; shakeAt(c.pos, 3); } }
   // pulse-array truck
   const tr = G.vehicles[1]; if (tr) { const manual = P.veh === tr && mouse.lp, call = pressed.pulse && !P.veh; if ((manual || call) && down.pulseCool <= 0) { down.pulseCool = 18; const dd = fl ? c.pos.distanceTo(tr.pos) : 1e9; for (let i = 0; i < 64; i++) { const a = i / 64 * TAU; PA.emit(tr.pos.x, tr.pos.y + 4, tr.pos.z, Math.cos(a) * 160, 40, Math.sin(a) * 160, 2.2, 6, 30, 0.6, 1.2, 3, 0.7, 0.3, 0); } fxFlash(tr.pos.clone().setY(tr.pos.y + 5), 0x60a0ff, 3e5, 0.5, 600); sfxTone(60, 900, 0.5, 0.5 / (1 + tr.pos.distanceTo(P.pos) / 400), 'sawtooth'); sfxBoom(tr.pos.distanceTo(P.pos), 0.7); if (dd < 1500 * storm) { c.dis = Math.min(100, c.dis + 32 * (1 - dd / 2600)); c.beamT = 1.2; radio('weapons', 'Pulse away — good effect on target.'); } else radio('weapons', fl ? 'Pulse away. No effect — target outside fifteen hundred meters of the truck.' : 'Pulse away. Nothing up there to hit.'); G.flick = 1.2; } else if (call && down.pulseCool > 0) radio('weapons', `Array recharging — ${Math.ceil(down.pulseCool)} seconds.`, { vo: ['Array recharging.'] }); }
