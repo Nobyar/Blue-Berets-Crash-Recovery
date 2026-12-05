@@ -206,7 +206,7 @@ function ambEvent(kind, w, wet, room) {
   } else {
     if (day && r < 0.22) natClip('raven', { gain: rand(0.25, 0.4) * k, dist: rand(40, 160) });                         // ravens
     else if (day && r < 0.4) natClip('twitter', { gain: rand(0.15, 0.25) * k, dist: rand(15, 60) });                   // redpolls in the larches
-    else if (!day && r < 0.12 && env.sand < 0.5) natClip('wolf', { gain: 0.3 * k, dist: rand(300, 700) });             // a wolf, far off
+    else if (!day && r < 0.06 && env.sand < 0.5) natClip('wolf', { gain: 0.3 * k, dist: rand(300, 700) });             // a wolf, far off
     else if (r < 0.55) natClip('icetwang', { gain: 0.22 * k, dist: rand(80, 300) });                                    // lake ice settling
     else if (r < 0.75) ambSwell(rand(1.5, 3), rand(3800, 6000), (0.01 + w * 0.035) * k, 'highpass', 0.5, 0, 0.6);       // blown snow
     else rattle(5 + (Math.random() * 6 | 0), 2600, 0.014 + w * 0.02);                                                   // larch branches ticking together
@@ -312,7 +312,7 @@ function say(text, role = 'lead', whisper = false) {
 }
 // gusts per map: seconds between gusts [min, max] in calm weather, and peak strength (0..1, same scale as the old steady wind)
 // seconds between ambience events, on average, per map (desert stays mostly quiet; the jungle is busy)
-const AMBGAP = { desert: 22, ice: 14, tundra: 11, jungle: 5 };
+const AMBGAP = { desert: 22, ice: 14, tundra: 11, jungle: 3.5 };
 const GUSTS = { desert: { gap: [16, 40], amp: 0.28 }, ice: { gap: [7, 18], amp: 0.75 }, tundra: { gap: [10, 26], amp: 0.5 }, jungle: { gap: [30, 70], amp: 0.15 } };
 function updateAudio(dt, st) {
   if (!AU.on) return; AU.zone = st.zone; const c = AU.ctx, t = c.currentTime, set = (p, v, k = 0.15) => p.setTargetAtTime(v, t, k);

@@ -54,7 +54,7 @@ const NATFILL = {
 const NATLEN = { wisp: 3.6, piha: 1.4, tinamou: 4.6, wren: 1.6, trill: 1.6, parrot: 1.6, toucan: 2.4, cicada: 8, cricket: 4, katydid: 0.8, frog: 1.4, raven: 1.6, twitter: 1.4, wolf: 3.6, icetwang: 1.5 };
 function natClip(kind, o = {}) {
   if (!AU.on || G.mute || !NATFILL[kind]) return null; const takes = rbTakes('nat_' + kind, 3, NATLEN[kind], ([d], sr) => NATFILL[kind](d, sr));
-  const dist = o.dist ?? rand(25, 120), a = 1 / (1 + dist / 40); AU.ambN = (AU.ambN || 0) + 1;
+  const dist = o.dist ?? rand(25, 120), a = 1 / (1 + dist / 40); AU.ambN = (AU.ambN || 0) + 1; (AU.ambLog ||= {})[kind] = (AU.ambLog[kind] || 0) + 1;
   return rbPlay('nat_' + kind, takes, { gain: (o.gain ?? 0.3) * a * NAT.gain, rate: o.rate ?? rand(0.96, 1.04), pan: o.pan ?? rand(-0.85, 0.85), lp: 2500 + 16000 * Math.exp(-dist / 90), delay: o.delay || 0, dest: AU.amb });
 }
 // steady-but-intermittent layers that are not single events: jungle cicada choruses by day, crickets / katydids / frogs at night
