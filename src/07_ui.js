@@ -193,7 +193,7 @@ function step(dt) {
   updateShock(dt); updateOutbuildings(dt); updateBunkerDoor(dt); updatePlayer(dt); updateVehicles(dt); updateWeapons(dt); updateDowning(dt); updateCraft(dt); updateDebris(dt); updateProjectiles(dt);
   updateTeam(dt); updateAliens(dt); updatePsi(dt); updateRad(dt); updateMission(dt); updateHorror(dt); updateRadio();
   updateEnv(dt); updateStructures(dt); updateTumble(dt, P.pos); updateNear(P.pos); updateFx(dt); updateSand(dt);
-  windU.value = G.t; windStr.value = 0.3 + env.wind * 2.5;
+  windU.value = G.t; windStr.value = 0.3 + env.wind * 2.5; updateVegLight();
   // post uniforms
   const s = G.settings, u = postU, k = 1 - Math.exp(-dt * 6), psiK = Math.max(clamp(psi.t * 1.2, 0, 1) * clamp((3.6 - psi.t) * 4, 0, 1), G.stare || 0, dread.eyeT > 0 ? 1 : 0);
   u.uT.value = G.t % 1000; u.uNV.value = lerp(u.uNV.value, P.nv ? 1 : 0, k); u.uPsi.value = lerp(u.uPsi.value, psiK, k * 1.5); u.uJam.value = psiK > 0.05 ? (psi.jam || 0) + (G.stare || 0) : 0; u.uShim.value = s.shimmer ? Math.max(env.shim, G.wreck && G.wreck.t < 300 ? clamp(1.2 - G.wreck.pos.distanceTo(P.pos) / 90, 0, 1) * 0.9 : 0) : 0; G.sting = Math.max(0, (G.sting || 0) - dt);

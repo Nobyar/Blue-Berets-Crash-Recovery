@@ -9,10 +9,10 @@ const BUNK = {
   jungle: { name: 'POSTO 9 · ABRIGO', wall: ['#8e9b84', '#5f6f58'], floor: '#50554a', accent: '#d6c53a', blanket: '#3f5a3a', style: 'damp', photos: ['ocean', 'ir2', 'disc', 'sky', 'star', 'radar'] },
   tundra: { name: 'OBJEKT 7 · UBEZHISHCHE', wall: ['#d6d3c0', '#5c7a66'], floor: '#786d5f', accent: '#b32a22', blanket: '#5a6470', style: 'soviet', photos: ['sky', 'ir', 'ocean', 'star', 'lunar', 'ir2'] },
 };
-terrainMat.onBeforeCompile = s => { // cut the stairwell opening out of the ground
+{ const groundShade = terrainMat.onBeforeCompile; terrainMat.onBeforeCompile = s => { groundShade(s); // cut the stairwell opening out of the ground (on top of the ground shading in 02_world)
   s.uniforms.uHole = holeU; s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWp = transformed;');
   s.fragmentShader = 'uniform vec4 uHole; varying vec3 vWp;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  if (vWp.x > uHole.x && vWp.x < uHole.z && vWp.z > uHole.y && vWp.z < uHole.w) discard;');
-};
+}; }
 // floor height for the player: the bunker floor and stair ramp when underground, the terrain everywhere else
 function groundFor(x, z, y) {
   const h = heightAt(x, z); if (!BK.on) { P.under = false; return h; } const lx = x - BK.x, lz = z - BK.z;
