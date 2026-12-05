@@ -21,7 +21,7 @@ function buildCommandCenter() {
   // wall panelling strips
   for (let z = -9.5; z < 12; z += 2) { add(new THREE.BoxGeometry(0.06, 9, 0.06), trim, -11.93, 4.5, z); add(new THREE.BoxGeometry(0.06, 9, 0.06), trim, 11.93, 4.5, z); }
   // main wall screen + bezel + header strip
-  M3.screen = add(new THREE.PlaneGeometry(15, 7.5), scr($('earth'), true, 1.35), 0, 4.45, -10.98); add(RB(15.5, 8.0, 0.2, 0.05), dark, 0, 4.45, -11.12);
+  M3.screen = add(new THREE.PlaneGeometry(15, 7.5), globeScreenMat($('earth'), 1.35, t => M3.tex.push(t)), 0, 4.45, -10.98); add(RB(15.5, 8.0, 0.2, 0.05), dark, 0, 4.45, -11.12);
   M3.hdr = mk(2048, 96, () => { }); add(new THREE.PlaneGeometry(15, 0.7), scr(M3.hdr, true, 1.4), 0, 8.72, -10.98);
   // side screens
   const side = (c, x, ry, live) => { const g = new THREE.Group(); g.position.set(x, 4.9, -8.2); g.rotation.y = ry; S.add(g); const p = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 3.9), scr(c, live, 1.5)); g.add(p); const b = new THREE.Mesh(RB(5.5, 4.2, 0.16, 0.04), dark); b.position.z = -0.1; g.add(b); return p; };
