@@ -56,13 +56,15 @@ class Craft {
 }
 function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
-  const S = SPECIES[species], a = rand(TAU), c = new Craft(species, v3(AREA.x + Math.cos(a) * (flyby ? 900 : 90), 0, AREA.z + Math.sin(a) * (flyby ? 900 : 90)), flyby ? { flyby: true } : {}); // first contact is already inside the band
+  const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
   c.pos.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]) + 80; c.ai.tgt.copy(c.pos);
   if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); } return c;
 }
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
 // The craft works a patch of sky 750 to 1,000 m from the bunker, toward the lake, so the crash lands in that band: a short drive or a walk.
+// where the craft is first seen: this fraction of the way from the base to its working area. It drifts out to the area once engaged.
+const SPOT_FRAC = 0.55;
 const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
 function craftFly(c, dt) {
   const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
