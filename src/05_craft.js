@@ -187,32 +187,60 @@ function impactFx(c, pw, first) {
   for (let i = 0; i < 9; i++) sfxNoise(0.03, rand(2000, 5000), 0.1 / (1 + dist / 150), 'bandpass', dist / 343 + rand(1.2, 3.6), 5); // debris rattling down afterwards
   G.stats.crashT = G.t; onCraftImpact(c);
 }
-// ---- the hatch: a framed door let into the hull itself. After the wreck comes to rest, rays are cast at it to find a stretch of
-// hull at walking height on the side the team approaches from; the door is built there and parented to the craft. ----
-const _ray = new THREE.Raycaster();
+// ---- the hatch: a marked spot on the hull itself. After the wreck comes to rest, rays are cast at the hull all the way round,
+// nearest the team's side first, for a patch of skin a soldier can reach that is flat enough to hold a charge. The seam marks,
+// the charge and the breach are all laid onto that skin, never onto a flat plate standing off it. ----
+const _ray = new THREE.Raycaster(), _ray2 = new THREE.Raycaster();
+// The lathe-built hulls (grey, insectoid) are wound inside-out and drawn double-sided, so a face normal can point into the hull:
+// turn it back toward the ray. (Ignoring this rejected every hit on the insectoid disc, and the hatch fell back to a spot in mid-air.)
+function hullNormal(h, dir, out) { out.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (out.dot(dir) > 0) out.negate(); return out; }
+function hullFrame(n, base) { const up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y); if (up.lengthSq() < 0.02) up.set(Math.cos(base), 0, Math.sin(base)).addScaledVector(n, -n.dot(T2.set(Math.cos(base), 0, Math.sin(base)))); up.normalize(); return { up, xa: new THREE.Vector3().crossVectors(up, n) }; }
+function findHatchSpot(c) {
+  const hull = c.g.userData.hull || [], base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3(), n = new THREE.Vector3(), o = new THREE.Vector3(); c.g.updateMatrixWorld(true); let best = null;
+  const flat = (p, n) => { const { up, xa } = hullFrame(n, base); let miss = 0; for (const [a, b] of [[0.55, 0], [-0.55, 0], [0, 0.65], [0, -0.65]]) { o.copy(p).addScaledVector(xa, a).addScaledVector(up, b).addScaledVector(n, 0.6); _ray2.set(o, T4.copy(n).negate()); _ray2.far = 0.95; const hs = _ray2.intersectObjects(hull, false); if (!hs.length) miss++; } return miss; }; // skin under all four edges of the charge plate?
+  const consider = (h, d, src, lax) => { if (!h.face) return; hullNormal(h, d, n); const p = h.point, up = p.y - heightAt(p.x, p.z); if (up < (lax ? 0.25 : 0.45) || up > (lax ? 3.2 : 2.3)) return; if (n.dot(d) > (lax ? -0.05 : -0.2)) return; // too grazing to hold a charge
+    _ray2.set(o.copy(p).addScaledVector(n, 0.03), n); _ray2.far = 0.9; if (!lax && _ray2.intersectObjects(hull, false).length) return; // hull overhangs it
+    const miss = flat(p, n); if (!lax && miss > 1) return; const ha = Math.atan2(p.z - c.pos.z, p.x - c.pos.x), da = Math.abs(Math.atan2(Math.sin(ha - base), Math.cos(ha - base)));
+    const s = da * 1.4 + Math.abs(up - 1.25) * 0.8 + Math.max(0, n.y - 0.6) + miss * 0.6 + (src === 'deck' ? 0.25 : 0); if (!best || s < best.s) best = { s, p: p.clone(), n: n.clone(), m: h.object, src }; };
+  for (const lax of [false, true]) { if (best) break; for (let k = 0; k < 24; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * TAU / 24, cx = Math.cos(ha), sz = Math.sin(ha), gy = heightAt(c.pos.x + cx * c.R * 1.1, c.pos.z + sz * c.R * 1.1);
+    dir.set(-cx, 0, -sz); for (const hgt of [0.6, 0.9, 1.2, 1.5, 1.9]) { _ray.set(T1.set(c.pos.x + cx * c.R * 2.4, gy + hgt, c.pos.z + sz * c.R * 2.4), dir); _ray.far = c.R * 2.6; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'side', lax); }   // walls, wrapping round the hull
+    dir.set(0, -1, 0); for (const rf of [1, 0.85, 0.7, 0.55, 0.4, 0.25]) { _ray.set(T1.set(c.pos.x + cx * c.R * rf, c.pos.y + 14, c.pos.z + sz * c.R * rf), dir); _ray.far = 30; const hs = _ray.intersectObjects(hull, false); if (hs.length) consider(hs[0], dir, 'deck', lax); } } } // upper skin within arm's reach on low, flat hulls
+  if (!best) { dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x, c.pos.y + 14, c.pos.z), dir); _ray.far = 30; const h = _ray.intersectObjects(hull, false)[0]; if (h && h.face) best = { p: h.point.clone(), n: hullNormal(h, dir, n).clone(), m: h.object, src: 'top' }; } // always on the skin, never in the air
+  if (!best) best = { p: c.pos.clone().setY(c.pos.y + 1), n: v3(Math.cos(base), 0, Math.sin(base)), m: hull[0], src: 'none' };
+  best.base = base; return best;
+}
+// a decal laid onto the hull meshes themselves, so it follows the curve of the skin (DecalGeometry projects along the frame's -Z)
+function hullDecal(meshes, pos, quat, sx, sy, depth, material) {
+  const e = new THREE.Euler().setFromQuaternion(quat), size = new THREE.Vector3(sx, sy, depth), g = new THREE.Group();
+  for (const m of meshes) { const geo = new DecalGeometry(m, pos, e, size); if (!geo.attributes.position.count) { geo.dispose(); continue; } const d = new THREE.Mesh(geo, material); d.renderOrder = 2; g.add(d); } return g;
+}
+function decalMat(o) { return new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide, roughness: 0.8, ...o }); }
+let seamTex = null;
+function seamMap() { // hairline seam round the hatch and a short strip of glyphs beside it; white where it shows, for use as an alpha map
+  if (seamTex) return seamTex; const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  g.strokeStyle = '#fff'; g.lineWidth = 2.2; g.beginPath(); g.ellipse(128, 128, 98, 118, 0, 0, TAU); g.stroke(); g.lineWidth = 1; g.globalAlpha = 0.5; g.beginPath(); g.ellipse(128, 128, 92, 112, 0, 0, TAU); g.stroke(); g.globalAlpha = 1;
+  seamTex = new THREE.CanvasTexture(cv); return seamTex;
+}
+let glyphTex = null;
+function glyphMap() { if (glyphTex) return glyphTex; const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(7); g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.fillStyle = '#fff'; g.fillRect(58, 14, 6, 100); for (let k = 0; k < 6; k++) { const y = 20 + k * 17; g.fillRect(r() < 0.5 ? 40 : 66, y, 14 + r() * 8, 4); if (r() < 0.5) g.fillRect(44, y + 7, 6, 3); } glyphTex = new THREE.CanvasTexture(cv); return glyphTex; }
 function buildHatch(c, w) {
-  const S = c.S, hullMeshes = c.g.userData.hull || []; c.g.updateMatrixWorld(true); let pt = null, n = new THREE.Vector3(), hm = null;
-  const base = Math.atan2(P.pos.z - c.pos.z, P.pos.x - c.pos.x), dir = new THREE.Vector3();
-  const good = (h, minDot) => { if (!h.face) return false; T3.copy(h.face.normal).transformDirection(h.object.matrixWorld); if (T3.dot(dir) > -minDot) return false; if (h.point.y < heightAt(h.point.x, h.point.z) + 0.5) return false; n.copy(T3); pt = h.point.clone(); hm = h.object.material; return true; };
-  if (c.species !== 'nordic') for (const minDot of [0.45, 0.2]) for (let k = 0; k < 16 && !pt; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.39; dir.set(-Math.cos(ha), 0, -Math.sin(ha)); const gx = c.pos.x + Math.cos(ha) * c.R * 0.9, gz = c.pos.z + Math.sin(ha) * c.R * 0.9, gy = heightAt(gx, gz);
-    for (const hgt of [1.2, 1.6, 0.85, 2.1]) { _ray.set(T1.set(c.pos.x + Math.cos(ha) * c.R * 2.4, gy + hgt, c.pos.z + Math.sin(ha) * c.R * 2.4), dir); _ray.far = c.R * 2.6; const hs = _ray.intersectObjects(hullMeshes, false); if (hs.length && good(hs[0], minDot)) break; } }
-  if (!pt) for (let k = 0; k < 12 && !pt; k++) { const ha = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5, rr = c.R * (c.species === 'nordic' ? 0.3 : 0.45); dir.set(0, -1, 0); _ray.set(T1.set(c.pos.x + Math.cos(ha) * rr, c.pos.y + 12, c.pos.z + Math.sin(ha) * rr), dir); _ray.far = 30; const hs = _ray.intersectObjects(hullMeshes, false); if (hs.length) good(hs[0], 0.5); } // thin or buried hulls: a deck hatch on the upper skin
-  if (!pt) { const ha = base; pt = c.pos.clone().add(v3(Math.cos(ha) * c.R * 0.72, 0, Math.sin(ha) * c.R * 0.72)); pt.y = heightAt(pt.x, pt.z) + 1.1; n.set(Math.cos(ha), 0, Math.sin(ha)); hm = hullMeshes[0] ? hullMeshes[0].material : new THREE.MeshStandardMaterial({ color: 0x333333 }); }
-  // door frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
-  const up = T1.set(0, 1, 0).addScaledVector(n, -n.y); if (up.lengthSq() < 0.02) up.set(Math.cos(base), 0, Math.sin(base)).addScaledVector(n, -n.dot(T2.set(Math.cos(base), 0, Math.sin(base)))); up.normalize(); const xa = new THREE.Vector3().crossVectors(up, n);
-  const g = new THREE.Group(); g.position.copy(pt); g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, up.clone(), n)); const sc = c.species === 'grey' ? 0.82 : c.species === 'nordic' ? 1.05 : 0.95; g.scale.setScalar(sc); scene.add(g); c.g.attach(g);
-  const skin = hm.clone(); skin.side = THREE.FrontSide; skin.color.multiplyScalar(0.8); const frameM = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.85, roughness: 0.35 }), inner = new THREE.MeshStandardMaterial({ color: 0x030304, roughness: 0.9, emissive: S.light, emissiveIntensity: 0 }), glyph = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5 });
+  const S = c.S, hullMeshes = c.g.userData.hull || [], spot = findHatchSpot(c), pt = spot.p, n = spot.n, hm = spot.m ? spot.m.material : new THREE.MeshStandardMaterial({ color: 0x333333 }), base = spot.base;
+  // hatch frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
+  const { up, xa } = hullFrame(n, base), q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, up, n));
+  const g = new THREE.Group(); g.position.copy(pt); g.quaternion.copy(q); const sc = c.species === 'grey' ? 0.82 : c.species === 'nordic' ? 1.05 : 0.95; g.scale.setScalar(sc); scene.add(g); c.g.attach(g); g.updateMatrixWorld(true);
+  const skin = hm.clone(); skin.side = THREE.DoubleSide; skin.color.multiplyScalar(0.8); const inner = new THREE.MeshStandardMaterial({ color: 0x030304, roughness: 0.9, emissive: S.light, emissiveIntensity: 0 });
+  const glyph = decalMat({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5, alphaMap: glyphMap() });
   const pc = (geo, m, x, y, z, par = g) => { const ms = new THREE.Mesh(geo, m); ms.position.set(x, y, z); ms.castShadow = true; par.add(ms); return ms; };
   // No doorway: the hull is left as it is. The charge goes straight onto the skin at this spot; all that marks it is a hairline
-  // seam. When it blows, what is left is a torn, blackened hole with the plating peeled outward.
-  pc(new THREE.TorusGeometry(0.62, 0.006, 6, 40), frameM, 0, 0, 0.004).scale.set(1, 1.25, 1);
-  const door = new THREE.Group(); g.add(door);
+  // seam and a few faint glyphs, laid onto the skin as decals. When it blows, what is left is a torn, blackened hole with the plating peeled outward.
+  const door = new THREE.Group(); g.add(door); const lay = (sx, sy, m, off = 0) => { const d = hullDecal(hullMeshes, off ? pt.clone().addScaledVector(xa, off * sc) : pt, q, sx * sc, sy * sc, 0.9, m); door.attach(d); return d; };
+  lay(1.5, 1.8, decalMat({ color: 0x050505, alphaMap: seamMap(), opacity: 0.85 })); lay(0.42, 0.5, glyph, 0.95);
   const breach = new THREE.Group(); breach.visible = false; g.add(breach); { const rr = mulberry(31), shp = new THREE.Shape(), N2 = 22, rad = k => (0.62 + 0.16 * rr()) * (k % 2 ? 0.86 : 1.06);
     for (let k = 0; k < N2; k++) { const a = k / N2 * TAU, r0 = rad(k); k ? shp.lineTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2) : shp.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2); } pc(new THREE.ShapeGeometry(shp), inner, 0, 0, 0.012, breach);
     const sc2 = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.5, 28), new THREE.MeshBasicMaterial({ map: scorchMap(), color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false })); sc2.position.z = 0.008; sc2.scale.y = 1.15; breach.add(sc2);
     for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + rr() * 0.4, pet = pc(new THREE.ConeGeometry(0.16 + rr() * 0.1, 0.4 + rr() * 0.3, 3).scale(1, 1, 0.12), skin, Math.cos(a) * 0.72, Math.sin(a) * 0.86, 0.08, breach); pet.rotation.z = a - Math.PI / 2; pet.rotateX(-0.7 - rr() * 0.6); } }
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 24 && made < 4; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + 14, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = 30; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(4, 7), size: rand(0.3, 0.55), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
-  w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
+  w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
 }
