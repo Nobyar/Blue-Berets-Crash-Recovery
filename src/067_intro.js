@@ -3,32 +3,42 @@
 // briefing officer's lines hammered out one character at a time in a typewriter face over a still night sky, with the menu score
 // running low underneath his voice. No photographs, no flashes. Skippable at any time.
 const INTRO = { on: false, t: 0, skip: null, lines: [
-  ['This briefing does not exist.', 3.6],
-  ['Since nineteen forty-seven, craft of non-human origin have entered our airspace at will. For most of that time, all we could do was watch.', 9.6],
-  ['That changed when we learned to bring them down. Directed energy against the hull. Pulse arrays. And the psionic assets, who see them long before any radar does.', 11.0],
-  ['Every craft we have recovered came down because we put it there. Roswell was the first. It was not the last.', 8.2],
-  ['You are Blue Berets. Your job is simple. Bring it down. Secure the site. Breach the hull. Recover what matters. Leave nothing behind.', 11.0],
-  ['Nothing you see tonight leaves this room. Mount up.', 4.8]] };
+  ['This briefing does not exist.', 3.3],
+  ['Since nineteen forty-seven, craft of non-human origin have entered our airspace at will. For most of that time, all we could do was watch.', 10.0],
+  ['That changed when we learned to bring them down. Directed energy against the hull. Pulse arrays. And the psionic assets, who see them long before any radar does.', 11.1],
+  ['Every craft we have recovered came down because we put it there. Roswell was the first. It was not the last.', 8.1],
+  ['You are Blue Berets. Your job is simple. Bring it down. Secure the site. Breach the hull. Recover what matters. Leave nothing behind.', 10.7],
+  ['Nothing you see tonight leaves this room. Mount up.', 4.5]] };
 const TYPE_FONT = '"Courier Prime", "Courier New", "Nimbus Mono PS", "Liberation Mono", Courier, monospace';
 function introClack(hard) { // one typebar strike: a short click plus a little filtered noise, lighter for ordinary characters
   if (!AU.on) return; const c = AU.ctx, n = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(); n.buffer = AU.noise; f.type = 'bandpass'; f.frequency.value = hard ? 1400 : 2600; f.Q.value = 1.2;
   g.gain.setValueAtTime(hard ? 0.16 : 0.07, c.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + (hard ? 0.09 : 0.035)); n.connect(f); f.connect(g); g.connect(AU.master); n.start(c.currentTime, Math.random() * 2); n.stop(c.currentTime + 0.1);
   const o = c.createOscillator(), og = c.createGain(); o.type = 'square'; o.frequency.value = hard ? 180 : 420; og.gain.setValueAtTime(hard ? 0.05 : 0.02, c.currentTime); og.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.02); o.connect(og); og.connect(AU.master); o.start(); o.stop(c.currentTime + 0.03);
 }
+// the officer's recordings travel in the small effects pack, so they are normally there before the memo starts
+function introVoiced() { return PACK.json && INTRO.lines.every(l => ('brief_' + vhash(l[0])) in PACK.dur); }
+// each paragraph is spoken once, as it starts; if its recording is missing, the browser's own voice reads it instead
+function introSay(text) { if (!playVoice('brief', [text], true)) say(text, 'brief'); }
 function startIntro(replay) {
   const el = $('intro'), cv = $('introcv'); INTRO.on = true; INTRO.t = 0; INTRO.t0 = performance.now(); INTRO.done = false; INTRO.said = -1; INTRO.typed = 0; INTRO.go = false; if (typeof loadVoicePack === 'function' && PACK.json) loadVoicePack(); el.style.display = 'block'; $('title').style.visibility = 'hidden';
   initAudio(); if (AU.on) { MM.fast = true; MM.duck = 0.55; menuMusic(0, true); }
   cv.width = innerWidth; cv.height = innerHeight; requestAnimationFrame(introFrame);
 }
-function endIntro() { if (!INTRO.on) return; INTRO.on = false; $('intro').style.display = 'none'; $('title').style.visibility = 'visible'; MM.duck = 0.9; if (AU.on && AU.vo) { AU.vo.gain.setValueAtTime(0, AU.ctx.currentTime); AU.vo.gain.setTargetAtTime(1, AU.ctx.currentTime + 0.5, 0.1); } try { localStorage.setItem('bb_intro', '1'); } catch (e) { } }
+function endIntro() { if (!INTRO.on) return; INTRO.on = false; $('intro').style.display = 'none'; $('title').style.visibility = 'visible'; MM.duck = 0.9;
+  // skipping must silence the officer for good: his clip is already scheduled on the voice bus, so that bus is faded and
+  // dropped and the radio gets a fresh one (turning the old bus back up would let the rest of the paragraph play on)
+  if (AU.on && AU.vo) { const old = AU.vo, c = AU.ctx; old.gain.setTargetAtTime(0, c.currentTime, 0.03); setTimeout(() => { try { old.disconnect(); } catch (e) { } }, 300); AU.vo = c.createGain(); AU.vo.connect(AU.out); AU.voUntil = 0; }
+  if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (e) { }
+  try { localStorage.setItem('bb_intro', '1'); } catch (e) { } }
 function introFrame(now) {
   if (!INTRO.on) return; requestAnimationFrame(introFrame); const t = INTRO.t = (now - INTRO.t0) / 1000, cv = $('introcv'), g = cv.getContext('2d'), W = cv.width, H = cv.height; if (cv.width !== innerWidth) { cv.width = innerWidth; cv.height = innerHeight; }
   // timeline: which line is being spoken, and how far into it we are
   // the script is read in full, one paragraph after another: each stays up for the length of its recording plus a breath, and
-  // nothing starts until the voice pack has arrived (or ten seconds have passed, after which the text runs on its own timing)
-  if (!INTRO.go) { if (PACK.voices === true || PACK.voices === null || PACK.fail || t > 10) { INTRO.go = true; INTRO.t0 = now; } else { g.fillStyle = '#03050a'; g.fillRect(0, 0, W, H); g.fillStyle = 'rgba(236,230,214,0.5)'; g.font = `15px ${TYPE_FONT}`; g.textAlign = 'center'; g.fillText('RECEIVING' + '.'.repeat(1 + (t * 2 | 0) % 3), W / 2, H / 2); return; } return; }
-  const durOf = i => { const k = 'brief_' + vhash(INTRO.lines[i][0]), d = PACK.dur[k]; return d ? d + 0.9 : INTRO.lines[i][1]; };
-  let acc = 1.4, cur = -1, lineT = 0; for (let i = 0; i < INTRO.lines.length; i++) { const d = durOf(i); if (t >= acc && t < acc + d) { cur = i; lineT = t - acc; } if (t >= acc && INTRO.said < i) { INTRO.said = i; playVoice('brief', [INTRO.lines[i][0]], true); } acc += d; }
+  // nothing starts until the officer's recordings are in (they ride in audio.json), or ten seconds have passed, after which
+  // the text runs on its own timing and the browser's voice reads it
+  if (!INTRO.go) { if (introVoiced() || PACK.voices === true || PACK.voices === null || PACK.fail || t > 10) { INTRO.go = true; INTRO.t0 = now; INTRO.durs = INTRO.lines.map((l, i) => { const d = PACK.dur['brief_' + vhash(l[0])]; return d ? d + 0.9 : l[1]; }); } else { g.fillStyle = '#03050a'; g.fillRect(0, 0, W, H); g.fillStyle = 'rgba(236,230,214,0.5)'; g.font = `15px ${TYPE_FONT}`; g.textAlign = 'center'; g.fillText('RECEIVING' + '.'.repeat(1 + (t * 2 | 0) % 3), W / 2, H / 2); return; } return; }
+  const durOf = i => INTRO.durs[i]; // fixed when the memo starts, so a voice pack that lands mid-briefing cannot shift the timeline
+  let acc = 1.4, cur = -1, lineT = 0; for (let i = 0; i < INTRO.lines.length; i++) { const d = durOf(i); if (t >= acc && t < acc + d) { cur = i; lineT = t - acc; } if (t >= acc && INTRO.said < i) { INTRO.said = i; if (t < acc + 0.6) introSay(INTRO.lines[i][0]); } acc += d; }
   const total = acc + 1.8; if (t > total) { endIntro(); return; }
   if (AU.on) { MM.duck = cur >= 0 ? 0.5 : 0.8; menuMusic(t, true); }
   // a still night: slow star drift, a faint band of milk, no cuts

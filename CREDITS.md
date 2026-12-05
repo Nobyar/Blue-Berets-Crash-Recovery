@@ -6,10 +6,13 @@ Original to this project. All models and textures are generated in code at run t
 ## Libraries
 - three.js r160, MIT licence, loaded from jsDelivr.
 
-## Voices (`voices.json`)
+## Voices (`voices.json`, and the briefing lines in `audio.json`)
 Every line is synthesized, not recorded from an actor:
-- Piper text-to-speech (MIT) with the `en_US-libritts-high` voice (trained on LibriTTS, CC BY 4.0) and `en_US-ryan-high`.
-- Post-processing is in `tools/gen_vo_us.py`.
+- Kokoro-82M v1.0 text-to-speech (Apache 2.0), run through sherpa-onnx (Apache 2.0), with its stock voices: am_onyx
+  (briefing officer), am_michael, am_fenrir, am_puck, am_liam, am_echo, am_adam (the team), af_heart (Oracle), af_nicole
+  (the whispers).
+- Pronunciation fixes are in `tools/lexicon_extra.txt`; the radio, briefing-room and whisper chains are in
+  `tools/gen_vo_kokoro.py`. Each line was checked against its text with Whisper small.en (MIT) when it was rendered.
 
 ## Sound effects (`audio.json`)
 29 short recorded clips: carbine, marksman rifle, pistol and suppressed shots; magazine out / in, charging handle, slide;

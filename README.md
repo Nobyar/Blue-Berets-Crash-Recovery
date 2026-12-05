@@ -69,11 +69,11 @@ src/            game source, concatenated in name order by build.py
   068_killcam.js  slow-motion kill camera
   069_gamepad.js  controller support
   07_ui.js        frame loop, menus, HUD
-audio.json      recorded sound effects (base64 MP3)
+audio.json      recorded sound effects and the briefing officer's lines (base64 MP3)
 voices.json     radio and briefing voice lines (base64 MP3), loaded in the background
 build.py        writes docs/index.html and copies the audio packs
 docs/           the built game, ready to serve
-tools/          voice-line generation scripts
+tools/          voice-line generation: collect_lines.mjs, then gen_vo_kokoro.py, then pack.py
 test/           headless checks (mission run, combat rule, structure flatness); need Playwright and a local server
 ```
 
@@ -88,8 +88,8 @@ Needs only Python 3. three.js r160 is loaded from a CDN at run time.
 ## Credits
 
 - Rendering: [three.js](https://threejs.org) (MIT).
-- Voices: synthesized with [Piper](https://github.com/rhasspy/piper) using the LibriTTS and Ryan US-English voices, then
-  processed (radio chain, briefing-officer chain). No real person is impersonated.
+- Voices: synthesized with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through sherpa-onnx using its stock voices,
+  then processed (radio chain, briefing-room chain). No real person is impersonated.
 - Sound effects: a mix of synthesized audio (Web Audio, in `03_fx.js`) and recorded clips for gunfire, reloads, casings,
   explosions and the truck engine. See `CREDITS.md` for what is known about each recorded clip's origin.
 - Everything else (code, models, textures, music, writing) is original to this project.

@@ -283,7 +283,7 @@ function loadVoices() {
   VO.female = vs.filter(v => femRe.test(v.name)).sort((a, b) => score(b) - score(a)); VO.male = vs.filter(v => maleRe.test(v.name) && !femRe.test(v.name)).sort((a, b) => score(b) - score(a)); VO.any = vs.slice().sort((a, b) => score(b) - score(a));
 }
 if (window.speechSynthesis) { try { speechSynthesis.onvoiceschanged = loadVoices; } catch (e) { } loadVoices(); }
-const VOICE = { lead: [0, 0.62, 1.16], weapons: [1, 0.5, 1.12], a1: [2, 0.74, 1.2], a2: [1, 0.86, 1.22], a3: [0, 0.56, 1.14], tech: [2, 0.92, 1.1], viewer: [-1, 1.0, 0.86], mind: [-1, 1.5, 0.62] };
+const VOICE = { brief: [0, 0.55, 0.95], lead: [0, 0.62, 1.16], weapons: [1, 0.5, 1.12], a1: [2, 0.74, 1.2], a2: [1, 0.86, 1.22], a3: [0, 0.56, 1.14], tech: [2, 0.92, 1.1], viewer: [-1, 1.0, 0.86], mind: [-1, 1.5, 0.62] };
 function say(text, role = 'lead', whisper = false) {
   if (!G.settings.tts || !window.speechSynthesis || G.mute) return;
   try {

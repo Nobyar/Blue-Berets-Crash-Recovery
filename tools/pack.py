@@ -1,15 +1,20 @@
-import json, base64, subprocess, os, tempfile
-old=json.load(open('/home/claude/bb/audio.json'))
-roles=('lead_','viewer_','weapons_','a1_','a2_','a3_','tech_','mind_','brief_')
-sfx={k:v for k,v in old['clips'].items() if not k.startswith(roles)}
-sfxdur={k:v for k,v in old['dur'].items() if not k.startswith(roles)}
-meta=json.load(open('out/vo_meta_us.json'))
-clips={}; dur={}; tmp=tempfile.mkdtemp()
-for k,m in meta.items():
-    src=f'out/vo_us/{k}.mp3'; br='32k' if m['role'] in('brief','mind') else '24k'
-    out=f'{tmp}/{k}.mp3'; subprocess.run(['ffmpeg','-loglevel','error','-y','-i',src,'-ac','1','-ar','16000','-c:a','libmp3lame','-b:a',br,out],check=True)
-    clips[k]=base64.b64encode(open(out,'rb').read()).decode(); dur[k]=m['dur']
-pre=[k for k in old['pre'] if k in sfx]
-json.dump({'v':2,'loops':old['loops'],'dur':sfxdur,'pre':pre,'clips':sfx},open('/home/claude/bb/audio.json','w'))
-json.dump({'v':2,'dur':dur,'clips':clips},open('/home/claude/bb/voices.json','w'))
-print('sfx',len(sfx),os.path.getsize('/home/claude/bb/audio.json')/1e6,'MB  voices',len(clips),os.path.getsize('/home/claude/bb/voices.json')/1e6,'MB')
+# Packs tools/out/vo/*.mp3 (from gen_vo_kokoro.py) into the two files the game loads. Run from the repo root:
+#   python3 tools/pack.py
+# audio.json keeps the effects and gets the briefing officer's lines, so the opening briefing has its voice as soon as the
+# small pack arrives; every other role goes into voices.json, which loads in the background.
+import json, base64, os
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
+ROLES = ('lead_', 'viewer_', 'weapons_', 'a1_', 'a2_', 'a3_', 'tech_', 'mind_', 'brief_')
+old = json.load(open('audio.json'))
+sfx = {k: v for k, v in old['clips'].items() if not k.startswith(ROLES)}
+sfxdur = {k: v for k, v in old['dur'].items() if not k.startswith(ROLES)}
+meta = json.load(open(os.path.join(OUT, 'vo_meta.json')))
+clips, dur = {}, {}
+for k, m in meta.items():
+    b = base64.b64encode(open(os.path.join(OUT, 'vo', k + '.mp3'), 'rb').read()).decode()
+    if m['role'] == 'brief': sfx[k] = b; sfxdur[k] = m['dur']
+    else: clips[k] = b; dur[k] = m['dur']
+pre = [k for k in old['pre'] if k in sfx]
+json.dump({'v': 2, 'loops': old['loops'], 'dur': sfxdur, 'pre': pre, 'clips': sfx}, open('audio.json', 'w'))
+json.dump({'v': 2, 'dur': dur, 'clips': clips}, open('voices.json', 'w'))
+print('audio.json', len(sfx), 'clips', round(os.path.getsize('audio.json') / 1e6, 2), 'MB   voices.json', len(clips), 'clips', round(os.path.getsize('voices.json') / 1e6, 2), 'MB')
