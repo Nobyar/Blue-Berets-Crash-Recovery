@@ -335,6 +335,7 @@ function updateAudio(dt, st) {
   const wet = A.rain * env.sand; set(AU.rain.g.gain, wet * 0.2 * quiet * (P.veh ? 0.6 : 1), 0.5); set(AU.rainLo.g.gain, wet * wet * 0.5 * quiet, 0.5);
   set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
   natureTick(dt, A.kind, hush, wet, room);
+  campTick(dt, hush);
   { let near = 0; for (const e of emitters) if (e.type === 'fire' && e.pos) near += (e.size || 1) / (1 + e.pos.distanceToSquared(camera.position) / 60); if (!AU.fireBed) return; const fb = clamp(near * 0.12, 0, 0.35); set(AU.fireBed.g.gain, fb * (0.8 + 0.2 * Math.sin(G.t * 7.3) * Math.sin(G.t * 3.1)), 0.15); set(AU.fireBed2.g.gain, fb * 0.25 * (0.6 + 0.4 * Math.sin(G.t * 11)), 0.1); } // the low roar and hiss of the nearest fires
   AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = (AMBGAP[A.kind] || 10) * rand(0.5, 1.5) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W, wet, room); }
   // wreck presence
