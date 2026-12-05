@@ -63,7 +63,7 @@ function spawnCraft(species, flyby) {
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
 // The craft works a patch of sky 750 to 1,000 m from the bunker, toward the lake, so the crash lands in that band: a short drive or a walk.
-const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = 875; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
+const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
 function craftFly(c, dt) {
   const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
   const pickPt = (minD, maxD) => { for (let i = 0; i < 8; i++) { const a = rand(TAU), d = rand(minD, maxD), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d; if (Math.hypot(x - AREA.x, z - AREA.z) < AREA.r) return ai.tgt.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); } return ai.tgt.set(AREA.x + rand(-0.7, 0.7) * AREA.r, heightAt(AREA.x, AREA.z) + rand(S.alt[0], S.alt[1]), AREA.z + rand(-0.7, 0.7) * AREA.r); };
@@ -96,11 +96,14 @@ function craftFly(c, dt) {
     // no weapons before the crash: it makes low, aggressive passes and nothing else
     if (!ai.away && dP < 140 && !ai.buzzed) { ai.buzzed = true; P.shake = Math.min(1.5, P.shake + 0.5); sfxNoise(1.2, 220, 0.5, 'lowpass', 0, 0.8, 60); if (!G.warnedFire) { G.warnedFire = true; radio('lead', 'It is making passes at us. No fire. Stay on it.'); } } if (ai.away) ai.buzzed = false;
   } else { // nordic: graceful, evades by distance
-    ai.ph = (ai.ph || rand(6)) + dt * 0.12; let tx = AREA.x + Math.sin(ai.ph * 1.3) * 600, tz = AREA.z + Math.cos(ai.ph) * 600;
+    ai.ph = (ai.ph || rand(6)) + dt * 0.12; let tx = AREA.x + Math.sin(ai.ph * 1.3) * AREA.r * 1.3, tz = AREA.z + Math.cos(ai.ph) * AREA.r * 1.3;
     if (hot || c.dis > 15) { const dx = c.pos.x - P.pos.x, dz = c.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; tx = c.pos.x + dx / L * 120 + Math.sin(c.t * 0.5) * 70; tz = c.pos.z + dz / L * 120 + Math.cos(c.t * 0.5) * 70; const dA = Math.hypot(tx - AREA.x, tz - AREA.z); if (dA > AREA.r * 1.15) { tx = lerp(tx, AREA.x, 0.5) + dz / L * 120; tz = lerp(tz, AREA.z, 0.5) - dx / L * 120; } }
     const ty = heightAt(tx, tz) + lerp(S.alt[0], S.alt[1], 0.5 + 0.5 * Math.sin(c.t * 0.21)) + (hot ? 60 : 0), d = T1.set(tx, ty, tz).sub(c.pos); if (d.length() > 1) d.normalize().multiplyScalar(hot ? 72 : 48); c.vel.lerp(d, Math.min(1, dt * 0.7)); c.pos.addScaledVector(c.vel, dt);
     c.g.rotation.y = lerp(c.g.rotation.y, c.g.rotation.y + angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y), dt * 2); c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 0.5) * 0.1 + clamp(angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y) * 1.2, -0.45, 0.45), Math.min(1, dt * 2));
   }
+  // the leash: whatever it is doing, the craft is held to its working area, so it comes down where the mission expects it. Past
+  // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
+  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
@@ -108,6 +111,9 @@ function disableCraft(c) {
   const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
   // keep the crash inside the map
   const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
+  // it falls toward a point inside its working area, at a speed that gets it there in the seven or so seconds the fall lasts,
+  // rather than gliding on in whatever direction it was running
+  if (!c.flyby) { const la = rand(TAU), lr = rand(0, AREA.r * 0.6), lx = AREA.x + Math.cos(la) * lr - c.pos.x, lz = AREA.z + Math.sin(la) * lr - c.pos.z, ld = Math.hypot(lx, lz) || 1, sp = clamp(ld / 7, 10, 48); c.vel.x = lx / ld * sp; c.vel.z = lz / ld * sp; }
   c.vel.y = rand(8, 20); c.angVel.set(rand(-1, 1), rand(-0.5, 0.5), rand(-1, 1)).multiplyScalar(c.species === 'nordic' ? 0.4 : 1.6);
   for (let i = 0; i < 5; i++) makeDebris(c.species, c.pos, T1.copy(c.vel).add(v3(rand(-15, 15), rand(0, 12), rand(-15, 15))), rand(0.4, 1.2));
   sfxScream(c.species); G.stats.downT = G.t;
