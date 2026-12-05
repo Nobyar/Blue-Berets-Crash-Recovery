@@ -518,12 +518,17 @@ function teamDrive(v, dt) {
   const lead = P.veh && P.veh !== v ? P.veh : null, R = TM; R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
   let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
+  // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
+  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
+  if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
   const want = lead ? clamp((dist - 10) * 0.7, 0, Math.min(26, lead.vel.length() + 4)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, 1); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
-  v.stuck = (t > 0.4 && Math.abs(spd) < 0.6) ? (v.stuck || 0) + dt : 0; if (v.stuck > 1.2) { v.backT = 1.6; v.stuck = 0; v.backS = ang > 0 ? -1 : 1; }
-  if (v.backT > 0) { v.backT -= dt; return { t: -0.7, s: v.backS, hb: false }; }
-  if (t > 0) { const look = 6 + Math.abs(spd) * 0.6, rt = T1.set(-fwd.z, 0, fwd.x); for (const sd of [-1, 1]) { const a0 = T4.copy(v.pos).addScaledVector(rt, sd * 1.1), b0 = T2.copy(a0).addScaledVector(fwd, look); if (segColliders(a0, b0)) { s += sd * -0.8; t = Math.min(t, 0.35); } } s = clamp(s, -1, 1); }
+  if (!v.chk) v.chk = { t: 0, x: v.pos.x, z: v.pos.z }; v.chk.t += dt; v.stuck = 0; if (v.chk.t > 1.5) { if (t > 0.15 && Math.hypot(v.pos.x - v.chk.x, v.pos.z - v.chk.z) < 1.2) v.stuck = 9; v.chk.t = 0; v.chk.x = v.pos.x; v.chk.z = v.pos.z; } if (v.stuck > 1.2) { v.backT = 1.8; v.stuck = 0; v.stuckN = (v.stuckN || 0) + 1; v.backS = (ang > 0 ? -1 : 1) * (v.stuckN % 2 ? 1 : -1); v.detT = 3.5; v.detS = -v.backS; }
+  if (Math.abs(spd) > 5) v.stuckN = 0;
+  if (v.backT > 0) { v.backT -= dt; return { t: -0.8, s: v.backS, hb: false }; }
+  if (v.detT > 0) { v.detT -= dt; return { t: 0.7, s: v.detS * (v.detT > 1.5 ? 1 : 0.3), hb: false }; } // after backing out, swing wide round whatever it was before aiming at the target again
+  if (t > 0) { const look = 6 + Math.abs(spd) * 0.6, rt = T1.set(-fwd.z, 0, fwd.x); let blocked = 0; for (const sd of [-1, 1]) { const a0 = T4.copy(v.pos).addScaledVector(rt, sd * 1.1), b0 = T2.copy(a0).addScaledVector(fwd, look); if (segColliders(a0, b0)) { s += sd * -0.8; t = Math.min(t, 0.35); blocked++; } } if (blocked === 2) s = (v.stuckN || 0) % 2 ? -1 : 1; s = clamp(s, -1, 1); } // both feelers blocked: commit to one side instead of driving straight in
   if (spd < -0.5) s = -s;
   return { t, s, hb: !lead && spd < 1 && dist < 16 };
 }
