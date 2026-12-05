@@ -120,7 +120,7 @@ const MESAS = [ // x, z, rx, rz, height, steepness (inner fraction)
 // ---- sites, building pads and dirt trails ----
 // SITES places the crash area and the two abandoned clusters on the line from the FOB toward the lake. PADS are levelled when the
 // terrain is generated, so every structure stands on flat, open ground. TRAILS are unpaved tracks that follow the lie of the land.
-const SITES = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L0 = Math.hypot(dx, dz), ux = dx / L0, uz = dz / L0, at = (a, s) => [F.x + ux * a - uz * s, F.z + uz * a + ux * s]; return { d: 875, at, area: at(875, 0), c1: at(875 * 0.42, -150), c2: at(875 * 0.78, 170), guard: at(70, 24) }; })();
+const SITES = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L0 = Math.hypot(dx, dz), ux = dx / L0, uz = dz / L0, at = (a, s) => [F.x + ux * a - uz * s, F.z + uz * a + ux * s]; const d = 656; /* crash area: 25% closer to the base than the original 875 m */ return { d, at, area: at(d, 0), c1: at(875 * 0.42, -150), c2: at(875 * 0.78, 170), guard: at(70, 24) }; })();
 const PADS = [[LM.fob.x + 10, LM.fob.z + 2, 88], [LM.gas.x + 10, LM.gas.z + 2, 46], [LM.bunkers.x + 18, LM.bunkers.z - 2, 84], [...SITES.c1, 50], [...SITES.c2, 50], [...SITES.guard, 14]];
 function inPad(x, z, k = 1) { for (const p of PADS) if ((x - p[0]) ** 2 + (z - p[1]) ** 2 < (p[2] * k) ** 2) return true; return false; }
 const TRAIL_RAW = [
