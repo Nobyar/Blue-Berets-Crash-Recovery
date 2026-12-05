@@ -67,7 +67,7 @@ body.kcam #hud,body.kcam #touch{opacity:0}
 #hflag{font:11px "Share Tech Mono",monospace;letter-spacing:.06em;margin-top:2px}
 #stance,#tod,#fps{font:11px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.12em}
 #wpn{position:absolute;right:18px;bottom:18px;text-align:right}#wname{font-weight:600;font-size:17px;letter-spacing:.14em}#ammo{font:26px "Share Tech Mono",monospace}#nades{font:11px "Share Tech Mono",monospace;color:var(--dim)}
-#slots{margin-top:4px}#slots span{font:11px "Share Tech Mono",monospace;border:1px solid var(--line);padding:1px 5px;margin-left:3px;color:var(--dim)}#slots span.sel{background:var(--ink);color:#111}
+#wsel{display:flex;justify-content:flex-end;align-items:center;gap:8px}#wsel #wname{width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}.wcyc{pointer-events:auto;cursor:pointer;width:26px;height:24px;padding:0;font:11px "Share Tech Mono",monospace;line-height:22px;color:var(--ink);background:rgba(4,8,10,.5);border:1px solid var(--line);border-radius:4px;-webkit-tap-highlight-color:transparent}.wcyc:hover,.wcyc.hit{background:var(--ink);color:#111}.wcyc:active{transform:scale(.92)}#wsel.veh .wcyc{visibility:hidden}#slots{margin-top:4px}#slots span{font:11px "Share Tech Mono",monospace;border:1px solid var(--line);padding:1px 5px;margin-left:3px;color:var(--dim)}#slots span.sel{background:var(--ink);color:#111}
 #psy{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:10px}
 .cd{width:120px;font:10px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.1em;text-align:center}.cd .bar i{background:var(--psi)}.cd.rdy{color:var(--psi)}
 #cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);transition:opacity .15s}
@@ -94,7 +94,7 @@ body.kcam #hud,body.kcam #touch{opacity:0}
   <div id="radio"></div>
   <div id="cam"><canvas id="camcv" width="120" height="68"></canvas><div id="camlbl"></div></div>
   <div id="vitals"><div id="stance"></div><div class="bar"><i id="hpfill"></i></div><div class="bar"><i id="stfill"></i></div></div>
-  <div id="wpn"><div id="wname"></div><div id="ammo"></div><div id="nades"></div><div id="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div></div>
+  <div id="wpn"><div id="wsel"><button class="wcyc" id="wprev" title="Previous weapon (← or wheel up)" aria-label="Previous weapon">◀</button><div id="wname"></div><button class="wcyc" id="wnext" title="Next weapon (→ or wheel down)" aria-label="Next weapon">▶</button></div><div id="ammo"></div><div id="nades"></div><div id="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div></div>
   <div id="psy"><div class="cd" id="rv">PSIONIC ASSETS [X]<div class="bar"><i id="rvfill"></i></div></div><div class="cd" id="sn" style="display:none"><div class="bar"><i id="snfill"></i></div></div></div>
   <div id="cross"></div><div id="hit">+</div>
   <div id="ret"><div id="dis"><div class="bar"><i id="disfill"></i></div><div id="distxt"></div></div></div>
@@ -124,8 +124,8 @@ body.kcam #hud,body.kcam #touch{opacity:0}
 /* phone HUD: nothing sits under either thumb */
 body.touch #psy{display:none}
 body.touch #wpn{top:calc(8px + env(safe-area-inset-top));bottom:auto;right:max(10px,env(safe-area-inset-right));pointer-events:auto;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:rgba(4,8,10,.45);z-index:13}
-body.touch #wname{font-size:13px}body.touch #ammo{font-size:18px}body.touch #slots,body.touch #nades{display:none}
-body.touch #wpn:after{content:"TAP TO SWITCH";display:block;font:9px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.12em}
+body.touch .wcyc{width:36px;height:32px;font-size:13px}body.touch #wname{font-size:13px}body.touch #wsel #wname{width:170px}body.touch #ammo{font-size:18px}body.touch #slots,body.touch #nades{display:none}
+body.touch #wpn:after{content:"TAP ◀ ▶ TO SWITCH";display:block;font:9px "Share Tech Mono",monospace;color:var(--dim);letter-spacing:.12em}
 body.touch #tr{top:auto;bottom:6px;right:50%;transform:translateX(50%);text-align:center;opacity:.6}
 body.touch #vitals{left:max(10px,env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));bottom:auto;width:120px}
 body.touch #compass{width:min(420px,56vw)}

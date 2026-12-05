@@ -622,7 +622,7 @@ function buildPlayerRig() {
   bodyRig.userData.torso = B(bodyRig, 0.42, 0.5, 0.26, gear, 0, 1.15, 0.03, 0.07); for (const px of [-0.11, 0, 0.11]) B(bodyRig.userData.torso, 0.09, 0.15, 0.06, boot, px, -0.12, -0.15, 0.015); B(bodyRig, 0.38, 0.09, 0.26, boot, 0, 0.92, 0.02, 0.03);
   bodyRig.traverse(o => { if (o.isMesh) o.castShadow = true; });
   tracerGeo = new THREE.BufferGeometry(); tracerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 6), 3)); tracerLine = new THREE.LineSegments(tracerGeo, new THREE.LineBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })); tracerLine.frustumCulled = false; scene.add(tracerLine);
-  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(42 * 3), 3)); beamLine = new THREE.Line(bg, new THREE.LineBasicMaterial({ color: 0x66d8ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })); beamLine.frustumCulled = false; beamLine.visible = false; scene.add(beamLine);
+  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(42 * 3), 3)); beamLine = new THREE.Line(bg, new THREE.LineBasicMaterial({ color: 0x4f9cff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })); beamLine.frustumCulled = false; beamLine.visible = false; scene.add(beamLine);
 }
 // ---------- muzzle flash geometry and brass that ejects, falls and rings on the ground ----------
 let shellIM, flashM; const shells = []; let shellN = 0;
@@ -730,10 +730,11 @@ function fireWeapon(W) {
   const o = camera.getWorldPosition(T2).addScaledVector(dir, 0.3); spawnBullet(o, dir, W.v, W.dmg, 'player');
   W.ammo--; P.lastShot = G.t; P.shotN = G.t - P.lastShotT < 0.3 ? P.shotN + 1 : 0; P.lastShotT = G.t; G.stats.shots = (G.stats.shots || 0) + 1;
   const st = P.stance === 2 ? 0.45 : P.stance === 1 ? 0.7 : 1; P.rp += W.rec[0] * st * (1 + Math.min(P.shotN, 8) * 0.07); P.pitch += W.rec[0] * 0.35 * st; P.ry += RECOIL_PAT[P.shotN % RECOIL_PAT.length] * W.rec[1] * st; P.yaw += RECOIL_PAT[P.shotN % RECOIL_PAT.length] * W.rec[1] * 0.3 * st;
-  muzzleLight.intensity = 40; sfxShot(0, W.kind); muzzleFlash(W); ejectShell(W); PA.emit(o.x + dir.x * 0.6, o.y + dir.y * 0.6 - 0.06, o.z + dir.z * 0.6, dir.x * 6, dir.y * 6, dir.z * 6, 0.05, 0.5, 0.2, 3, 2, 0.8, 0.9); alertAliens(P.pos, 120);
+  muzzleLight.color.setHex(0xffc070); muzzleLight.intensity = 40; sfxShot(0, W.kind); muzzleFlash(W); ejectShell(W); PA.emit(o.x + dir.x * 0.6, o.y + dir.y * 0.6 - 0.06, o.z + dir.z * 0.6, dir.x * 6, dir.y * 6, dir.z * 6, 0.05, 0.5, 0.2, 3, 2, 0.8, 0.9); alertAliens(P.pos, 120);
 }
 function updateWeapons(dt) {
   if (P.dead || P.veh) { G.beamOn = false; return; }
+  if (pressed.wnext) cycleWeapon(1); else if (pressed.wprev) cycleWeapon(-1); // ←/→ keys (rebindable)
   for (let i = 0; i < WEAPONS.length; i++) if (pressed['slot' + (i + 1)] && P.w !== i) { P.w = i; P.swap = 1; P.reload = 0; sfxNoise(0.06, 2500, 0.08, 'bandpass'); }
   const W = WEAPONS[P.w]; G.beamOn = false; G.desOn = false;
   if (P.carry) { if (mouse.lp) dropCarry(true); return; }
@@ -766,7 +767,7 @@ function updateProjectiles(dt) {
     const sc = segColliders(a, b.p); let bt = sc ? sc.t : 2;
     let hc = null, head = false;
     for (const c of chars) { if (c.state === 'gone' || c.hidden) continue; if (b.owner === 'player' ? c.team !== 'alien' && c.state === 'alive' : (b.owner === 'alien' ? c.team !== 'blue' : c.team !== 'alien')) continue; if (Math.abs(c.pos.x - a.x) > 60 || Math.abs(c.pos.z - a.z) > 60) continue; const d = T2.subVectors(b.p, a), L2 = d.lengthSq(); for (const [pt, rad, hd] of [[c.pts[0], c.kd.head * 1.25, true], [T4.copy(c.pts[1]).lerp(c.pts[2], 0.4), 0.2 * c.kd.h * c.kd.w * 0.8 + 0.08, false], [c.pts[2], 0.14 * c.kd.h * c.kd.w + 0.05, false]]) { const t = clamp(T3.subVectors(pt, a).dot(d) / L2, 0, 1); if (T3.copy(a).addScaledVector(d, t).distanceTo(pt) < rad && t < bt) { bt = t; hc = c; head = hd; } } }
-    if (b.owner !== 'player' && !P.dead && !P.veh) { const d = T2.subVectors(b.p, a), L2 = d.lengthSq(), pt = T4.set(P.pos.x, P.pos.y + P.eye * 0.65, P.pos.z), t = clamp(T3.subVectors(pt, a).dot(d) / L2, 0, 1); if (T3.copy(a).addScaledVector(d, t).distanceTo(pt) < 0.45 && t < bt) { hurtPlayer(b.dmg, b.owner); hit = true; bt = t; hc = null; } }
+    if (b.owner === 'alien' && !P.dead && !P.veh) { /* team rounds pass the player the way they pass each other */ const d = T2.subVectors(b.p, a), L2 = d.lengthSq(), pt = T4.set(P.pos.x, P.pos.y + P.eye * 0.65, P.pos.z), t = clamp(T3.subVectors(pt, a).dot(d) / L2, 0, 1); if (T3.copy(a).addScaledVector(d, t).distanceTo(pt) < 0.45 && t < bt) { hurtPlayer(b.dmg, b.owner); hit = true; bt = t; hc = null; } }
     if (bt <= 1) { hit = true; hp = T2.copy(a).lerp(b.p, bt).clone(); if (hc) damageChar(hc, b.dmg, T3.copy(b.v).normalize(), b.owner, head, hp); else if (sc) { fxSparks(hp, 5, 4); sfxNoise(0.03, 5000, 0.04 / (1 + hp.distanceTo(camera.position) / 30), 'bandpass', 0, 8); const s = sc.c.ref; if (s && !s.dead) { s.hp -= b.dmg * 0.4; if (s.hp <= 0) breakStructure(s, T3.copy(b.v).normalize().multiplyScalar(3)); } } }
     else { const h = heightAt(b.p.x, b.p.z); if (b.p.y < h) { hit = true; hp = b.p.clone().setY(h); fxDust(hp, 3, 0.1, 1.5, 0.5, undefined, 0.5, 1.2); if (b.bolt) { fxSparks(hp, 8, 5, b.col); if (hp.distanceTo(P.pos) < 3.5 && !P.veh) hurtPlayer(b.dmg * 0.4, 'alien'); } } }
     if (!hit && G.wreck && b.p.distanceTo(G.wreck.pos) < G.wreck.R * 0.7) { hit = true; fxSparks(b.p, 6, 5, [0.7, 0.8, 1]); sfxTone(rand(900, 1500), 400, 0.15, 0.04, 'triangle'); }

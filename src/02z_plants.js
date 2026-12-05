@@ -2,6 +2,9 @@
 // Plants are built the way they grow: woody stems and limbs as geometry, foliage as alpha-tested leaf cards cut from a
 // drawn atlas (broad leaves, needle boughs, small-leaf sprigs, pinnate fronds, grass blades, yucca fans, paddle leaves, bark).
 let leafAtlas = null, leafMaterial = null;
+const vegU = { sunV: { value: new THREE.Vector3(0, 1, 0) }, sunC: { value: new THREE.Color(0, 0, 0) } };
+// called each frame: sun (or moon) direction in view space and its colour, for light shining through leaves
+function updateVegLight() { vegU.sunV.value.subVectors(sun.position, sun.target.position).normalize().transformDirection(camera.matrixWorldInverse); vegU.sunC.value.copy(sun.color).multiplyScalar(sun.intensity * 0.22); windDirU.value.set(env.windDir.x, env.windDir.z); }
 const TILE = { broad: 0, needle: 1, small: 2, frond: 3, blade: 4, yucca: 5, paddle: 6, bark: 7 };
 function buildLeafAtlas() {
   if (leafAtlas) return leafAtlas;
@@ -25,7 +28,20 @@ function buildLeafAtlas() {
 function leafMat() {
   if (leafMaterial) return leafMaterial; const m = swayMat(new THREE.MeshStandardMaterial({ map: buildLeafAtlas(), alphaTest: 0.3, side: THREE.DoubleSide, vertexColors: true, roughness: 0.82 })), sway = m.onBeforeCompile;
   // leaves are lit the same from both faces: the back of a card must not go black
-  m.onBeforeCompile = s => { sway(s); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', '')); };
+  // and three cues real foliage has: no two plants the same shade (each instance gets its own tone, and broad patches of
+  // ground run greener or drier); light dies toward the base and under the clump; and leaves glow when the sun is behind them.
+  m.onBeforeCompile = s => { sway(s); s.uniforms.uSunV = vegU.sunV; s.uniforms.uSunC = vegU.sunC;
+    s.vertexShader = 'varying float vAO; varying vec3 vTint;\n' + s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+  vAO = (0.45 + 0.55 * smoothstep(0.0, 0.85, position.y)) * (0.72 + 0.28 * clamp(objectNormal.y * 0.5 + 0.5, 0.0, 1.0)); vTint = vec3(1.0);
+  #ifdef USE_INSTANCING
+  vec2 ip = vec2(instanceMatrix[3][0], instanceMatrix[3][2]); float r1 = fract(sin(dot(ip, vec2(12.9898, 78.233))) * 43758.5453), r2 = fract(r1 * 91.7 + 0.31), pt = 0.5 + 0.5 * sin(ip.x * 0.019 + sin(ip.y * 0.015) * 2.2);
+  vTint = vec3(0.84 + 0.26 * r1) * mix(vec3(0.93, 1.03, 0.95), vec3(1.12, 1.0, 0.78), clamp(r2 * 0.55 + pt * 0.5 - 0.1, 0.0, 1.0));
+  #endif`);
+    s.fragmentShader = 'varying float vAO; varying vec3 vTint; uniform vec3 uSunV, uSunC;\n' + s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vTint * vAO;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  float leafK = 1.0 - step(0.75, vMapUv.x) * step(0.5, vMapUv.y), back = pow(max(dot(-normalize(vViewPosition), uSunV), 0.0), 4.0);
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * uSunC * (back * 0.85 + 0.1) * leafK * vAO;`); };
   return leafMaterial = m;
 }
 const _UP = new THREE.Vector3(0, 1, 0), _M4 = new THREE.Matrix4(), _ONE = new THREE.Vector3(1, 1, 1);
@@ -87,6 +103,12 @@ function chollaGeo(seed) { // cholla: jointed cylindrical stems, paler at the ne
 function grassGeo(c = [0.72, 0.62, 0.36], h = 0.62) { const parts = [], r = mulberry(5), tipc = [Math.min(1, c[0] * 1.25 + 0.08), Math.min(1, c[1] * 1.2 + 0.08), c[2] * 1.15 + 0.04], base = [c[0] * 0.62, c[1] * 0.66, c[2] * 0.62];
   for (let i = 0; i < 4; i++) put(parts, softN(cardGeo(TILE.blade, h * 1.15, h, base, 2, 0.1, tipc), v3(0, -0.3, 0), 1.2), v3((r() - 0.5) * 0.1, -0.02, (r() - 0.5) * 0.1), qDir(v3((r() - 0.5) * 0.3, 1, (r() - 0.5) * 0.3).normalize(), i * 0.785 + r() * 0.4));
   for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + r(); put(parts, softN(cardGeo(TILE.blade, h * 0.9, h * 0.75, base, 2, 0.35, tipc), v3(0, -0.3, 0), 1.2), v3(Math.cos(a) * 0.05, -0.02, Math.sin(a) * 0.05), qFrond(a, 0.95 + r() * 0.3)); } // outer blades arching over
+  return mergeGeometries(parts); }
+
+// ground cover: a low tuft of three crossed blade cards, laid thickly round the player so plants grow out of a sward
+// instead of bare dirt. Dark at the root, sun-bleached at the tips.
+function tuftGeo(seed, c, h = 0.32) { const r = mulberry(seed), parts = [], base = [c[0] * 0.55, c[1] * 0.6, c[2] * 0.55], tipc = [Math.min(1, c[0] * 1.3 + 0.06), Math.min(1, c[1] * 1.25 + 0.06), Math.min(1, c[2] * 1.15 + 0.03)];
+  for (let i = 0; i < 3; i++) put(parts, softN(cardGeo(TILE.blade, h * 1.5, h * (0.8 + r() * 0.4), base, 2, 0.12 + r() * 0.1, tipc), v3(0, -0.25, 0), 1.4), v3((r() - 0.5) * 0.12, -0.01, (r() - 0.5) * 0.12), qDir(v3((r() - 0.5) * 0.4, 1, (r() - 0.5) * 0.4).normalize(), i * 1.05 + r() * 0.3));
   return mergeGeometries(parts); }
 
 // ---- jungle ----

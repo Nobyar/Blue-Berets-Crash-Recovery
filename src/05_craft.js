@@ -306,6 +306,9 @@ function updateCraft(dt) {
   if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.35 + 0.08 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
 }
 // ---------- UFO-downing weapons ----------
+// DEW-7 lock: base half-angle of the aim cone (radians, before the craft's own size and the disruption bonus are added),
+// and how long the beam stays on after the aim slips out of it (seconds). Was 0.055 rad and 0.45 s.
+const DEW_CONE = 0.07, DEW_GRACE = 0.65;
 const down = { lock: 0, des: 0, desCool: 0, strikeT: -1, pulseCool: 0, onTgt: false };
 function updateDowning(dt) {
   const c = G.craft, fl = c && c.state === 'flying' && !c.gone, cam = camera.position, dir = camera.getWorldDirection(T1).clone(); down.onTgt = false; down.desCool -= dt; down.pulseCool -= dt;
@@ -313,9 +316,10 @@ function updateDowning(dt) {
   down.d = d; down.range = 1700 * storm;
   const bp = beamLine.geometry.attributes.position.array; beamLine.visible = false; hideBeamFx();
   if (G.beamOn) {
-    const soft = c ? clamp(c.dis / 40, 0, 1) : 0, cone = 0.055 + soft * 0.06 + (c ? c.R / d : 0); let hit = fl && los && d < down.range && ang < cone; if (hit) down.grace = 0.45; else if (fl && los && down.grace > 0 && ang < cone * 2.2) { down.grace -= dt; hit = true; } down.onTgt = hit;
+    const soft = c ? clamp(c.dis / 40, 0, 1) : 0, cone = DEW_CONE + soft * 0.06 + (c ? c.R / d : 0); let hit = fl && los && d < down.range && ang < cone; if (hit) down.grace = DEW_GRACE; else if (fl && los && down.grace > 0 && ang < cone * 2.2) { down.grace -= dt; hit = true; } down.onTgt = hit;
     if (hit) { c.dis = Math.min(100, c.dis + 8.2 * dt * (G.god ? 3 : 1)); c.beamT = 0.4; }
-    const em = vmModels[4], o = T3; if (em && em.userData.glow && !P.veh && vm.visible) { em.userData.glow.updateWorldMatrix(true, false); o.set(0, 0, -0.04).applyMatrix4(em.userData.glow.matrixWorld); } else { o.copy(cam).addScaledVector(rightOf(P.yaw, T4), 0.18).addScaledVector(dir, 0.6); o.y -= 0.14; } // the beam leaves the emitter's own aperture const e = hit ? c.pos : T4.copy(cam).addScaledVector(dir, 900), jit = hit ? 2.2 : 0.5;
+    const em = vmModels[4], o = T3; if (em && em.userData.glow && !P.veh && vm.visible) { em.userData.glow.updateWorldMatrix(true, false); o.set(0, 0, -0.04).applyMatrix4(em.userData.glow.matrixWorld); } else { o.copy(cam).addScaledVector(rightOf(P.yaw, T4), 0.18).addScaledVector(dir, 0.6); o.y -= 0.14; } // the beam leaves the emitter's own aperture
+    const e = hit ? c.pos : T4.copy(cam).addScaledVector(dir, 900), jit = hit ? 2.2 : 0.5;
     for (let i = 0; i < 42; i++) { const t = i / 41, k = Math.sin(t * Math.PI) * jit * (0.3 + t); bp[i * 3] = lerp(o.x, e.x, t) + rand(-k, k); bp[i * 3 + 1] = lerp(o.y, e.y, t) + rand(-k, k); bp[i * 3 + 2] = lerp(o.z, e.z, t) + rand(-k, k); }
     beamLine.geometry.attributes.position.needsUpdate = true; beamLine.visible = true; beamLine.material.opacity = 0.5 + rand(0.5); P.shake = Math.max(P.shake, 0.25);
     updateBeamFx(o, e, hit, dt);
@@ -354,7 +358,9 @@ function updateDebris(dt) {
     else if (!d.rest) {
       d.v.y -= 9.81 * dt; const foil = d.species === 'grey' && d.size < 2 && !d.key; if (foil) { d.v.multiplyScalar(1 - 1.6 * dt); d.v.x += Math.sin(G.t * 5 + i) * 6 * dt + env.windDir.x * env.wind * 4 * dt; d.v.z += Math.cos(G.t * 4 + i) * 6 * dt; }
       const sp = d.v.length(); if (sp > 120) d.v.multiplyScalar(120 / sp); d.p.addScaledVector(d.v, dt); const h = heightAt(d.p.x, d.p.z) + d.r * 0.5;
-      if (d.p.y < h) { d.p.y = h; const n = normalAt(d.p.x, d.p.z, T1), vn = d.v.dot(n); if (vn < 0) { d.v.addScaledVector(n, -(1 + (vn < -3 ? 0.35 : 0)) * vn); if (vn < -6) fxDust(d.p, 2, 0.3, 1.5, 1.2 * d.size, undefined, 0.4, 2); } const k = Math.exp(-(foil ? 6 : 2.6) * dt); d.v.x *= k; d.v.z *= k; d.w.multiplyScalar(Math.exp(-3 * dt)); if (n.y < 0.85) { d.v.x += n.x * 5 * dt; d.v.z += n.z * 5 * dt; } if (d.v.lengthSq() < 0.15) { d.sleep += dt; if (d.sleep > 0.5) { d.rest = true; d.v.set(0, 0, 0); } } else d.sleep = 0; }
+      if (d.p.y < h) { d.p.y = h; const n = normalAt(d.p.x, d.p.z, T1), vn = d.v.dot(n); if (vn < 0) { d.v.addScaledVector(n, -(1 + (vn < -3 ? 0.35 : 0)) * vn); if (vn < -6) fxDust(d.p, 2, 0.3, 1.5, 1.2 * d.size, undefined, 0.4, 2); } const k = Math.exp(-(foil ? 6 : 2.6) * dt); d.v.x *= k; d.v.z *= k; d.w.multiplyScalar(Math.exp(-3 * dt)); if (n.y < 0.85) { d.v.x += n.x * 5 * dt; d.v.z += n.z * 5 * dt; } if (d.v.lengthSq() < 0.15) { d.sleep += dt; if (d.sleep > 0.5) { d.rest = true; d.v.set(0, 0, 0); } } else d.sleep = 0;
+        if (d.key) { d.gt = (d.gt || 0) + dt; if (d.gt > 4) { d.rest = true; d.v.set(0, 0, 0); } } } // the tech has to settle where it can be tagged: no endless creep down the crater wall
+      const wk = d.key && G.wreck; if (wk) { const dx = d.p.x - wk.pos.x, dz = d.p.z - wk.pos.z, L = Math.hypot(dx, dz) || 1, rmin = wk.R + 1.5; if (L < rmin) { d.p.x = wk.pos.x + dx / L * rmin; d.p.z = wk.pos.z + dz / L * rmin; d.p.y = Math.max(d.p.y, heightAt(d.p.x, d.p.z) + d.r * 0.5); const vr = (d.v.x * dx + d.v.z * dz) / L; if (vr < 0) { d.v.x -= dx / L * vr; d.v.z -= dz / L * vr; } } } // never inside the hull, where nobody can reach it
       d.p.x = clamp(d.p.x, -EDGE, EDGE); d.p.z = clamp(d.p.z, -EDGE, EDGE);
       d.m.position.copy(d.p); d.m.rotation.x += d.w.x * dt; d.m.rotation.y += d.w.y * dt; d.m.rotation.z += d.w.z * dt;
     }
@@ -504,7 +510,7 @@ class Vehicle {
     const dustN = sp > 5 && this.wheels.some(w => w.comp > 0) ? sp * dt * 1.6 : 0; if (Math.random() < dustN) { T4.copy(this.pos).addScaledVector(this.vel, -0.12); T4.y = gh2 + 0.3; fxDust(T4, 1, 0.8, 1.5, 2.8, undefined, 0.3, 4); }
   }
 }
-function enterVehicle(v) { P.veh = v; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
+function enterVehicle(v) { P.veh = v; v.enterT = G.t; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
 function exitVehicle() { const v = P.veh; if (!v) return; if (G.driverFig) G.driverFig.hidden = true; T1.set(-2.2, 0, 0).applyQuaternion(v.quat); P.pos.set(v.pos.x + T1.x, 0, v.pos.z + T1.z); P.pos.y = heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0); T2.set(0, 0, -1).applyQuaternion(v.quat); P.yaw = yawTo(T2.x, T2.z) + P.vyaw; P.pitch = 0; P.veh = null; camera.fov = 75; camera.updateProjectionMatrix(); sfxNoise(0.12, 600, 0.25, 'bandpass'); sfxNoise(0.07, 280, 0.45, 'lowpass', 0.3); sfxTone(45, 18, 0.5, 0.2, 'sawtooth'); onExitVehicle(v); }
 function driveCamera(dt) {
   // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
@@ -546,25 +552,44 @@ function teamDrive(v, dt) {
   if (spd < -0.5) s = -s;
   return { t, s, hb: !lead && spd < 1 && dist < 16 };
 }
-// ---- the emitter's beam: a bright core, a wide soft sheath, pulses of charge running down it, and a bloom of heat at the point of contact ----
+// ---- the emitter's beam: a white-blue core inside a cobalt sheath and a wide violet-blue halo. Each layer is soft at its edges,
+// carries charge bands that run toward the target, and widens with distance so it still reads as a beam a kilometre out.
+// A cold blue flare sits on the aperture and a corona blooms where it touches the hull. ----
+const BEAM_VS = `uniform float uFar; varying float vL; varying vec3 vN, vV;
+void main() { vec3 p = position; vL = p.z + 0.5; p.xy *= mix(1.0, uFar, vL); vec4 mv = modelViewMatrix * vec4(p, 1.0); vN = normalize(normalMatrix * normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`;
+const BEAM_FS = `uniform vec3 uCol; uniform float uOp, uT, uLen, uEdge, uBand; varying float vL; varying vec3 vN, vV;
+void main() { float f = pow(abs(dot(normalize(vN), normalize(vV))), uEdge); float run = vL * uLen;
+  float bands = 1.0 - uBand + uBand * (0.5 + 0.5 * sin(run * 0.9 - uT * 38.0)) * (0.75 + 0.25 * sin(run * 0.13 - uT * 9.0));
+  float ends = smoothstep(0.0, 0.004, vL) * (1.0 - 0.35 * smoothstep(0.85, 1.0, vL));
+  gl_FragColor = vec4(uCol * f * bands * ends * uOp, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+function beamMat(col, op, edge, band) { return new THREE.ShaderMaterial({ uniforms: { uCol: { value: new THREE.Color(col) }, uOp: { value: op }, uT: { value: 0 }, uLen: { value: 1 }, uFar: { value: 1 }, uEdge: { value: edge }, uBand: { value: band } }, vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); }
 let beamFx = null;
 function updateBeamFx(o, e, hit, dt) {
-  if (!beamFx) { const core = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10, 1, true).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    const sheath = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3fa8ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-    const pulses = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), 9);
-    const hot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0x9fe0ff, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  if (!beamFx) { const tube = (n, r0 = 1) => new THREE.CylinderGeometry(1, r0, 1, n, 1, true).rotateX(Math.PI / 2), glow = (col, op, dt = true) => new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: dt, fog: false });
+    const core = new THREE.Mesh(tube(12), beamMat(0x9ccfff, 1.5, 0.6, 0.25)), sheath = new THREE.Mesh(tube(16), beamMat(0x1f66ff, 1.2, 1.4, 0.5)), halo = new THREE.Mesh(tube(16), beamMat(0x3a3cff, 0.35, 2.6, 0.35));
+    const pulses = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), glow(0xbfe4ff, 0.85), 12);
+    const hot = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), glow(0x7cc0ff, 0.5, false)), corona = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), glow(0x2a4cff, 0.16, false)); // drawn over the hull: the contact faces the shooter
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), glow(0x9fd6ff, 0.9));
     // the first stretch is a cone: it leaves the muzzle no wider than the aperture and opens to full width over a meter and a half
-    const neckC = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.4, 1, 10, 1, true).rotateX(Math.PI / 2), core.material), neckS = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.13, 1, 12, 1, true).rotateX(Math.PI / 2), sheath.material);
-    for (const m of [core, sheath, pulses, hot, neckC, neckS]) { m.frustumCulled = false; m.renderOrder = 6; scene.add(m); } beamFx = { core, sheath, pulses, hot, neckC, neckS, ph: 0 }; }
-  const B = beamFx, o0 = o.clone(), L0 = o.distanceTo(e), dirB = e.clone().sub(o).normalize(), NL = Math.min(1.5, L0 * 0.5), q = TQ.setFromUnitVectors(T2.set(0, 0, 1), dirB), w = hit ? 1 : 0.6, sw = 0.09 * w * (1 + 0.15 * Math.sin(G.t * 40));
-  for (const [m, r] of [[B.neckC, 0.022 * w], [B.neckS, sw]]) { m.visible = true; m.position.copy(o0).addScaledVector(dirB, NL / 2); m.quaternion.copy(q); m.scale.set(r, r, NL); }
-  o = o0.clone().addScaledVector(dirB, NL); const L = L0 - NL, mid = T1.addVectors(o, e).multiplyScalar(0.5);
-  for (const m of [B.core, B.sheath]) { m.visible = true; m.position.copy(mid); m.quaternion.copy(q); } B.core.scale.set(0.022 * w, 0.022 * w, L); B.sheath.scale.set(0.09 * w * (1 + 0.15 * Math.sin(G.t * 40)), 0.09 * w, L); B.sheath.material.opacity = 0.2 + 0.12 * rand() + (hit ? 0.1 : 0);
-  B.ph = (B.ph + dt * 3.2) % 1; B.pulses.visible = true; for (let i = 0; i < 9; i++) { const t = ((i / 9 + B.ph) % 1), p = T4.lerpVectors(o, e, t), s = 0.05 * w * (0.6 + 0.4 * Math.sin(t * 9 + G.t * 30)); B.pulses.setMatrixAt(i, TM.compose(p, q, T2.set(s, s, s * 4))); } B.pulses.instanceMatrix.needsUpdate = true;
-  B.hot.visible = hit; if (hit) { B.hot.position.copy(e); const hs = 2.5 + rand(1.5) + G.craft.R * 0.12; B.hot.scale.set(hs, hs, hs); fxSparks(e, 2, 10, [0.6, 0.9, 1], 0.9); }
+    const neckC = new THREE.Mesh(tube(12, 0.4), glow(0xb4dcff, 0.95)), neckS = new THREE.Mesh(tube(16, 0.13), glow(0x2f7bff, 0.3));
+    for (const m of [core, sheath, halo, pulses, hot, corona, flare, neckC, neckS]) { m.frustumCulled = false; m.renderOrder = 6; scene.add(m); } beamFx = { core, sheath, halo, pulses, hot, corona, flare, neckC, neckS, ph: 0, on: 0 }; }
+  const B = beamFx; e = e.clone(); const o0 = o.clone(), L0 = o.distanceTo(e), dirB = e.clone().sub(o).normalize(), NL = Math.min(1.5, L0 * 0.5), q = TQ.setFromUnitVectors(T2.set(0, 0, 1), dirB), w = hit ? 1 : 0.7, fl = 1 + 0.15 * Math.sin(G.t * 40) + rand(-0.06, 0.06);
+  B.on = Math.min(1, B.on + dt * 8); const up = 0.4 + 0.6 * B.on; // the beam swells up over the first eighth of a second rather than snapping on
+  for (const [m, r] of [[B.neckC, 0.024 * w], [B.neckS, 0.06 * w * fl]]) { m.visible = true; m.position.copy(o0).addScaledVector(dirB, NL / 2); m.quaternion.copy(q); m.scale.set(r * up, r * up, NL); }
+  o = o0.clone().addScaledVector(dirB, NL); const L = Math.max(0.01, L0 - NL), mid = T1.addVectors(o, e).multiplyScalar(0.5);
+  // near radius in metres, far radius as a fraction of range (so a pixel or two wide at the craft, whatever the distance)
+  for (const [m, r, far] of [[B.core, 0.024, 0.0016], [B.sheath, 0.06 * fl, 0.006], [B.halo, 0.13 * fl, 0.014]]) { m.visible = true; m.position.copy(mid); m.quaternion.copy(q); const rr = r * w * up; m.scale.set(rr, rr, L); const u = m.material.uniforms; u.uFar.value = Math.max(1, far * L / rr); u.uLen.value = L; u.uT.value = G.t; }
+  B.sheath.material.uniforms.uOp.value = (1 + 0.3 * rand() + (hit ? 0.25 : 0)) * up; B.halo.material.uniforms.uOp.value = (0.28 + 0.12 * Math.sin(G.t * 11) + (hit ? 0.1 : 0)) * up;
+  B.ph = (B.ph + dt * 2.6) % 1; B.pulses.visible = true; for (let i = 0; i < 12; i++) { const t = ((i / 12 + B.ph) % 1), p = T4.lerpVectors(o, e, t * t), s = (0.05 + t * t * L * 0.003) * w * (0.6 + 0.4 * Math.sin(t * 9 + G.t * 30)); B.pulses.setMatrixAt(i, TM.compose(p, q, T2.set(s, s, s * 5))); } B.pulses.instanceMatrix.needsUpdate = true;
+  B.flare.visible = true; B.flare.position.copy(o0); B.flare.scale.setScalar((0.035 + rand(0.02)) * up); muzzleLight.color.setHex(0x4a90ff); muzzleLight.intensity = Math.max(muzzleLight.intensity, (2.5 + rand(1.5)) * up); // cold blue spill on the hands and the ground
+  B.hot.visible = B.corona.visible = hit;
+  if (hit) { const hs = 2.5 + rand(1.5) + G.craft.R * 0.12; e.addScaledVector(dirB, -G.craft.R); B.hot.position.copy(e); B.hot.scale.setScalar(hs); B.corona.position.copy(e); B.corona.scale.setScalar(hs * (2.2 + 0.4 * Math.sin(G.t * 13))); fxFlash(T4.copy(e).addScaledVector(dirB, -G.craft.R * 0.5), 0x5a8cff, 1.5e4 * (0.8 + rand(0.4)), 0.12, 240); fxSparks(e, 3, 12, [0.45, 0.7, 1], 0.9); } // pooled light: blue glare on the hull
   B.until = G.t + 0.05;
 }
-function hideBeamFx() { if (beamFx && G.t > (beamFx.until || 0)) for (const m of [beamFx.core, beamFx.sheath, beamFx.pulses, beamFx.hot, beamFx.neckC, beamFx.neckS]) m.visible = false; }
+function hideBeamFx() { if (beamFx && G.t > (beamFx.until || 0)) { beamFx.on = 0; for (const k of ['core', 'sheath', 'halo', 'pulses', 'hot', 'corona', 'flare', 'neckC', 'neckS']) beamFx[k].visible = false; } }
 function updateVehicles(dt) { for (const v of G.vehicles) { v.step(dt, P.veh === v ? v.input : (v.team ? teamDrive(v, dt) : null)); } if (!P.veh) truckAudio(false); }
 
 // ground texture under the tyres: a little roughness everywhere, more over rock and scree, almost none on the graded road

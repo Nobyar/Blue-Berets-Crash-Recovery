@@ -36,7 +36,7 @@ function pollGamepad(dt) {
   if (b(1)) { PAD.holdB += dt; if (PAD.holdB > 0.45 && !PAD.proneSent) { pressed.prone = true; PAD.proneSent = true; } } else { if (PAD.prev[1] && !PAD.proneSent) pressed.crouch = true; PAD.holdB = 0; PAD.proneSent = false; }
   if (b(4) && b(5)) { if (!PAD.pulse) { pressed.pulse = true; PAD.pulse = true; } } else { if (PAD.prev[4] && !b(4) && !PAD.pulse) pressed.frag = true; if (PAD.prev[5] && !b(5) && !PAD.pulse) pressed.flash = true; if (!b(4) && !b(5)) PAD.pulse = false; }
   if (hit(11)) pressed.nv = true; if (hit(12)) pressed.ping = true; if (hit(13)) pressed.light = true; if (hit(8)) pressed.map = true;
-  if (hit(14) || hit(15)) pressed['slot' + (((P.w + (hit(15) ? 1 : WEAPONS.length - 1)) % WEAPONS.length) + 1)] = true;
+  if (hit(14) || hit(15)) cycleWeapon(hit(15) ? 1 : -1);
   done();
 }
 function padNote(text) { let e = $('padnote'); if (!e) { e = document.createElement('div'); e.id = 'padnote'; e.style.cssText = 'position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:80;padding:8px 16px;background:rgba(8,12,14,.85);border:1px solid rgba(232,226,207,.4);color:#e8e2cf;font:14px "Share Tech Mono",monospace;letter-spacing:.08em;pointer-events:none;transition:opacity .4s'; document.body.appendChild(e); } e.textContent = text.toUpperCase(); e.style.opacity = 1; clearTimeout(PAD.noteT); PAD.noteT = setTimeout(() => { e.style.opacity = 0; }, 2600); }

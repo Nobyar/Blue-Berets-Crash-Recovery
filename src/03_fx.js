@@ -151,10 +151,11 @@ function initAudio() {
   AU.musBus = c.createGain(); AU.musBus.gain.value = 0; const mf = c.createBiquadFilter(); mf.type = 'lowpass'; mf.frequency.value = 500; AU.musBus.connect(mf); mf.connect(AU.master); AU.musF = mf;
   AU.m = [osc('triangle', 73.42, AU.musBus, 0.4), osc('sine', 110, AU.musBus, 0.25), osc('sawtooth', 146.83, AU.musBus, 0.0), osc('sawtooth', 155.56, AU.musBus, 0.0), osc('sine', 36.7, AU.musBus, 0.5)];
   // wreck hum / heartbeat / craft voices / beam
-  AU.wreckHum = osc('sine', 62, null, 0); AU.wreckHum2 = osc('triangle', 93.5, null, 0); { // directed-energy emitter: low, pulsing, bass-heavy. A sub and two detuned lows through a low-pass, opened and closed by a pulse.
-    const bus = c.createGain(); bus.gain.value = 0; const am = c.createGain(); am.gain.value = 0.5; const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 190; lp.Q.value = 1.4; lp.connect(am); am.connect(bus); bus.connect(AU.master);
-    const lfo = c.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 4.5; const ld = c.createGain(); ld.gain.value = 0.5; lfo.connect(ld); ld.connect(am.gain); lfo.start();
-    AU.dew = { bus, lfo, lp, v: [osc('sine', 36, lp, 1.0), osc('sawtooth', 54, lp, 0.55), osc('sawtooth', 54.9, lp, 0.45), osc('square', 108, lp, 0.12)] }; } AU.ring = osc('sine', 5200, AU.master, 0);
+  AU.wreckHum = osc('sine', 62, null, 0); AU.wreckHum2 = osc('triangle', 93.5, null, 0); { // directed-energy emitter: a pre-rendered loop of deep bass rumble (see mkDewLoop), through a low-pass that opens as the craft starts to fail and a slow throb
+    const bus = c.createGain(); bus.gain.value = 0; const am = c.createGain(); am.gain.value = 0.8; const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260; lp.Q.value = 0.9; const sh = c.createBiquadFilter(); sh.type = 'lowshelf'; sh.frequency.value = 90; sh.gain.value = 5;
+    const src = c.createBufferSource(); src.buffer = mkDewLoop(c); src.loop = true; src.connect(sh); sh.connect(lp); lp.connect(am); am.connect(bus); bus.connect(AU.master); src.start(0, Math.random() * 6);
+    const lfo = c.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 3; const ld = c.createGain(); ld.gain.value = 0.2; lfo.connect(ld); ld.connect(am.gain); lfo.start();
+    AU.dew = { bus, lfo, lp, src, was: 0 }; } AU.ring = osc('sine', 5200, AU.master, 0);
   AU.craftBus = c.createGain(); AU.craftBus.gain.value = 0; AU.craftPan = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); AU.craftBus.connect(AU.craftPan); AU.craftPan.connect(AU.out); AU.craftV = [];
   AU.intensity = 0; AU.pulseT = 0; AU.next = { coyote: 20, tick: 1, creak: 5, chitter: 12, amb: 6 }; initSampleAudio();
 }
@@ -165,6 +166,21 @@ function setCraftVoice(species) {
   else if (species === 'insectoid') { const a = add('sawtooth', 138, 0.5), b = add('square', 211, 0.25); const l = c.createOscillator(); l.frequency.value = 57; const lg = c.createGain(); lg.gain.value = 0.4; l.connect(lg); lg.connect(a.g.gain); lg.connect(b.g.gain); l.start(); AU.craftV.push({ o: l, g: lg, f0: 57 }); }
   else if (species === 'reptilian') { add('sawtooth', 41, 0.8); add('sine', 27.5, 1.0); add('square', 82.5, 0.15); const l = c.createOscillator(); l.frequency.value = 3.1; const lg = c.createGain(); lg.gain.value = 0.3; l.connect(lg); lg.connect(AU.craftV[0].g.gain); l.start(); AU.craftV.push({ o: l, g: lg, f0: 3.1 }); }
   else { add('sine', 220, 0.25); add('sine', 277.2, 0.2); add('sine', 329.6, 0.2); add('sine', 440.7, 0.12); add('sine', 659, 0.05); }
+}
+// DEW-7 hum, rendered once at start-up into a 6 s stereo buffer that loops without a seam: a 41 Hz drone with its low
+// harmonics and a slow beat, a two-pole rumble of noise under 90 Hz that surges and fades, and a faint electrical crackle,
+// all through soft saturation. Tones repeat exactly every 6 s; the noise layers are cross-faded over the loop point.
+function mkDewLoop(c) {
+  const sr = c.sampleRate, T = 6, n = sr * T | 0, X = sr * 0.5 | 0, b = c.createBuffer(2, n, sr), k = f => 1 - Math.exp(-TAU * f / sr), k90 = k(90), k1 = k(1.2), kh = k(700), kl = k(250);
+  for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch), rum = new Float32Array(n + X), crk = new Float32Array(n + X); let y1 = 0, y2 = 0, m1 = 0, m2 = 0, h = 0, l = 0, burst = 0, rm = 0;
+    for (let i = 0; i < n + X; i++) { const w = Math.random() * 2 - 1; y1 += k90 * (w - y1); y2 += k90 * (y1 - y2); m1 += k1 * (Math.random() * 2 - 1 - m1); m2 += k1 * (m1 - m2); rum[i] = y2 * (1 + 60 * m2); rm = Math.max(rm, Math.abs(rum[i]));
+      if (burst <= 0 && Math.random() < 22 / sr) burst = 1; h += kh * (w - h); l += kl * (w - l); crk[i] = (h - l) * burst; burst *= 1 - 140 / sr; if (burst < 0.01) burst = 0; }
+    let pk = 0; const off = ch * 0.4;
+    for (let i = 0; i < n; i++) { const t = i / sr, g = i < X ? i / X : 1, R = (rum[i] * g + (i < X ? rum[i + n] * (1 - g) : 0)) / rm, C = crk[i] * g + (i < X ? crk[i + n] * (1 - g) : 0);
+      const ph = TAU * 41 * t + 0.9 * Math.sin(TAU * t / 2 + off), tone = Math.sin(ph) + 0.5 * Math.sin(2 * ph + 0.3) + 0.22 * Math.sin(3 * ph) + 0.08 * Math.sin(4 * ph) + 0.45 * Math.sin(TAU * 41.5 * t + off);
+      const x = Math.tanh(1.6 * (0.45 * tone + 0.85 * R + 0.5 * C)); d[i] = x; pk = Math.max(pk, Math.abs(x)); }
+    for (let i = 0; i < n; i++) d[i] *= 0.9 / pk; }
+  return b;
 }
 function sfxNoise(dur, freq, gain, type = 'lowpass', delay = 0, q = 0.7, sweepTo = 0) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = AU.noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur); f.Q.value = q; const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.connect(f); f.connect(g); g.connect(AU.out); s.start(t, Math.random()); s.stop(t + dur + 0.05); }
 function sfxTone(f0, f1, dur, gain, type = 'sine', delay = 0, dest) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), t + Math.min(0.02, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); g.connect(dest || AU.out); o.start(t); o.stop(t + dur + 0.05); }
@@ -320,7 +336,8 @@ function updateAudio(dt, st) {
   set(AU.psiBus.gain, st.psi * 0.22, 0.2); set(AU.psiF.frequency, 180 + 260 * (0.5 + 0.5 * Math.sin(G.t * 2.1)) + st.jam * 900 * Math.random()); AU.psi2.o.frequency.setTargetAtTime(52.3 + st.jam * rand(-9, 9), t, 0.05);
   // craft voice
   const cv = st.craft; set(AU.craftBus.gain, cv ? cv.gain : 0, 0.08); if (cv && AU.craftPan.pan) set(AU.craftPan.pan, cv.pan, 0.1); if (cv) for (const v of AU.craftV) if (v.o.frequency && v.f0 > 20) v.o.frequency.setTargetAtTime(v.f0 * cv.pitch, t, 0.1);
-  set(AU.dew.bus.gain, st.beam * 0.5, 0.04); set(AU.dew.lfo.frequency, 4.5 + 5.5 * st.disrupt, 0.2); set(AU.dew.lp.frequency, 170 + 150 * st.disrupt, 0.2); { const up = 1 + 0.22 * st.disrupt, f0 = [36, 54, 54.9, 108]; AU.dew.v.forEach((v, i) => set(v.o.frequency, f0[i] * up, 0.2)); }
+  set(AU.dew.bus.gain, st.beam * 0.75, st.beam ? 0.05 : 0.18); set(AU.dew.lfo.frequency, 3 + 5 * st.disrupt, 0.2); set(AU.dew.lp.frequency, 240 + 460 * st.disrupt, 0.2); set(AU.dew.src.playbackRate, 1 + 0.2 * st.disrupt, 0.3);
+  if (st.beam && !AU.dew.was) { sfxTone(120, 34, 0.7, 0.4, 'sine', 0, AU.master); sfxNoise(0.6, 220, 0.35, 'lowpass', 0, 1.2, 60); } else if (!st.beam && AU.dew.was) sfxTone(70, 28, 0.9, 0.18, 'sine', 0, AU.master); AU.dew.was = st.beam; // a heavy thump as it lights, a falling sigh as it lets go
   // music
   AU.intensity = lerp(AU.intensity, st.music, dt * 0.4); const I = AU.intensity; set(AU.musBus.gain, (0.05 + I * 0.13) * (1 - env.hush * 0.9) * dk, 0.12); set(AU.musF.frequency, 300 + I * 1800); set(AU.m[2].g.gain, I * 0.12); set(AU.m[3].g.gain, Math.max(0, I - 0.5) * 0.22);
   AU.pulseT -= dt; if (I > 0.25 && AU.pulseT < 0) { AU.pulseT = lerp(0.9, 0.24, I); sfxTone(55, 40, 0.12, 0.1 + I * 0.25, 'sine', 0, AU.master); if (I > 0.6) sfxNoise(0.03, 6000, 0.03 * I, 'highpass', AU.pulseT / 2); }

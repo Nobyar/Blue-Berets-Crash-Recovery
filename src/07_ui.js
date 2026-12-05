@@ -43,6 +43,7 @@ function updateHUD(dt) {
   $('hpfill').style.width = P.hp + '%'; $('stfill').style.width = P.stamina + '%'; $('vitals').style.opacity = P.hp < 99 || P.stamina < 96 || G.t - lastAct < 3 ? 1 : 0.25;
   $('stance').textContent = P.veh ? `${Math.round(P.veh.vel.length() * 3.6)} KM/H` : ['STANDING', 'CROUCHED', 'PRONE'][P.stance];
   $('wname').textContent = P.veh ? (P.veh.type === 'pulse' ? 'PULSE-ARRAY TRUCK' : 'LTV 4x4') : W.name; $('ammo').textContent = P.veh ? '' : W.mag ? (P.reload > 0 ? 'RELOADING' : `${W.ammo} / ${W.res}`) : W.id === 'emitter' ? 'CHARGE ∞' : W.id === 'rad' ? 'µSv/h' : ''; $('nades').textContent = `FRAG ${P.frag} · FLASH ${P.flash}${P.nv ? ' · NVG' : ''}${P.light ? ' · LIGHT' : ''}`;
+  $('wsel').classList.toggle('veh', !!P.veh);
   document.querySelectorAll('#slots span').forEach((s, i) => s.classList.toggle('sel', i === P.w));
   $('rvfill').style.width = (1 - psi.cool / 12) * 100 + '%'; $('rv').classList.toggle('rdy', psi.cool <= 0); $('snfill').style.width = (1 - psi.senseCool / 25) * 100 + '%'; $('sn').classList.toggle('rdy', psi.senseCool <= 0 && !!G.wreck);
   const it = findInteract(); hud.it = it; $('prompt').textContent = it ? (G.touch ? it.text : `[${BINDS.interact.replace('Key', '')}] ${it.text}`) : ''; if (G.touch) { $('tuse').style.display = it ? 'block' : 'none'; const k = clamp(1 - psi.cool / 12, 0, 1); $('tpsi').style.background = `conic-gradient(rgba(176,140,255,.5) ${k * 360}deg, rgba(8,12,14,.42) 0)`; $('tfrag').textContent = 'FRAG ' + P.frag; $('tflash').textContent = 'FLASH ' + P.flash; } $('prompt').style.opacity = it ? 1 : 0;
@@ -60,9 +61,11 @@ addEventListener('mousemove', e => { if (G.paused || G.touch) return; if (mouse.
 canvas.addEventListener('mousedown', e => { if (G.paused) return; if (!mouse.locked) grabLock(); if (e.button === 0) { mouse.l = true; mouse.lp = true; } if (e.button === 2) mouse.r = true; lastAct = G.t; });
 addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('wheel', e => { if (G.paused || !G.started) return; pressed['slot' + (((P.w + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length) + 1)] = true; }, { passive: true });
+addEventListener('wheel', e => { if (G.paused || !G.started) return; cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
+// on-screen ◀ ▶ arrows beside the weapon name: click or tap to step through the weapons
+for (const [id, d] of [['wprev', -1], ['wnext', 1]]) $(id).addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (G.paused || !G.started || P.veh || P.dead) return; cycleWeapon(d); });
 function setupTouch() {
-  G.touch = true; $('touch').style.display = 'block'; document.body.classList.add('touch'); const tray = $('tray'); $('wpn').addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); pressed['slot' + ((P.w + 1) % WEAPONS.length + 1)] = true; }, { passive: false }); let mv = null, lk = null; G.touchMove = { x: 0, y: 0 }; const stick = $('stick'), knob = $('knob');
+  G.touch = true; $('touch').style.display = 'block'; document.body.classList.add('touch'); const tray = $('tray'); $('wpn').addEventListener('touchstart', e => { if (e.target.closest('.wcyc')) return; e.preventDefault(); e.stopPropagation(); cycleWeapon(1); }, { passive: false }); let mv = null, lk = null; G.touchMove = { x: 0, y: 0 }; const stick = $('stick'), knob = $('knob');
   const start = e => { for (const t of e.changedTouches) { if (t.target.dataset && t.target.dataset.act) continue; if (t.clientX < innerWidth * 0.4 && !mv) { mv = { id: t.identifier, x: t.clientX, y: t.clientY }; stick.style.display = 'block'; stick.style.left = t.clientX - 50 + 'px'; stick.style.top = t.clientY - 50 + 'px'; } else if (!lk) lk = { id: t.identifier, x: t.clientX, y: t.clientY }; } e.preventDefault(); };
   const move = e => { for (const t of e.changedTouches) { if (mv && t.identifier === mv.id) { const dx = clamp((t.clientX - mv.x) / 50, -1, 1), dy = clamp((t.clientY - mv.y) / 50, -1, 1); G.touchMove.x = dx; G.touchMove.y = dy; knob.style.transform = `translate(${dx * 30}px,${dy * 30}px)`; } else if (lk && t.identifier === lk.id) { mouse.dx += (t.clientX - lk.x) * 2.4; mouse.dy += (t.clientY - lk.y) * 2.4; lk.x = t.clientX; lk.y = t.clientY; } } e.preventDefault(); };
   const end = e => { for (const t of e.changedTouches) { if (mv && t.identifier === mv.id) { mv = null; G.touchMove.x = G.touchMove.y = 0; stick.style.display = 'none'; } if (lk && t.identifier === lk.id) lk = null; } };
@@ -193,7 +196,7 @@ function step(dt) {
   updateShock(dt); updateOutbuildings(dt); updateBunkerDoor(dt); updatePlayer(dt); updateVehicles(dt); updateWeapons(dt); updateDowning(dt); updateCraft(dt); updateDebris(dt); updateProjectiles(dt);
   updateTeam(dt); updateAliens(dt); updatePsi(dt); updateRad(dt); updateMission(dt); updateHorror(dt); updateRadio();
   updateEnv(dt); updateStructures(dt); updateTumble(dt, P.pos); updateNear(P.pos); updateFx(dt); updateSand(dt);
-  windU.value = G.t; windStr.value = 0.3 + env.wind * 2.5;
+  windU.value = G.t; windStr.value = 0.3 + env.wind * 2.5; updateVegLight();
   // post uniforms
   const s = G.settings, u = postU, k = 1 - Math.exp(-dt * 6), psiK = Math.max(clamp(psi.t * 1.2, 0, 1) * clamp((3.6 - psi.t) * 4, 0, 1), G.stare || 0, dread.eyeT > 0 ? 1 : 0);
   u.uT.value = G.t % 1000; u.uNV.value = lerp(u.uNV.value, P.nv ? 1 : 0, k); u.uPsi.value = lerp(u.uPsi.value, psiK, k * 1.5); u.uJam.value = psiK > 0.05 ? (psi.jam || 0) + (G.stare || 0) : 0; u.uShim.value = s.shimmer ? Math.max(env.shim, G.wreck && G.wreck.t < 300 ? clamp(1.2 - G.wreck.pos.distanceTo(P.pos) / 90, 0, 1) * 0.9 : 0) : 0; G.sting = Math.max(0, (G.sting || 0) - dt);
