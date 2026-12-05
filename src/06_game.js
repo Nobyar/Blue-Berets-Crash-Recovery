@@ -242,7 +242,7 @@ function doPing(force) {
     if (a.playDead) { psiSay([PSI.still, PSI.brg, brg3(a.pos), PSI.rng, rngStr(a.pos, 5), PSI.m]); return; }
     psiSay([PSI.count, String(Math.min(live.length, 9)), ...where, a.beh === 'flee' ? PSI.flee : a.hostile ? PSI.hostile[a.kind] : PSI.calm[a.kind]]); return;
   }
-  const held = G.aliens.some(a => a.captured), d = G.debris.filter(x => x.key && !x.tagged && !x.gone && !x.held).sort((x, y) => x.p.distanceTo(P.pos) - y.p.distanceTo(P.pos))[0];
+  const held = G.aliens.some(a => a.captured), d = G.debris.filter(x => x.key && !x.tagged && !x.gone).sort((x, y) => x.p.distanceTo(P.pos) - y.p.distanceTo(P.pos))[0];
   if (d) { fixOn(d.p, 0, 'tech'); psiSay([held ? PSI.held : PSI.dead, PSI.tech, PSI.brg, brg3(d.p), PSI.rng, rngStr(d.p, 5), PSI.m, PSI.techFeel]); }
   else psiSay([held ? PSI.held : PSI.dead, PSI.done]);
 }
@@ -312,15 +312,14 @@ function updateRad(dt) {
   $('raddir').textContent = !best || bs < 0.25 ? 'BACKGROUND — SWEEP THE AREA' : Math.abs(radm.dir) < 0.14 ? (radm.d < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : '▲ SOURCE AHEAD') : radm.dir > 0 ? '◀ STRONGER LEFT' : 'STRONGER RIGHT ▶';
 }
 // ---------- interaction ----------
-function dropCarry(thr) { const d = P.carry; if (!d) return; d.held = false; d.rest = false; d.sleep = 0; camera.getWorldDirection(T1); d.v.copy(P.vel).addScaledVector(T1, thr ? 11 : 1.5); if (thr) d.v.y += 3; d.w.set(rand(-4, 4), rand(-4, 4), rand(-4, 4)); P.carry = null; }
 function findInteract() {
-  if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle }; if (P.carry) return { text: 'Drop (LMB throws)', fn: () => dropCarry(false) };
+  if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle };
   const cp = camera.position, dir = camera.getWorldDirection(T1).clone(); let best = null, bs = 0.5; const consider = (pos, reach, text, fn) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > reach) return; const s = to.dot(dir) / d + (1 - d / reach) * 0.3; if (s > bs) { bs = s; best = { text, fn }; } };
   for (const v of G.vehicles) { const up = T3.set(0, 1, 0).applyQuaternion(v.quat).y; consider(T4.copy(v.pos).setY(v.pos.y + 0.8), 4.2, up < 0.3 ? 'Flip vehicle' : (v.type === 'pulse' ? 'Drive pulse-array truck' : 'Drive 4x4'), up < 0.3 ? () => { v.quat.setFromAxisAngle(UP, 0); v.pos.y = heightAt(v.pos.x, v.pos.z) + 1.4; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); } : () => enterVehicle(v)); }
   if (BK.on && BK.door && !BK.door.open) consider(BK.door.pos, 2.7, 'Open blast door', openBunkerDoor);
   const w = G.wreck;
   if (w) { if (!w.hatch && !w.charge) { const h = w.hatchP, gap = Math.max(0, w.R * 0.8 + 0.38 - Math.hypot(h.x - w.pos.x, h.z - w.pos.z)), up = Math.max(0, h.y - heightAt(h.x, h.z) - 1.6); consider(h, Math.max(3.4, Math.hypot(gap, up) + 1.5), 'Place breaching charge', () => placeCharge(w)); } // the hull keeps you R*0.8 out: reach far enough to touch a hatch set back or high on the skin
-    for (const d of G.debris) { if (d.gone || d.held) continue; if (d.key && !d.tagged && d.rest) consider(d.p, 3, `Tag: ${d.key}`, () => { d.tagged = true; w.tagged++; P.tagAnim = 1; sfxUi(1200); evidenceMarker(d, w.tagged); G.stats.tagged = w.tagged; const line = { vibrate: 'It\'s vibrating. Like it knows.', hum: 'It hums when you get close.', warm: 'It\'s warm. Body-temperature warm.', geometry: 'I can\'t tell how many sides it has.' }[d.react]; if (w.tagged < w.need) { const say2 = Math.random() < 0.6 ? line : ''; radio('tech', `Tag received — ${d.key.toLowerCase()}. ${say2}`, { vo: ['Tag received.', say2 || null], cat: 'tag' }); } }); else if (!d.key && d.rest && d.size < 0.95 && d.species !== 'struct') consider(d.p, 2.4, 'Pick up debris', () => { d.held = true; P.carry = d; }); }
+    for (const d of G.debris) { if (d.gone) continue; if (d.key && !d.tagged && d.rest) consider(d.p, 3, `Tag: ${d.key}`, () => { d.tagged = true; w.tagged++; P.tagAnim = 1; sfxUi(1200); evidenceMarker(d, w.tagged); G.stats.tagged = w.tagged; const line = { vibrate: 'It\'s vibrating. Like it knows.', hum: 'It hums when you get close.', warm: 'It\'s warm. Body-temperature warm.', geometry: 'I can\'t tell how many sides it has.' }[d.react]; if (w.tagged < w.need) { const say2 = Math.random() < 0.6 ? line : ''; radio('tech', `Tag received — ${d.key.toLowerCase()}. ${say2}`, { vo: ['Tag received.', say2 || null], cat: 'tag' }); } }); }
     for (const a of G.aliens) if (a.state === 'alive' && a.canCapture && !a.captured && !a.hidden) consider(a.pts[1], 3, a.kind === 'nordic' ? 'Detain occupant' : 'Restrain occupant', () => { a.captured = true; a.hostile = false; P.tagAnim = 1; sfxNoise(0.1, 2500, 0.2, 'bandpass'); G.stats.captured = (G.stats.captured || 0) + 1; radio('lead', pick(['One in custody. Hood it. Don\'t look it in the eyes.', 'Occupant secured. Salvage, get a cage on the truck.'])); if (a.kind === 'nordic') headText(pick(['thank you for not being what they said you were', 'we will go with you. remember that we chose to']), 5); });
   }
   for (const c of G.team) if (c.state === 'alive' && !c.hidden) consider(c.pts[1], 2.6, `Talk: ${c.name}`, () => opTalk(c));

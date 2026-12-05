@@ -429,8 +429,7 @@ function makeDebris(species, pos, vel, size, key, idx) {
 function updateDebris(dt) {
   for (let i = G.debris.length - 1; i >= 0; i--) {
     const d = G.debris[i]; if (d.gone) { scene.remove(d.m); if (d.beacon) scene.remove(d.beacon); G.debris.splice(i, 1); continue; }
-    if (d.held) { camera.getWorldDirection(T1); d.p.copy(camera.position).addScaledVector(T1, 1.1 + d.r); d.p.y -= 0.25; d.m.position.copy(d.p); d.m.rotation.y += dt * 0.6; d.rest = false; d.v.set(0, 0, 0); }
-    else if (!d.rest) {
+    if (!d.rest) {
       d.v.y -= 9.81 * dt; const foil = d.species === 'grey' && d.size < 2 && !d.key; if (foil) { d.v.multiplyScalar(1 - 1.6 * dt); d.v.x += Math.sin(G.t * 5 + i) * 6 * dt + env.windDir.x * env.wind * 4 * dt; d.v.z += Math.cos(G.t * 4 + i) * 6 * dt; }
       const sp = d.v.length(); if (sp > 120) d.v.multiplyScalar(120 / sp); d.p.addScaledVector(d.v, dt); const h = heightAt(d.p.x, d.p.z) + d.r * 0.5;
       if (d.p.y < h) { d.p.y = h; const n = normalAt(d.p.x, d.p.z, T1), vn = d.v.dot(n); if (vn < 0) { d.v.addScaledVector(n, -(1 + (vn < -3 ? 0.35 : 0)) * vn); if (vn < -6) fxDust(d.p, 2, 0.3, 1.5, 1.2 * d.size, undefined, 0.4, 2); } const k = Math.exp(-(foil ? 6 : 2.6) * dt); d.v.x *= k; d.v.z *= k; d.w.multiplyScalar(Math.exp(-3 * dt)); if (n.y < 0.85) { d.v.x += n.x * 5 * dt; d.v.z += n.z * 5 * dt; } if (d.v.lengthSq() < 0.15) { d.sleep += dt; if (d.sleep > 0.5) { d.rest = true; d.v.set(0, 0, 0); } } else d.sleep = 0;
@@ -441,7 +440,7 @@ function updateDebris(dt) {
     }
     if (d.burn > 0 && !d.key) { d.burn -= dt; if (Math.random() < dt * 14) PA.emit(d.p.x, d.p.y + 0.2, d.p.z, rand(-0.3, 0.3), rand(1, 3), rand(-0.3, 0.3), rand(0.4, 0.9), d.size, 0.2, d.fc[0], d.fc[1], d.fc[2], 0.8, 0.5, -1); if (Math.random() < dt * 2) PS.emit(d.p.x, d.p.y + 0.5, d.p.z, 0, 2.5, 0, 6, 1, 6, 0.06, 0.06, 0.06, 0.5, 0.2, -0.2); }
     if (d.key) {
-      const near = d.p.distanceTo(P.pos), b = d.beacon; b.visible = !d.collected && near < 140 && !d.held; b.position.copy(d.p); b.position.y += 1.3 + Math.sin(G.t * 3 + i) * 0.12; b.rotation.y = G.t * 2; b.material.color.setHex(d.tagged ? (G.t % 0.8 < 0.15 ? 0xffffff : 0x203020) : 0xffc040);
+      const near = d.p.distanceTo(P.pos), b = d.beacon; b.visible = !d.collected && near < 140; b.position.copy(d.p); b.position.y += 1.3 + Math.sin(G.t * 3 + i) * 0.12; b.rotation.y = G.t * 2; b.material.color.setHex(d.tagged ? (G.t % 0.8 < 0.15 ? 0xffffff : 0x203020) : 0xffc040);
       if (near < 6 && !d.tagged && d.rest) { const k = 1 - near / 6; if (d.react === 'vibrate') { d.m.position.x = d.p.x + rand(-0.02, 0.02) * k; d.m.position.z = d.p.z + rand(-0.02, 0.02) * k; d.m.position.y = d.p.y + rand(0, 0.03) * k; } else if (d.react === 'hum') { d.humT = (d.humT || 0) - dt; if (d.humT <= 0) { d.humT = 0.9; sfxTone(110 + k * 60, 112 + k * 60, 0.9, 0.05 * k, 'sine'); } } else if (d.react === 'warm') { if (d.m.material && d.m.material.emissive) { if (!d.ownMat) { d.m.material = d.m.material.clone(); d.ownMat = true; d.m.material.emissive.setHex(0xff5020); } d.m.material.emissiveIntensity = k * 1.2; } } }
       if (d.m.userData.impossible) { const k = clamp(1 - near / 7, 0, 1); d.m.children.forEach(ch => { if (ch.userData.cage) { ch.visible = k > 0.05; ch.rotation.set(G.t * 0.7 * ch.userData.cage, G.t * 1.1, G.t * 0.4 * ch.userData.cage); const s = (0.5 + ch.userData.cage * 0.22) * (1 + Math.sin(G.t * 2.3 + ch.userData.cage * 2) * 0.55 * k); ch.scale.set(s, s * (1 + Math.sin(G.t * 3.1) * 0.5 * k), -s); ch.material.opacity = 0.35 * k; } }); }
     }

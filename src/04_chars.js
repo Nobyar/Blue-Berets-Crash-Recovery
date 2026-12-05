@@ -540,7 +540,7 @@ function damageChar(c, dmg, dir, from, head, at) {
 }
 
 // ---------- player ----------
-const P = { pos: v3(), vel: v3(), yaw: 0, pitch: 0, stance: 0, eye: 1.68, onGround: true, hp: 100, stamina: 100, lean: 0, ads: 0, veh: null, w: 0, bob: 0, land: 0, rp: 0, ry: 0, frozen: 0, shake: 0, lastHurt: -99, nv: false, light: false, frag: 3, flash: 3, carry: null, dead: false, tagAnim: 0, swx: 0, swy: 0, speed: 0, sprinting: false, reload: 0, shotN: 0, lastShot: 0, nvK: 0, vyaw: 0, whiteout: 0, hurt: 0, drift: 0, alienEye: 0 };
+const P = { pos: v3(), vel: v3(), yaw: 0, pitch: 0, stance: 0, eye: 1.68, onGround: true, hp: 100, stamina: 100, lean: 0, ads: 0, veh: null, w: 0, bob: 0, land: 0, rp: 0, ry: 0, frozen: 0, shake: 0, lastHurt: -99, nv: false, light: false, frag: 3, flash: 3, dead: false, tagAnim: 0, swx: 0, swy: 0, speed: 0, sprinting: false, reload: 0, shotN: 0, lastShot: 0, nvK: 0, vyaw: 0, whiteout: 0, hurt: 0, drift: 0, alienEye: 0 };
 const WEAPONS = [
   { id: 'carbine', name: 'M4A1 CARBINE', mag: 30, ammo: 30, res: 210, rpm: 780, auto: true, dmg: 34, v: 880, adsFov: 48, rec: [0.011, 0.005], spread: 0.0012, hip: 0.022, rt: 1.7, kind: 'rifle' },
   { id: 'dmr', name: 'MK11 MARKSMAN RIFLE', mag: 10, ammo: 10, res: 60, rpm: 220, auto: false, dmg: 80, v: 790, adsFov: 12, rec: [0.03, 0.008], spread: 0.0002, hip: 0.035, rt: 2.2, kind: 'dmr', scope: true },
@@ -650,7 +650,7 @@ function updatePlayer(dt) {
   const ta = touchAxis(); let f = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s = (keys.right ? 1 : 0) - (keys.left ? 1 : 0) + ta.x; if (P.frozen > 0) f = s = 0;
   const moving = Math.abs(f) + Math.abs(s) > 0.1; if (P.stamina <= 2) P.winded = true; else if (P.stamina > 22) P.winded = false; // hysteresis: no flicker between sprint and walk at the stamina floor
   P.sprinting = (keys.sprint || ta.y < (P.sprinting ? -0.78 : -0.92)) && f > 0.5 && P.stance === 0 && !P.winded && P.ads < 0.5 && (P.onGround || P.sprinting);
-  let max = P.sprinting ? 7.6 : [4.4, 2.3, 0.9][P.stance]; if (P.ads > 0.5) max *= 0.6; if (P.carry) max *= 0.75;
+  let max = P.sprinting ? 7.6 : [4.4, 2.3, 0.9][P.stance]; if (P.ads > 0.5) max *= 0.6;
   const fw = fwdOf(P.yaw, T1), rt = rightOf(P.yaw, T2), wl = Math.hypot(f, s) || 1, wx = (fw.x * f + rt.x * s) / Math.max(wl, 1) * max, wz = (fw.z * f + rt.z * s) / Math.max(wl, 1) * max;
   const n = P.under ? T3.set(0, 1, 0) : normalAt(P.pos.x, P.pos.z, T3), was = P.onGround;
   if (P.onGround) {
@@ -667,9 +667,9 @@ function updatePlayer(dt) {
   P.speed = Math.hypot(P.vel.x, P.vel.z);
   P.stamina = clamp(P.stamina + (P.sprinting ? -9 : (moving ? 7 : 14)) * dt, 0, 100);
   P.lean = lerp(P.lean, (keys.leanR ? 1 : 0) - (keys.leanL ? 1 : 0), 1 - Math.exp(-dt * 9));
-  const W = WEAPONS[P.w]; { const want = mouse.r && !P.sprinting && P.reload <= 0 && !P.carry ? 1 : 0, dur = W.scope ? 0.26 : W.kind === 'pistol' ? 0.16 : 0.2; P.adsT = clamp((P.adsT || 0) + (want ? dt : -dt * 1.25) / dur, 0, 1); const e = P.adsT; P.ads = e * e * e * (e * (e * 6 - 15) + 10); } // timed, eased both ways: the sights arrive when the zoom does
+  const W = WEAPONS[P.w]; { const want = mouse.r && !P.sprinting && P.reload <= 0 ? 1 : 0, dur = W.scope ? 0.26 : W.kind === 'pistol' ? 0.16 : 0.2; P.adsT = clamp((P.adsT || 0) + (want ? dt : -dt * 1.25) / dur, 0, 1); const e = P.adsT; P.ads = e * e * e * (e * (e * 6 - 15) + 10); } // timed, eased both ways: the sights arrive when the zoom does
   if (P.onGround) { const b0 = P.bob; P.bob += P.speed * dt * 1.75; // one footfall each half cycle of the bob, so the sound lands with the dip of the view
-    if (P.speed > 0.4 && Math.floor(P.bob / Math.PI + 0.5) !== Math.floor(b0 / Math.PI + 0.5)) { P.foot = !P.foot; sfxStep(groundSurface(P.pos.x, P.pos.z), (P.stance === 2 ? 0.2 : P.stance === 1 ? 0.3 : P.sprinting ? 1 : 0.42 + clamp(P.speed / 9, 0, 0.35)) * (P.carry ? 1.25 : 1), P.foot ? 0.22 : -0.22); } }
+    if (P.speed > 0.4 && Math.floor(P.bob / Math.PI + 0.5) !== Math.floor(b0 / Math.PI + 0.5)) { P.foot = !P.foot; sfxStep(groundSurface(P.pos.x, P.pos.z), (P.stance === 2 ? 0.2 : P.stance === 1 ? 0.3 : P.sprinting ? 1 : 0.42 + clamp(P.speed / 9, 0, 0.35)), P.foot ? 0.22 : -0.22); } }
   if (P.land > 0.2 && !P.landed) { P.landed = true; const sf = groundSurface(P.pos.x, P.pos.z); sfxStep(sf, 0.7 + P.land * 0.9, -0.15); setTimeout(() => sfxStep(sf, 0.5 + P.land * 0.6, 0.15), 45); } else if (P.land <= 0) P.landed = false;
   P.land = Math.max(0, P.land - dt * 3.2);
   const bobK = (G.settings.bob ?? 1) * (1 - P.ads * 0.8), by = Math.sin(P.bob * 2) * 0.028 * bobK * clamp(P.speed / 4, 0, 1.6), bxx = Math.cos(P.bob) * 0.02 * bobK * clamp(P.speed / 4, 0, 1.6);
@@ -684,7 +684,7 @@ function updatePlayer(dt) {
   updateViewmodel(dt, W);
 }
 function updateViewmodel(dt, W) {
-  vmModels.forEach((m, i) => m.visible = i === P.w && !P.carry); const g = vmModels[P.w], a = P.ads, ad = g.userData.ads; if (g.userData.rear) for (const m of g.userData.rear) m.visible = a < 0.72;
+  vmModels.forEach((m, i) => m.visible = i === P.w); const g = vmModels[P.w], a = P.ads, ad = g.userData.ads; if (g.userData.rear) for (const m of g.userData.rear) m.visible = a < 0.72;
   const scoped = W.scope && a > 0.85 || (W.id === 'designator' && a > 0.85); $('scope').style.opacity = scoped ? 1 : 0; vm.visible = !scoped && !P.veh;
   const sp = P.sprinting ? 1 : 0; P.spK = lerp(P.spK || 0, sp, dt * 8); P.swap = Math.max(0, (P.swap || 0) - dt * 3.5); P.tagAnim = Math.max(0, P.tagAnim - dt * 1.4); P.melee = Math.max(0, (P.melee || 0) - dt * 3.5);
   const ru = P.reload > 0 ? clamp(1 - P.reload / W.rt, 0, 1) : -1, rl = ru >= 0 ? Math.sin(Math.min(1, ru / 0.85) * Math.PI) * 0.7 : 0, seat = ru > 0.7 && ru < 0.8 ? Math.sin((ru - 0.7) / 0.1 * Math.PI) : 0; reloadMag(g, ru, W); const idle = Math.sin(G.t * 1.4) * 0.003, bobx = Math.cos(P.bob) * 0.008 * (1 - a), boby = Math.abs(Math.sin(P.bob)) * 0.008 * (1 - a), kick = Math.max(0, 1 - (G.t - P.lastShot) * 9);
@@ -737,7 +737,6 @@ function updateWeapons(dt) {
   if (pressed.wnext) cycleWeapon(1); else if (pressed.wprev) cycleWeapon(-1); // ←/→ keys (rebindable)
   for (let i = 0; i < WEAPONS.length; i++) if (pressed['slot' + (i + 1)] && P.w !== i) { P.w = i; P.swap = 1; P.reload = 0; sfxNoise(0.06, 2500, 0.08, 'bandpass'); }
   const W = WEAPONS[P.w]; G.beamOn = false; G.desOn = false;
-  if (P.carry) { if (mouse.lp) dropCarry(true); return; }
   if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { const n = Math.min(W.mag - W.ammo, W.res); W.ammo += n; W.res -= n; sfxNoise(0.05, 3500, 0.15, 'bandpass'); } }
   if (W.mag) {
     if ((pressed.reload || (W.ammo === 0 && mouse.lp)) && P.reload <= 0 && W.ammo < W.mag && W.res > 0) { P.reload = W.rt; P.emptyReload = W.ammo === 0; sfxReload(W); }
@@ -755,7 +754,7 @@ function explode(p, power, src) {
   if (power > 0.9) deformTerrain(p.x, p.z, 9, 0.5, 0.5);
   const R = src === 'craft' ? 0 : 13 * power; for (const c of chars.slice()) { if (c.state === 'gone') continue; const d = c.pts[1].distanceTo(p); if (d < R) { const dir = T3.subVectors(c.pts[1], p).normalize().clone(); if (c.state === 'dead' || c.state === 'ragdoll') ragdoll(c, dir.multiplyScalar(8 * (1 - d / R)).setY(4)); else damageChar(c, 170 * (1 - d / R) ** 1.5, dir, src); } }
   const dp = P.pos.distanceTo(p); if (dp < R) { hurtPlayer(110 * (1 - dp / R) ** 1.5); concussion(0.6 * (1 - dp / R)); }
-  for (const b of G.debris) { const d = b.p.distanceTo(p); if (d < R * 1.3 && !b.held) { b.v.add(T3.subVectors(b.p, p).normalize().multiplyScalar(14 * (1 - d / (R * 1.3)) / Math.max(b.r, 0.5)).setY(5)); b.rest = false; } }
+  for (const b of G.debris) { const d = b.p.distanceTo(p); if (d < R * 1.3) { b.v.add(T3.subVectors(b.p, p).normalize().multiplyScalar(14 * (1 - d / (R * 1.3)) / Math.max(b.r, 0.5)).setY(5)); b.rest = false; } }
   for (const s of G.structures) if (!s.dead && Math.hypot(s.x - p.x, s.z - p.z) < 7 * power + s.r) breakStructure(s, T3.set(s.x - p.x, 3, s.z - p.z).normalize().multiplyScalar(9));
   for (const v of G.vehicles) { const d = v.pos.distanceTo(p); if (d < R) { v.vel.add(T3.subVectors(v.pos, p).normalize().multiplyScalar(5 * (1 - d / R)).setY(3)); v.angVel.x += rand(-1, 1); } }
 }
