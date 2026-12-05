@@ -26,6 +26,31 @@ const metalTex = noiseTex(128, (x, y) => 0.55 + tileNoise(x, y, 128, 8) * 0.3 + 
 // ---------- terrain chunks ----------
 const CHN = 8, CS = N / CHN, CV = CS + 1, chunks = [];
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTex, bumpMap: groundBump, bumpScale: 1.2, roughness: 0.95, metalness: 0 });
+// ground shading: the base texture repeats every 7 m, so break it up the way real ground varies. Two samples of the
+// texture at different scales and angles are blended through a slow world-space mask; broad patches shift brightness and
+// tint over tens of metres; a finer copy of the grain fades in within a few metres of the eye; steep faces take their
+// texture from a side-on projection with fine bedding lines instead of a stretched smear; snow glints toward the sun.
+const terrainU = { uSnow: { value: 0 } };
+terrainMat.onBeforeCompile = s => {
+  Object.assign(s.uniforms, terrainU); s.uniforms.uSunW = { value: sunDir };
+  // the broad patch masks change over tens of metres, so they are worked out once per 8 m vertex when the ground is built
+  s.vertexShader = 'attribute vec3 tn; varying vec3 vWP; varying vec3 vWN; varying vec3 vTN;\n' + s.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); vTN = tn;');
+  s.fragmentShader = 'varying vec3 vWP; varying vec3 vWN; varying vec3 vTN; uniform float uSnow; uniform vec3 uSunW;\n' + s.fragmentShader
+    .replace('#include <map_fragment>', `
+  float tDist = length(vWP - cameraPosition), tN1 = vTN.x, tN2 = vTN.y;
+  vec3 tA = texture2D(map, vMapUv).rgb, tB = texture2D(map, mat2(0.8, -0.6, 0.6, 0.8) * vMapUv * 0.31 + 0.27).rgb;
+  vec3 tG = mix(tA, tB, smoothstep(0.38, 0.62, tN2));
+  if (tDist < 20.0) tG *= mix(vec3(1.0), texture2D(map, vMapUv * 4.7 + 0.5).rgb * 1.18, (1.0 - smoothstep(3.0, 20.0, tDist)) * 0.55);
+  float tSl = 1.0 - smoothstep(0.74, 0.94, vWN.y);
+  if (tSl > 0.0) { vec2 sp = vec2(dot(vWP.xz, normalize(vec2(-vWN.z, vWN.x) + 1e-4)), vWP.y); float bed = 0.9 + 0.1 * sin(vWP.y * 3.1 + tN2 * 7.0) + 0.06 * sin(vWP.y * 11.0 + tN1 * 9.0);
+    vec3 tR = texture2D(map, sp * vec2(0.11, 0.2)).rgb * texture2D(bumpMap, sp * vec2(0.035, 0.09)).r * 1.6 * bed; tG = mix(tG, tR, tSl * 0.85); }
+  tG *= (0.8 + 0.4 * tN1) * (0.86 + 0.28 * vTN.z) * mix(vec3(1.05, 1.0, 0.93), vec3(0.95, 1.0, 1.05), tN2);
+  diffuseColor.rgb *= tG;`)
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  if (uSnow > 0.5) { vec3 g = floor(vWP * 9.0); float h = fract(sin(dot(g, vec3(12.9898, 78.233, 37.719))) * 43758.5453); vec3 hv = normalize(uSunW + normalize(cameraPosition - vWP));
+    float gl = step(0.985, h) * pow(max(dot(normalize(vWN + (vec3(fract(h * 7.1), fract(h * 13.7), fract(h * 3.3)) - 0.5) * 0.6), hv), 0.0), 40.0) * (1.0 - smoothstep(10.0, 60.0, tDist));
+    reflectedLight.directSpecular += vec3(gl * 3.0) * step(0.0, uSunW.y); }`);
+};
 function buildTerrain() {
   const index = []; for (let j = 0; j < CS; j++) for (let i = 0; i < CS; i++) { const a = j * CV + i, b = a + 1, c = a + CV, d = c + 1; index.push(a, c, b, b, c, d); }
   const uv = new Float32Array(CV * CV * 2);
@@ -34,6 +59,7 @@ function buildTerrain() {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(CV * CV * 3), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(CV * CV * 3), 3));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(CV * CV * 3), 3));
+    g.setAttribute('tn', new THREE.BufferAttribute(new Float32Array(CV * CV * 3), 3)); // ground-patch masks for the terrain shader
     const u = new Float32Array(CV * CV * 2); for (let j = 0; j < CV; j++) for (let i = 0; i < CV; i++) { u[(j * CV + i) * 2] = (cx * CS + i) * CELL / 7; u[(j * CV + i) * 2 + 1] = (cz * CS + j) * CELL / 7; }
     g.setAttribute('uv', new THREE.BufferAttribute(u, 2)); g.setIndex(index);
     const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = true; m.matrixAutoUpdate = false; world.add(m);
@@ -41,15 +67,16 @@ function buildTerrain() {
   }
 }
 function fillChunk(ch) {
-  const P = ch.g.attributes.position.array, Nn = ch.g.attributes.normal.array, C = ch.g.attributes.color.array;
+  const P = ch.g.attributes.position.array, Nn = ch.g.attributes.normal.array, C = ch.g.attributes.color.array, TN = ch.g.attributes.tn.array;
   for (let j = 0; j < CV; j++) for (let i = 0; i < CV; i++) {
     const gx = ch.cx * CS + i, gz = ch.cz * CS + j, idx = gi(gx, gz), o = (j * CV + i) * 3;
     P[o] = gx * CELL - HALF; P[o + 1] = H[idx]; P[o + 2] = gz * CELL - HALF;
     const nx = H[gi(Math.max(gx - 1, 0), gz)] - H[gi(Math.min(gx + 1, N), gz)], nz = H[gi(gx, Math.max(gz - 1, 0))] - H[gi(gx, Math.min(gz + 1, N))], l = 1 / Math.hypot(nx, 2 * CELL, nz);
     Nn[o] = nx * l; Nn[o + 1] = 2 * CELL * l; Nn[o + 2] = nz * l;
     C[o] = COL[idx * 3]; C[o + 1] = COL[idx * 3 + 1]; C[o + 2] = COL[idx * 3 + 2];
+    TN[o] = vnoise(P[o] / 270 + 3.1, P[o + 2] / 270 - 7.7); TN[o + 1] = vnoise(P[o] / 62 - 1.3, P[o + 2] / 62 + 4.2); TN[o + 2] = vnoise(P[o] / 23 + 9.4, P[o + 2] / 23 + 0.6);
   }
-  ch.g.attributes.position.needsUpdate = ch.g.attributes.normal.needsUpdate = ch.g.attributes.color.needsUpdate = true;
+  ch.g.attributes.position.needsUpdate = ch.g.attributes.normal.needsUpdate = ch.g.attributes.color.needsUpdate = ch.g.attributes.tn.needsUpdate = true;
   ch.g.computeBoundingSphere();
 }
 // crater / furrow: lowers ground, raises a rim, scorches colour
@@ -143,23 +170,25 @@ function updateEnv(dt) {
 // ---------- scatter: rocks, Joshua trees, creosote, grass, bones ----------
 function tint(g, r, gg, b) { const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) { c[i * 3] = r; c[i * 3 + 1] = gg; c[i * 3 + 2] = b; } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g.index ? g.toNonIndexed() : g; }
 function rockGeo(seed) { let g = mergeVertices(new THREE.IcosahedronGeometry(1, 3).deleteAttribute('uv').deleteAttribute('normal'), 1e-3); const p = g.attributes.position, uv = new Float32Array(p.count * 2); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), s = 0.66 + 0.42 * vnoise(x * 1.5 + seed, y * 1.5 + z * 1.2) + 0.16 * vnoise(x * 4 + seed, y * 4 - z * 3) + 0.05 * vnoise(x * 11, z * 11 + y * 9); p.setXYZ(i, x * s, Math.max(y * s * 0.72, -0.45), z * s); uv[i * 2] = x * 0.8 + z * 0.3; uv[i * 2 + 1] = y * 0.8 + z * 0.5; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.computeVertexNormals(); return g; }
-const windU = { value: 0 }, windStr = { value: 0.1 }, distU = { value: [new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0)] };
-function swayMat(m) { m.onBeforeCompile = s => { s.uniforms.uT = windU; s.uniforms.uW = windStr; s.uniforms.uD = distU; s.vertexShader = 'uniform float uT,uW; uniform vec4 uD[4];\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+const windU = { value: 0 }, windStr = { value: 0.1 }, windDirU = { value: new THREE.Vector2(0.8, 0.6) }, distU = { value: [new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0), new THREE.Vector4(0, 0, -99, 0)] };
+function swayMat(m) { m.onBeforeCompile = s => { s.uniforms.uT = windU; s.uniforms.uW = windStr; s.uniforms.uD = distU; s.uniforms.uWD = windDirU; s.vertexShader = 'uniform float uT,uW; uniform vec4 uD[4]; uniform vec2 uWD;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
   #ifdef USE_INSTANCING
   float ph=instanceMatrix[3][0]*0.13+instanceMatrix[3][2]*0.17; float h=max(position.y,0.0); float b=h/(1.0+h*0.08); float g=(0.6+0.4*sin(uT*0.09+ph*0.3));
+  vec2 wp=vec2(instanceMatrix[3][0],instanceMatrix[3][2]); float gu=0.5+0.5*sin(dot(wp,uWD)*0.035-uT*0.9+sin(dot(wp,vec2(-uWD.y,uWD.x))*0.012)*2.5); gu=gu*gu*gu; g*=0.7+1.1*gu;
+  vec3 wl=transpose(mat3(instanceMatrix))*vec3(uWD.x,0.0,uWD.y); transformed+=normalize(wl+1e-4)*b*uW*(0.006+0.018*gu);
   transformed.x+=(sin(uT*0.5+ph)*0.75+sin(uT*0.83+ph*1.3)*0.25)*b*0.035*uW*g+sin(uT*2.3+ph*1.7)*min(h,1.5)*0.006*uW; transformed.z+=(cos(uT*0.41+ph)*0.75+cos(uT*0.7+ph*0.8)*0.25)*b*0.028*uW*g+cos(uT*1.9+ph*1.1)*min(h,1.5)*0.005*uW;
   for(int i=0;i<4;i++){ vec2 ip=vec2(instanceMatrix[3][0],instanceMatrix[3][2]); float dd=distance(ip,uD[i].xy); float age=uT-uD[i].z; if(dd<2.6&&age>0.0&&age<2.5){ float k=exp(-age*2.2)*(1.0-dd/2.6)*uD[i].w; vec2 dir=normalize(ip-uD[i].xy+vec2(0.01,0.0)); vec3 ld=normalize(transpose(mat3(instanceMatrix))*vec3(dir.x,0.0,dir.y)); float wob=sin(age*17.0+ph)*0.35; transformed+= ld*(k*b*0.55+wob*k*b*0.3); transformed.y-=k*b*0.18; } }
   #endif`); }; return m; }
 const boulders = [], nearSets = [];
 // dense ground dressing streamed in a window around the player (deterministic per cell)
 class NearScatter {
-  constructor(geo, material, cell, prob, radius, accept, s0, s1, seed, shadow) { Object.assign(this, { cell, prob, radius, accept, s0, s1, seed }); this.cx = 1e9; this.cz = 1e9; const n = Math.ceil(Math.PI * (radius / cell) ** 2 * prob * 1.25) + 16; this.im = new THREE.InstancedMesh(geo, material, n); this.im.frustumCulled = false; this.im.receiveShadow = true; this.im.castShadow = !!shadow; this.im.count = 0; world.add(this.im); }
+  constructor(geo, material, cell, prob, radius, accept, s0, s1, seed, shadow, fade) { Object.assign(this, { cell, prob, radius, accept, s0, s1, seed, fade }); this.cx = 1e9; this.cz = 1e9; const n = Math.ceil(Math.PI * (radius / cell) ** 2 * prob * 1.25) + 16; this.im = new THREE.InstancedMesh(geo, material, n); this.im.frustumCulled = false; this.im.receiveShadow = true; this.im.castShadow = !!shadow; this.im.count = 0; world.add(this.im); }
   update(c) {
     const cx = Math.round(c.x / (this.cell * 3)), cz = Math.round(c.z / (this.cell * 3)); if (cx === this.cx && cz === this.cz) return; this.cx = cx; this.cz = cz;
     const R = this.radius, cell = this.cell, i0 = Math.floor((c.x - R) / cell), i1 = Math.ceil((c.x + R) / cell), j0 = Math.floor((c.z - R) / cell), j1 = Math.ceil((c.z + R) / cell), max = this.im.instanceMatrix.count, e = new THREE.Euler(); let n = 0;
     for (let j = j0; j <= j1 && n < max; j++) for (let i = i0; i <= i1 && n < max; i++) {
       const h = hash2(i + this.seed * 131, j - this.seed * 17); if (h > this.prob) continue; const x = (i + hash2(i, j + this.seed)) * cell, z = (j + hash2(i + this.seed, j)) * cell; if ((x - c.x) ** 2 + (z - c.z) ** 2 > R * R || Math.abs(x) > EDGE || Math.abs(z) > EDGE || !this.accept(biomeAt(x, z)) || inPad(x, z, 0.6)) continue;
-      const s = lerp(this.s0, this.s1, h / this.prob); this.im.setMatrixAt(n++, TM.compose(T1.set(x, heightAt(x, z) - s * 0.05, z), TQ.setFromEuler(e.set(0, h * 97, 0)), T2.set(s, s, s)));
+      let s = lerp(this.s0, this.s1, h / this.prob); if (this.fade) s *= 1 - 0.8 * sstep(R * 0.55, R, Math.hypot(x - c.x, z - c.z)); this.im.setMatrixAt(n++, TM.compose(T1.set(x, heightAt(x, z) - s * 0.05, z), TQ.setFromEuler(e.set(0, h * 97, 0)), T2.set(s, s, s)));
     }
     this.im.count = n; this.im.instanceMatrix.needsUpdate = true;
   }
@@ -195,6 +224,7 @@ function buildScatter(dens) {
     nearSets.push(new NearScatter(reedGeo(3, [0.66, 0.58, 0.32], 0.9), vegM, 3.4, 0.5, 90 * dn, b => b === 0 || b === 5, 0.7, 1.4, 61), new NearScatter(flowerGeo(4, [0.36, 0.42, 0.22], [0.95, 0.8, 0.25]), vegM, 5, 0.35, 80 * dn, b => b === 0, 0.7, 1.3, 67), new NearScatter(flowerGeo(9, [0.4, 0.42, 0.3], [0.75, 0.45, 0.8]), vegM, 9, 0.3, 80 * dn, b => b === 0 || b === 3, 0.7, 1.2, 71), new NearScatter(barrelGeo(2), vegM, 14, 0.4, 120 * dn, b => b === 0 || b === 1, 0.6, 1.2, 73));
     scatter(new THREE.CapsuleGeometry(0.05, 0.6, 2, 5).rotateZ(1.57), mat(0xd8d2c0), 220 * dens | 0, (b) => b === 0 || b === 2 || b === 3, 0.6, 1.4, { tilt: 1, pow: 1 });
     tumble(0x8a7350);
+    nearSets.push(new NearScatter(tuftGeo(3, [0.66, 0.58, 0.34], 0.3), vegM, 1.6, 0.4, 36 * dn, b => b === 0 || b === 5, 0.6, 1.3, 83, false, true)); // sparse dry tufts on the open desert floor
   } else if (id === 'antarctic') {
     const iceM = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, flatShading: true, clearcoat: 0.6, clearcoatRoughness: 0.2 });
     scatter(rockGeo(1), rockM, 900 * dens | 0, b => b === 1, 0.4, 5, { tilt: 1, sink: 0.3, col: [0.3, 0.3, 0.35], pow: 3, collide: 2.2, shadow: true });
@@ -210,6 +240,7 @@ function buildScatter(dens) {
     nearSets.push(new NearScatter(fernGeo(3), vegM, 4.2, 0.6, 115 * dn, b => b === 0 || b === 3 || b === 5, 0.7, 1.3, 11, true), new NearScatter(broadleafGeo(4), vegM, 6.5, 0.45, 150 * dn, b => b === 0 || b === 3, 0.7, 1.3, 23, true), new NearScatter(bushGeo(9, [0.13, 0.31, 0.11], { fine: 1, n: 9, h: 1.0, spread: 0.75 }), vegM, 6, 0.45, 140 * dn, b => b === 0 || b === 3, 0.6, 1.15, 29, true), new NearScatter(grassGeo([0.24, 0.42, 0.15], 0.7), grassM, 2.4, 0.6, 58 * dn, b => b !== 4 && b !== 1, 0.8, 1.7, 53), new NearScatter(rockGeo(13), rockM, 5, 0.3, 70, b => b === 2 || b === 4, 0.05, 0.25, 37));
     scatter(saplingGeo(4, [0.14, 0.36, 0.12], { h: 3.6 }), vegM, 1600 * dens | 0, b => b === 0 || b === 3, 0.7, 1.5, { pow: 1, shadow: true, trunk: 0.08 }); scatter(saplingGeo(11, [0.2, 0.42, 0.1], { h: 5.2, tile: TILE.broad }), vegM, 900 * dens | 0, b => b === 0, 0.8, 1.4, { pow: 1, shadow: true, trunk: 0.1 }); scatter(snagGeo(5), vegM, 160 * dens | 0, b => b === 0 || b === 3, 0.8, 1.6, { pow: 1, shadow: true, trunk: 0.2 }); scatter(reedGeo(6, [0.2, 0.44, 0.14], 2.2), vegM, 1800 * dens | 0, b => b === 3 || b === 5 || b === 2, 0.8, 1.5, { pow: 1 });
     nearSets.push(new NearScatter(reedGeo(8, [0.18, 0.42, 0.13], 1.3), vegM, 3.2, 0.55, 85 * dn, b => b === 0 || b === 3 || b === 5, 0.7, 1.4, 61), new NearScatter(flowerGeo(4, [0.12, 0.34, 0.1], [0.95, 0.25, 0.2]), vegM, 6, 0.3, 80 * dn, b => b === 0 || b === 3, 0.8, 1.6, 67), new NearScatter(flowerGeo(7, [0.14, 0.36, 0.12], [0.98, 0.7, 0.2]), vegM, 9, 0.3, 80 * dn, b => b === 0, 0.8, 1.5, 71), new NearScatter(saplingGeo(2, [0.16, 0.4, 0.12], { h: 1.6, tile: TILE.broad }), vegM, 7, 0.35, 110 * dn, b => b === 0 || b === 3, 0.7, 1.3, 79, true));
+    nearSets.push(new NearScatter(tuftGeo(5, [0.2, 0.42, 0.13], 0.36), vegM, 1.05, 0.7, 27 * dn, b => b === 0 || b === 3 || b === 5, 0.9, 1.7, 83, false, true)); // jungle sward under everything
   } else {
     const grove = (b, x, z) => b === 0 && vnoise(x / 220 + 2, z / 220) > 0.52;
     for (let i = 0; i < 3; i++) scatter(coniferGeo(31 + i * 3, i === 2 ? [0.42, 0.36, 0.14] : [0.15, 0.27, 0.17]), vegM, 420 * dens | 0, grove, 0.7, 1.6, { pow: 1, shadow: true, trunk: 0.22 });
@@ -219,9 +250,10 @@ function buildScatter(dens) {
     scatter(saplingGeo(4, [0.62, 0.5, 0.14], { h: 2.6, bark: [0.82, 0.8, 0.76] }), vegM, 900 * dens | 0, (b, x, z) => b === 0 && vnoise(x / 220, z / 220 + 5) > 0.45, 0.7, 1.5, { pow: 1, shadow: true, trunk: 0.07 }); scatter(snagGeo(6), vegM, 220 * dens | 0, b => b === 0 || b === 5, 0.6, 1.2, { pow: 1, shadow: true, trunk: 0.18 }); scatter(saplingGeo(9, [0.16, 0.3, 0.18], { h: 2.0, tile: TILE.needle, bark: [0.28, 0.22, 0.18] }), vegM, 700 * dens | 0, b => b === 0, 0.6, 1.3, { pow: 1, shadow: true, trunk: 0.06 });
     nearSets.push(new NearScatter(reedGeo(3, [0.7, 0.64, 0.4], 0.8), vegM, 3.2, 0.5, 80 * dn, b => b === 0 || b === 5, 0.7, 1.4, 61), new NearScatter(flowerGeo(4, [0.36, 0.3, 0.16], [0.95, 0.95, 0.92]), vegM, 5, 0.35, 80 * dn, b => b === 0 || b === 5, 0.7, 1.3, 67), new NearScatter(flowerGeo(9, [0.4, 0.2, 0.12], [0.8, 0.2, 0.3]), vegM, 8, 0.3, 80 * dn, b => b === 0, 0.7, 1.2, 71));
     scatter(new THREE.CapsuleGeometry(0.05, 0.6, 2, 5).rotateZ(1.57), mat(0xd8d2c0), 160 * dens | 0, (b) => b === 0, 0.6, 1.6, { tilt: 1, pow: 1 });
+    nearSets.push(new NearScatter(tuftGeo(7, [0.5, 0.5, 0.26], 0.3), vegM, 1.1, 0.7, 27 * dn, b => b === 0 || b === 5, 0.8, 1.5, 83, false, true)); // tundra turf
   }
   scatter(new THREE.TorusGeometry(0.38, 0.13, 6, 10).rotateX(1.57), mat(0x1c1c1c), 60, (b) => b === 0 || b === 4, 0.9, 1.1, { pow: 1, near: [LM.gas.x, LM.gas.z, 500] });
-  terrainMat.map = MAP.snowTex ? snowTex : groundTex; terrainMat.roughness = MAP.rough; terrainMat.bumpScale = MAP.snowTex ? 0.5 : 1.2; terrainMat.needsUpdate = true;
+  terrainMat.map = MAP.snowTex ? snowTex : groundTex; terrainU.uSnow.value = MAP.snowTex ? 1 : 0; terrainMat.roughness = MAP.rough; terrainMat.bumpScale = MAP.snowTex ? 0.5 : 1.2; terrainMat.needsUpdate = true;
 }
 function clearWorld() { world.traverse(o => { if (o.geometry) o.geometry.dispose(); }); world.clear(); chunks.length = 0; colliders.length = 0; G.structures = []; boulders.length = 0; nearSets.length = 0; nightLights.length = 0; G.tumble = null; }
 function updateTumble(dt, center) {
