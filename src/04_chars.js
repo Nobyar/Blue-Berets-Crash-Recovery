@@ -717,7 +717,7 @@ function updateDropMags(dt) {
 function collideDynamic(p, r) {
   let hit = null; const test = (x, z, rad, y1) => { const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), m = rad + r; if (d < m && d > 1e-4 && p.y < y1) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); hit = { y1 }; } };
   for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, 1.7, v.pos.y + 1.6);
-  if (G.wreck) test(G.wreck.pos.x, G.wreck.pos.z, G.wreck.R * 0.8, G.wreck.pos.y + G.wreck.R * 0.5);
+  if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); }
   for (const d of G.debris) if (d.rest && d.r > 0.9 && !d.gone) test(d.p.x, d.p.z, d.r * 0.6, d.p.y + d.r * 0.7);
   return hit;
 }
@@ -769,7 +769,7 @@ function updateProjectiles(dt) {
     if (b.owner === 'alien' && !P.dead && !P.veh) { /* team rounds pass the player the way they pass each other */ const d = T2.subVectors(b.p, a), L2 = d.lengthSq(), pt = T4.set(P.pos.x, P.pos.y + P.eye * 0.65, P.pos.z), t = clamp(T3.subVectors(pt, a).dot(d) / L2, 0, 1); if (T3.copy(a).addScaledVector(d, t).distanceTo(pt) < 0.45 && t < bt) { hurtPlayer(b.dmg, b.owner); hit = true; bt = t; hc = null; } }
     if (bt <= 1) { hit = true; hp = T2.copy(a).lerp(b.p, bt).clone(); if (hc) damageChar(hc, b.dmg, T3.copy(b.v).normalize(), b.owner, head, hp); else if (sc) { fxSparks(hp, 5, 4); sfxNoise(0.03, 5000, 0.04 / (1 + hp.distanceTo(camera.position) / 30), 'bandpass', 0, 8); const s = sc.c.ref; if (s && !s.dead) { s.hp -= b.dmg * 0.4; if (s.hp <= 0) breakStructure(s, T3.copy(b.v).normalize().multiplyScalar(3)); } } }
     else { const h = heightAt(b.p.x, b.p.z); if (b.p.y < h) { hit = true; hp = b.p.clone().setY(h); fxDust(hp, 3, 0.1, 1.5, 0.5, undefined, 0.5, 1.2); if (b.bolt) { fxSparks(hp, 8, 5, b.col); if (hp.distanceTo(P.pos) < 3.5 && !P.veh) hurtPlayer(b.dmg * 0.4, 'alien'); } } }
-    if (!hit && G.wreck && b.p.distanceTo(G.wreck.pos) < G.wreck.R * 0.7) { hit = true; fxSparks(b.p, 6, 5, [0.7, 0.8, 1]); sfxTone(rand(900, 1500), 400, 0.15, 0.04, 'triangle'); }
+    if (!hit && G.wreck && inWreck(b.p, 0.95)) { hit = true; fxSparks(b.p, 6, 5, [0.7, 0.8, 1]); sfxTone(rand(900, 1500), 400, 0.15, 0.04, 'triangle'); }
     if (b.bolt && !hit) { const c = b.col; PA.emit(b.p.x, b.p.y, b.p.z, 0, 0, 0, 0.12, b.size || 0.7, 0.2, c[0] * 3, c[1] * 3, c[2] * 3, 1, 0, 0); }
     else if (!hit && tracerN < 64) { const o = tracerN * 6, tl = Math.min(b.o.distanceTo(b.p), 22), d = T3.copy(b.v).normalize(); tp[o] = b.p.x; tp[o + 1] = b.p.y; tp[o + 2] = b.p.z; tp[o + 3] = b.p.x - d.x * tl; tp[o + 4] = b.p.y - d.y * tl; tp[o + 5] = b.p.z - d.z * tl; tracerN++; }
     if (hit) G.bullets.splice(i, 1);
