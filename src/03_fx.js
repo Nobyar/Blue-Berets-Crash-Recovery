@@ -185,30 +185,31 @@ function sfxNoise(dur, freq, gain, type = 'lowpass', delay = 0, q = 0.7, sweepTo
 function sfxTone(f0, f1, dur, gain, type = 'sine', delay = 0, dest) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), t + Math.min(0.02, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); g.connect(dest || AU.out); o.start(t); o.stop(t + dur + 0.05); }
 // slow-attack noise swell for ambience (gusts, thunder, distant ice); sfxNoise has a click-fast attack
 function ambSwell(dur, freq, gain, type = 'lowpass', q = 0.7, sweepTo = 0, attack = 0.3, delay = 0, buf) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = buf || AU.noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur); f.Q.value = q; const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(Math.max(gain, 0.0002), t + Math.min(attack, dur * 0.5)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.connect(f); f.connect(g); g.connect(AU.amb || AU.out); s.start(t, Math.random() * s.buffer.duration); s.stop(t + dur + 0.05); }
-// occasional environmental events, one set per map; every one is shaped noise, nothing pitched
+// occasional environmental events, one set per map: rendered wildlife (03y_nature) plus shaped-noise weather and ground sounds
 function ambEvent(kind, w, wet, room) {
-  const r = Math.random(), k = room;
+  const r = Math.random(), k = room, day = env.night < 0.5, dawn = Math.exp(-((G.tod - 6.5) ** 2) / 2) + Math.exp(-((G.tod - 18) ** 2) / 2);
   const thunder = (g) => { ambSwell(rand(3.5, 6), 160, g * k, 'lowpass', 0.6, 45, 0.5, 0, AU.brown); ambSwell(rand(1.2, 2), 320, g * 0.5 * k, 'lowpass', 0.6, 80, 0.15, rand(0.2, 0.7), AU.brown); };
   const rattle = (n, f, g) => { let d = 0; for (let i = 0; i < n; i++) { d += rand(0.025, 0.07); sfxNoise(rand(0.012, 0.03), f * rand(0.8, 1.25), g * rand(0.4, 1) * k, 'bandpass', d, 3); } };
   if (kind === 'desert') {
-    if (r < 0.4) ambSwell(rand(1.2, 2.6), rand(3200, 5200), (0.012 + w * 0.03) * k, 'highpass', 0.5, 0, 0.5);        // grit skittering across hardpan
-    else if (r < 0.75) rattle(6 + (Math.random() * 8 | 0), 3400, 0.018 + w * 0.02);                                       // dry brush rattling
-    else if (env.sand > 0.5) thunder(0.25);                                                                              // dust-storm front rumble
-    else ambSwell(rand(2.5, 4), 420, (0.03 + w * 0.05) * k, 'bandpass', 1.2, 260, 1.1);                                   // long gust moaning over the ridge
+    // no wildlife: only a small wisp of wind now and then, and the front of a dust storm when one is coming
+    if (env.sand > 0.5 && r < 0.2) thunder(0.25); else if (r < 0.7) natClip('wisp', { gain: (0.12 + w * 0.15) * k, dist: rand(5, 30) });
   } else if (kind === 'ice') {
-    if (r < 0.3) { sfxNoise(0.03, 2400, 0.05 * k, 'highpass'); ambSwell(rand(1.4, 2.4), 140, 0.3 * k, 'lowpass', 0.8, 40, 0.02, 0.03, AU.brown); } // ice cracking, then the boom
+    if (r < 0.3) { natClip('icetwang', { gain: 0.3 * k, dist: rand(60, 250) }); }                                    // the ice sheet cracking
     else if (r < 0.7) ambSwell(rand(1.5, 3.5), rand(4200, 6500), (0.012 + w * 0.035) * k, 'highpass', 0.5, 0, 0.7);       // spindrift hissing past
     else ambSwell(rand(3, 5), 520, (0.035 + w * 0.05) * k, 'bandpass', 1.6, 300, 1.4);                                    // katabatic gust
   } else if (kind === 'jungle') {
-    if (r < 0.4) { const n = 3 + (Math.random() * 6 | 0); let d = 0; for (let i = 0; i < n; i++) { d += rand(0.08, 0.5); sfxNoise(0.02, rand(1500, 3200), rand(0.012, 0.03) * k, 'bandpass', d, 5); } } // drips off the canopy
-    else if (r < 0.75) ambSwell(rand(0.8, 2), rand(2200, 4200), (0.02 + w * 0.05) * k, 'highpass', 0.5, 0, 0.3);          // leaves and fronds shifting
-    else if (wet > 0.2 || Math.random() < 0.4) thunder(0.2 + wet * 0.25);                                                 // distant thunder
+    const birds = day ? 0.72 + dawn * 0.15 : 0.12;
+    if (r < birds) { const b = Math.random(); natClip(b < 0.2 ? 'piha' : b < 0.38 ? 'wren' : b < 0.55 ? 'tinamou' : b < 0.7 ? 'trill' : b < 0.86 ? 'parrot' : 'toucan', { gain: rand(0.25, 0.45) * k * (1 - wet * 0.5) }); if (Math.random() < 0.25) natClip(pick(['wren', 'trill']), { gain: rand(0.12, 0.25) * k, delay: rand(1, 4), dist: rand(60, 150) }); }
+    else if (r < birds + 0.1) { const n = 3 + (Math.random() * 6 | 0); let d = 0; for (let i = 0; i < n; i++) { d += rand(0.08, 0.5); sfxNoise(0.02, rand(1500, 3200), rand(0.012, 0.03) * k, 'bandpass', d, 5); } } // drips off the canopy
+    else if (wet > 0.2 || Math.random() < 0.3) thunder(0.2 + wet * 0.25);                                                 // distant thunder
     else rattle(4 + (Math.random() * 5 | 0), 1900, 0.02);                                                                 // something small moving in the litter
   } else {
-    if (r < 0.25) ambSwell(rand(1.6, 2.8), 120, 0.28 * k, 'lowpass', 0.9, 38, 0.03, 0, AU.brown);                        // lake ice settling
-    else if (r < 0.65) ambSwell(rand(1.5, 3), rand(3800, 6000), (0.01 + w * 0.035) * k, 'highpass', 0.5, 0, 0.6);         // blown snow
-    else if (r < 0.85) rattle(5 + (Math.random() * 6 | 0), 2600, 0.014 + w * 0.02);                                       // larch branches ticking together
-    else ambSwell(rand(3, 5), 460, (0.03 + w * 0.05) * k, 'bandpass', 1.4, 280, 1.3);                                     // long gust through the trees
+    if (day && r < 0.22) natClip('raven', { gain: rand(0.25, 0.4) * k, dist: rand(40, 160) });                         // ravens
+    else if (day && r < 0.4) natClip('twitter', { gain: rand(0.15, 0.25) * k, dist: rand(15, 60) });                   // redpolls in the larches
+    else if (!day && r < 0.12 && env.sand < 0.5) natClip('wolf', { gain: 0.3 * k, dist: rand(300, 700) });             // a wolf, far off
+    else if (r < 0.55) natClip('icetwang', { gain: 0.22 * k, dist: rand(80, 300) });                                    // lake ice settling
+    else if (r < 0.75) ambSwell(rand(1.5, 3), rand(3800, 6000), (0.01 + w * 0.035) * k, 'highpass', 0.5, 0, 0.6);       // blown snow
+    else rattle(5 + (Math.random() * 6 | 0), 2600, 0.014 + w * 0.02);                                                   // larch branches ticking together
   }
 }
 // fire crackle and pop: filtered noise bursts at the fire, heard by distance. Small crackles most of the time, a deeper pop now and then.
@@ -310,6 +311,8 @@ function say(text, role = 'lead', whisper = false) {
   } catch (e) { }
 }
 // gusts per map: seconds between gusts [min, max] in calm weather, and peak strength (0..1, same scale as the old steady wind)
+// seconds between ambience events, on average, per map (desert stays mostly quiet; the jungle is busy)
+const AMBGAP = { desert: 22, ice: 14, tundra: 11, jungle: 5 };
 const GUSTS = { desert: { gap: [16, 40], amp: 0.28 }, ice: { gap: [7, 18], amp: 0.75 }, tundra: { gap: [10, 26], amp: 0.5 }, jungle: { gap: [30, 70], amp: 0.15 } };
 function updateAudio(dt, st) {
   if (!AU.on) return; AU.zone = st.zone; const c = AU.ctx, t = c.currentTime, set = (p, v, k = 0.15) => p.setTargetAtTime(v, t, k);
@@ -331,10 +334,9 @@ function updateAudio(dt, st) {
   set(AU.leaf.g.gain, A.leaf * 0.07 * W * W * rand(0.55, 1) * (1 - env.sand * 0.4) * quiet, 0.06);
   const wet = A.rain * env.sand; set(AU.rain.g.gain, wet * 0.2 * quiet * (P.veh ? 0.6 : 1), 0.5); set(AU.rainLo.g.gain, wet * wet * 0.5 * quiet, 0.5);
   set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
-  AU.next.coyote -= dt; if (AU.next.coyote < 0) { AU.next.coyote = rand(18, 50); if (A.howl && env.night > 0.6 && hush > 0.6 && env.sand < 0.5) { const f = rand(480, 620) * A.howl; sfxTone(f, f * 1.7, 0.9, 0.03, 'sine'); sfxTone(f * 1.7, f * 1.2, 1.8, 0.035, 'sine', 0.85); if (Math.random() < 0.5) sfxTone(f * 1.3, f * 1.9, 1.3, 0.02, 'sine', 1.6); } }
-  AU.next.tick -= dt; if (AU.next.tick < 0) { AU.next.tick = rand(0.4, 3); if (A.ticks && env.day > 0.8 && env.elev > 0.4 && hush > 0.5) sfxNoise(0.015, 5000, 0.03, 'highpass'); }
+  natureTick(dt, A.kind, hush, wet, room);
   { let near = 0; for (const e of emitters) if (e.type === 'fire' && e.pos) near += (e.size || 1) / (1 + e.pos.distanceToSquared(camera.position) / 60); if (!AU.fireBed) return; const fb = clamp(near * 0.12, 0, 0.35); set(AU.fireBed.g.gain, fb * (0.8 + 0.2 * Math.sin(G.t * 7.3) * Math.sin(G.t * 3.1)), 0.15); set(AU.fireBed2.g.gain, fb * 0.25 * (0.6 + 0.4 * Math.sin(G.t * 11)), 0.1); } // the low roar and hiss of the nearest fires
-  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = rand(5, 14) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W, wet, room); }
+  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = (AMBGAP[A.kind] || 10) * rand(0.5, 1.5) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W, wet, room); }
   // wreck presence
   const near = st.wreckNear; set(AU.wreckHum.g.gain, near * near * 0.16 * st.wreckAlive); set(AU.wreckHum.o.frequency, 58 + near * 14 + st.powerUp * 60); set(AU.wreckHum2.g.gain, near * 0.05 * st.wreckAlive * (0.5 + 0.5 * Math.sin(G.t * 0.9)));
   if (near > 0.15 && st.wreckAlive) { AU.next.creak -= dt; if (AU.next.creak < 0) { AU.next.creak = rand(3, 9); sfxCreak(); if (Math.random() < 0.5) sfxNoise(1.8, 300, 0.05 * near, 'bandpass', 0.3, 2); } if (st.horror) { AU.next.chitter -= dt; if (AU.next.chitter < 0) { AU.next.chitter = rand(9, 24); Math.random() < 0.6 ? sfxChitter(0.1 + near * 0.15) : sfxTone(700, 240, 0.5, 0.05, 'sine', 0); } } }

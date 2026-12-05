@@ -13,7 +13,7 @@ export default async function (p, errs) {
     if (m !== 'desert' || maps[0] !== 'desert') { await run(`BB.deploy('grey','medium','${m}')`); await p.waitForFunction(`BB.G.builtMap==='${m}' && BB.G.started`, null, { timeout: 120000 }).catch(() => errs.push('deploy timeout ' + m)); }
     await p.waitForTimeout(1500);
     for (const state of ['camp', 'secure']) {
-      const r = await run(`new Promise(res=>{const {AU,env,G,P}=BB; if(!AU.on) return res({off:true}); AU.ctx.resume(); if(P.veh)BB.exitVehicle(); BB.debugCmd('tp:fob'); BB.debugCmd('tod:11'); G.weather='clear';
+      const r = await run(`new Promise(res=>{const {AU,env,G,P}=BB; if(!AU.on) return res({off:true}); AU.ctx.resume(); if(P.veh)BB.exitVehicle(); BB.debugCmd('tp:fob'); BB.debugCmd('tod:${process.env.TOD || 11}'); G.weather='clear';
         const hold=${state === 'secure' ? 1 : 0}; const keep=setInterval(()=>{ if(hold){ env.hush=0.45; } },50);
         const c=AU.ctx, an=c.createAnalyser(); an.fftSize=4096; an.smoothingTimeConstant=0; AU.master.connect(an); const td=new Float32Array(an.fftSize), fd=new Float32Array(an.frequencyBinCount), bin=c.sampleRate/an.fftSize;
         const lv=[], hv=[]; const ev0=AU.ambN||0;
