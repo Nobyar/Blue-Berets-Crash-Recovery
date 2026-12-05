@@ -40,12 +40,14 @@ const DEFAULT_BINDS = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', crouch: 'KeyC', prone: 'KeyZ',
   leanL: 'KeyQ', leanR: 'KeyE', reload: 'KeyR', interact: 'KeyF', ping: 'KeyX', sense: 'KeyV', nv: 'KeyN', light: 'KeyL', map: 'KeyM',
   frag: 'KeyG', flash: 'KeyB', pulse: 'KeyT', slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5', slot6: 'Digit6', slot7: 'Digit7',
+  wprev: 'ArrowLeft', wnext: 'ArrowRight',
   debug: 'F1', pause: 'KeyP',
 };
 const BIND_LABELS = {
   forward: 'Move forward', back: 'Move back', left: 'Strafe left', right: 'Strafe right', sprint: 'Sprint', jump: 'Jump / vault / handbrake', crouch: 'Crouch', prone: 'Prone',
   leanL: 'Lean left', leanR: 'Lean right', reload: 'Reload', interact: 'Interact / enter vehicle / tag', ping: 'Psionic assets: request update', sense: 'Psionic assets (same as above)', nv: 'Night vision', light: 'Flashlight', map: 'Map',
   frag: 'Throw frag', flash: 'Throw flashbang', pulse: 'Call pulse-array burst', slot1: 'Carbine', slot2: 'Marksman rifle', slot3: 'Sidearm', slot4: 'Knife', slot5: 'Directed-energy emitter', slot6: 'Laser designator', slot7: 'Radiation survey meter',
+  wprev: 'Previous weapon', wnext: 'Next weapon',
   debug: 'Debug menu', pause: 'Pause menu',
 };
 let BINDS = { ...DEFAULT_BINDS };
@@ -53,6 +55,8 @@ try { const s = JSON.parse(localStorage.getItem('bb_binds') || 'null'); if (s) B
 const keys = {}, pressed = {}; // by action
 const mouse = { dx: 0, dy: 0, l: false, r: false, lp: false, locked: false };
 let rebinding = null;
+// queue a weapon change one step left (-1) or right (+1); updateWeapons applies it like a slot key
+const cycleWeapon = d => { pressed['slot' + (((P.w + d + WEAPONS.length) % WEAPONS.length) + 1)] = true; const b = document.getElementById(d > 0 ? 'wnext' : 'wprev'); if (b) { b.classList.add('hit'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('hit'), 160); } };
 function actionOf(code) { for (const a in BINDS) if (BINDS[a] === code) return a; return null; }
 addEventListener('keydown', e => {
   if (rebinding) { BINDS[rebinding] = e.code; try { localStorage.setItem('bb_binds', JSON.stringify(BINDS)); } catch (_) { } rebinding = null; e.preventDefault(); if (window.renderBinds) renderBinds(); return; }
