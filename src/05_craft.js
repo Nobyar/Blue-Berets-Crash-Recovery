@@ -504,7 +504,7 @@ class Vehicle {
     const dustN = sp > 5 && this.wheels.some(w => w.comp > 0) ? sp * dt * 1.6 : 0; if (Math.random() < dustN) { T4.copy(this.pos).addScaledVector(this.vel, -0.12); T4.y = gh2 + 0.3; fxDust(T4, 1, 0.8, 1.5, 2.8, undefined, 0.3, 4); }
   }
 }
-function enterVehicle(v) { P.veh = v; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
+function enterVehicle(v) { P.veh = v; v.enterT = G.t; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
 function exitVehicle() { const v = P.veh; if (!v) return; if (G.driverFig) G.driverFig.hidden = true; T1.set(-2.2, 0, 0).applyQuaternion(v.quat); P.pos.set(v.pos.x + T1.x, 0, v.pos.z + T1.z); P.pos.y = heightAt(P.pos.x, P.pos.z); P.vel.set(0, 0, 0); T2.set(0, 0, -1).applyQuaternion(v.quat); P.yaw = yawTo(T2.x, T2.z) + P.vyaw; P.pitch = 0; P.veh = null; camera.fov = 75; camera.updateProjectionMatrix(); sfxNoise(0.12, 600, 0.25, 'bandpass'); sfxNoise(0.07, 280, 0.45, 'lowpass', 0.3); sfxTone(45, 18, 0.5, 0.2, 'sawtooth'); onExitVehicle(v); }
 function driveCamera(dt) {
   // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
