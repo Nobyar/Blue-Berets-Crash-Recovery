@@ -298,18 +298,46 @@ function updateHorror(dt) {
   if (dread.v > 0.35 && Math.random() < dt * 0.25 && dread.falseC.length < 4) dread.falseC.push({ x: P.pos.x + rand(-200, 200), z: P.pos.z + rand(-200, 200), t: G.t + rand(3, 8) }); dread.falseC = dread.falseC.filter(f => f.t > G.t);
 }
 // ---------- radiation survey meter: key items (and the hull) are hot; reading peaks when the probe points at one ----------
-const radm = { v: 0.1, dir: 0, click: 0, src: null };
+// Two fields: the dose rate (clicks, needle, number) is what the probe reads, strongest where it points; the tracker on top finds the
+// hottest untagged piece out to RAD_RANGE m whichever way you face and shows its bearing on the dial, with a rough range band.
+// Far away the bearing wanders a little (RAD_WANDER rad per 100 m) so it reads as a sensor, not a waypoint.
+const RAD_RANGE = 450, RAD_FAR = 60, RAD_WANDER = 0.04;
+const radm = { v: 0.1, dir: 0, click: 0, src: null, tgt: null, td: 0, tdir: 0, show: 0 };
 function updateRad(dt) {
-  const on = WEAPONS[P.w].id === 'rad' && !P.veh && !P.dead; $('rad').style.display = on ? 'block' : 'none'; if (!on) return;
-  const fw = camera.getWorldDirection(T1), cp = camera.position; let total = 0.09 + Math.random() * 0.03, best = null, bs = 0;
-  const addSrc = (pos, str, fall, o) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > 220) return; const dot = to.dot(fw) / (d || 1), gain = 0.18 + 0.82 * Math.max(0, dot) ** 3, s = str / (1 + (d / fall) ** 2) * gain; total += s; if (o && s > bs) { bs = s; best = o; radm.dir = angDiff(yawTo(to.x, to.z), yawTo(fw.x, fw.z)); radm.d = d; } };
+  const on = WEAPONS[P.w].id === 'rad' && !P.veh && !P.dead; $('rad').style.display = on ? 'grid' : 'none'; if (!on) return;
+  const fw = camera.getWorldDirection(T1), cp = camera.position, fy = yawTo(fw.x, fw.z); let total = 0.09 + Math.random() * 0.03, best = null, bs = 0, tgt = null, ts = 0;
+  const addSrc = (pos, str, fall, o) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > RAD_RANGE) return; const dot = to.dot(fw) / (d || 1), gain = 0.18 + 0.82 * Math.max(0, dot) ** 3, s = str / (1 + (d / fall) ** 2) * gain; total += s;
+    if (o) { total += str * 0.06 / (1 + (d / RAD_FAR) ** 2) * gain; if (s > bs) { bs = s; best = o; } const s2 = str / (1 + (d / RAD_FAR) ** 2); if (s2 > ts) { ts = s2; tgt = o; radm.td = d; radm.tdir = angDiff(yawTo(to.x, to.z), fy); } } };
   for (const d of G.debris) if (d.key && !d.collected && !d.gone) addSrc(d.p, d.tagged ? 6 : 95, 5, d.tagged ? null : d);
   if (G.wreck) addSrc(G.wreck.pos, 14, 30, null); if (G.craft && G.craft.state !== 'wrecked') addSrc(G.craft.pos, 40, 120, null);
-  radm.v = lerp(radm.v, total * (1 + rand(-0.08, 0.08)), 1 - Math.exp(-dt * 7)); radm.src = best;
+  radm.v = lerp(radm.v, total * (1 + rand(-0.08, 0.08)), 1 - Math.exp(-dt * 7)); radm.src = best; radm.tgt = tgt;
   radm.click -= dt; const rate = clamp(1.5 + radm.v * 1.4, 1.5, 70); if (radm.click <= 0) { radm.click = -Math.log(Math.random() + 1e-6) / rate; sfxNoise(0.004, 3200, 0.16, 'highpass'); sfxTone(2400, 1800, 0.004, 0.05, 'square'); }
   const g = vmModels[6].userData, k = clamp(Math.log10(1 + radm.v) / 2, 0, 1); g.needle.rotation.y = 1.0 - k * 2.0 + rand(-0.04, 0.04) * (0.3 + k); g.lamp.material.emissiveIntensity = radm.click > 0 && Math.random() < 0.5 ? 0 : k * 6;
   $('radv').textContent = radm.v < 10 ? radm.v.toFixed(2) : radm.v < 100 ? radm.v.toFixed(1) : Math.round(radm.v); $('radfill').style.width = k * 100 + '%'; $('radfill').style.background = k > 0.75 ? '#ff5030' : k > 0.4 ? '#ffb030' : '#58ff90';
-  $('raddir').textContent = !best || bs < 0.25 ? 'BACKGROUND — SWEEP THE AREA' : Math.abs(radm.dir) < 0.14 ? (radm.d < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : '▲ SOURCE AHEAD') : radm.dir > 0 ? '◀ STRONGER LEFT' : 'STRONGER RIGHT ▶';
+  // tracker: the bearing eases toward the target (with a slow wander that grows with range), the dial and the text follow it
+  const n = G.debris.filter(d => d.key && !d.tagged && !d.collected && !d.gone).length, td = radm.td;
+  if (tgt) { const want = radm.tdir + Math.sin(G.t * 0.7) * RAD_WANDER * td / 100; radm.dir = radm.show ? radm.dir + angDiff(want, radm.dir) * (1 - Math.exp(-dt * 5)) : want; }
+  radm.show = lerp(radm.show, tgt ? 1 : 0, 1 - Math.exp(-dt * 4));
+  const band = td < 3.2 ? 'AT YOUR FEET' : td < 15 ? 'CLOSE' : td < 40 ? 'NEAR' : `~${Math.round(td / 10) * 10} m`;
+  $('raddir').textContent = !tgt ? (n ? 'NO SOURCE IN RANGE — HEAD FOR THE WRECK' : 'ALL KEY SOURCES TAGGED') : td < 3.2 ? '■ SOURCE AT YOUR FEET — TAG IT' : Math.abs(radm.dir) < 0.14 + RAD_WANDER * td / 100 ? `▲ SOURCE AHEAD · ${band}` : radm.dir > 0 ? `◀ STRONGER LEFT · ${band}` : `STRONGER RIGHT ▶ · ${band}`;
+  $('radsrc').textContent = n ? `${n} HOT SOURCE${n > 1 ? 'S' : ''} UNTAGGED` : 'NO UNTAGGED SOURCES';
+  radDial(k, tgt ? radm.dir : null, td);
+}
+// the tracker dial: a bearing ring with the wedge pointing at the source (up = where you face), tightening and brightening as you close in
+function radDial(k, dir, d) {
+  const c = $('raddial'), g = c.getContext('2d'), W = c.width, cx = W / 2, R = W * 0.42, t = G.t; g.clearRect(0, 0, W, W);
+  g.strokeStyle = 'rgba(232,226,207,0.25)'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cx, R, 0, TAU); g.stroke();
+  for (let i = 0; i < 24; i++) { const a = i / 24 * TAU, l = i % 6 ? 6 : 12; g.beginPath(); g.moveTo(cx + Math.sin(a) * R, cx - Math.cos(a) * R); g.lineTo(cx + Math.sin(a) * (R - l), cx - Math.cos(a) * (R - l)); g.stroke(); }
+  g.fillStyle = 'rgba(232,226,207,0.55)'; g.beginPath(); g.moveTo(cx, cx - R - 10); g.lineTo(cx - 6, cx - R - 2); g.lineTo(cx + 6, cx - R - 2); g.fill();
+  const col = k > 0.75 ? [255, 80, 48] : k > 0.4 ? [255, 176, 48] : [88, 255, 144], rgba = a => `rgba(${col[0]},${col[1]},${col[2]},${a})`;
+  if (dir === null) { g.fillStyle = 'rgba(232,226,207,0.35)'; g.font = '22px "Share Tech Mono", monospace'; g.textAlign = 'center'; g.fillText('NO FIX', cx, cx + 8); return; }
+  if (d < 3.2) { const p = (t * 1.5) % 1; g.strokeStyle = rgba(1 - p); g.lineWidth = 4; g.beginPath(); g.arc(cx, cx, R * (0.2 + 0.7 * p), 0, TAU); g.stroke(); g.fillStyle = rgba(0.9); g.beginPath(); g.arc(cx, cx, 10, 0, TAU); g.fill(); return; }
+  const a = -dir, spread = clamp(0.12 + d / 600, 0.12, 0.7), close = clamp(1 - d / 120, 0.15, 1);
+  const gr = g.createRadialGradient(cx, cx, R * 0.15, cx, cx, R); gr.addColorStop(0, rgba(0)); gr.addColorStop(1, rgba(0.25 + 0.45 * close));
+  g.fillStyle = gr; g.beginPath(); g.moveTo(cx, cx); g.arc(cx, cx, R - 2, a - spread - Math.PI / 2, a + spread - Math.PI / 2); g.closePath(); g.fill();
+  g.strokeStyle = rgba(0.95); g.lineWidth = 4; g.beginPath(); g.moveTo(cx + Math.sin(a) * R * 0.25, cx - Math.cos(a) * R * 0.25); g.lineTo(cx + Math.sin(a) * (R - 4), cx - Math.cos(a) * (R - 4)); g.stroke();
+  g.fillStyle = rgba(0.95); g.beginPath(); g.arc(cx + Math.sin(a) * (R - 4), cx - Math.cos(a) * (R - 4), 6 + 3 * Math.sin(t * (4 + 10 * close)), 0, TAU); g.fill();
+  g.fillStyle = 'rgba(232,226,207,0.8)'; g.font = '20px "Share Tech Mono", monospace'; g.textAlign = 'center'; g.fillText(d < 15 ? 'CLOSE' : d < 40 ? 'NEAR' : Math.round(d / 10) * 10 + ' m', cx, cx + 7);
 }
 // ---------- interaction ----------
 function dropCarry(thr) { const d = P.carry; if (!d) return; d.held = false; d.rest = false; d.sleep = 0; camera.getWorldDirection(T1); d.v.copy(P.vel).addScaledVector(T1, thr ? 11 : 1.5); if (thr) d.v.y += 3; d.w.set(rand(-4, 4), rand(-4, 4), rand(-4, 4)); P.carry = null; }
