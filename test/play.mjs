@@ -1,12 +1,15 @@
 // Scripted playthrough of every species, several times each: bring the craft down, walk to the hatch the way a player would,
 // breach, deal with the occupants, tag the tech, extract. Reports anything that would leave a real player stuck.
+// RUNS=n per species (default 3), MAPS=desert,antarctic,jungle,tundra (default desert)
 export default async function (p, errs) {
   const run = (code) => p.evaluate(code).catch(e => { errs.push('EVAL: ' + e.message.slice(0, 900)); return null; });
   const sim = (sec) => run(`(()=>{const {G}=BB;const n=Math.round(${sec}*60);for(let i=0;i<n;i++){G.t+=1/60;G.dt=1/60;BB.step(1/60);}return G.phase})()`);
   await p.waitForTimeout(1000); await run(`BB.debugCmd('ts:0');BB.G.god=true;BB.P.under=false`);
-  const N = +(process.env.RUNS || 3), rows = [];
+  const N = +(process.env.RUNS || 3), rows = [], maps = (process.env.MAPS || 'desert').split(',');
+  for (const m of maps) {
+  if (m !== 'desert') { await run(`BB.deploy('grey','medium','${m}')`); await p.waitForFunction(`BB.G.builtMap==='${m}' && BB.G.started`, null, { timeout: 180000 }).catch(() => errs.push('deploy timeout ' + m)); await p.waitForTimeout(1200); await run(`BB.debugCmd('ts:0');BB.G.god=true;BB.P.under=false`); }
   for (let k = 0; k < N; k++) for (const sp of ['grey', 'reptilian', 'nordic', 'insectoid']) {
-    const r = { sp }; await run(`BB.startMission('${sp}')`); await sim(10 + k * 10);
+    const r = { map: m, sp }; await run(`BB.startMission('${sp}')`); await sim(10 + k * 10);
     await run(`BB.G.craft.gone=false;BB.G.craft.g.visible=true;BB.G.craft.beamT=1;BB.G.craft.dis=100`); for (let i = 0; i < 40; i++) { await sim(2); if (await run(`!!BB.G.wreck`)) break; }
     if (!(await run(`!!BB.G.wreck`))) { r.fail = 'no wreck'; rows.push(r); continue; }
     // walk up to the hatch: stand 1.6 m out from it on the ground, let collisions settle, look at it
@@ -23,6 +26,7 @@ export default async function (p, errs) {
     await sim(1); r.phaseAfterTag = await run(`BB.G.phase`);
     await run(`BB.debugCmd('tp:lz')`); await sim(2); r.end = await run(`BB.G.phase`); await run(`document.getElementById('debrief').style.display='none'`);
     rows.push(r); console.log(JSON.stringify(r));
+  }
   }
   const bad = rows.filter(r => r.end !== 'done' || r.hatchPrompt !== 'Place breaching charge'); console.log('runs', rows.length, 'completed', rows.filter(r => r.end === 'done').length, 'hatch reachable', rows.filter(r => r.hatchPrompt === 'Place breaching charge').length, 'problems', bad.length);
 }
