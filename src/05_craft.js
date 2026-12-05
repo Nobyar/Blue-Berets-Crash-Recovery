@@ -224,6 +224,30 @@ function seamMap() { // hairline seam round the hatch and a short strip of glyph
 }
 let glyphTex = null;
 function glyphMap() { if (glyphTex) return glyphTex; const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(7); g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.fillStyle = '#fff'; g.fillRect(58, 14, 6, 100); for (let k = 0; k < 6; k++) { const y = 20 + k * 17; g.fillRect(r() < 0.5 ? 40 : 66, y, 14 + r() * 8, 4); if (r() < 0.5) g.fillRect(44, y + 7, 6, 3); } glyphTex = new THREE.CanvasTexture(cv); return glyphTex; }
+// the breach hole: an ellipse in the hatch frame (g-local units) with a ragged edge; holeJag gives the edge at an angle, and the
+// same sum of sines is used in the shader that cuts the hull, so the bent plating sits exactly on the torn edge
+const HOLE_RX = 0.6, HOLE_RY = 0.72, holeJag = a => 1 + 0.1 * Math.sin(a * 7 + 1.3) + 0.07 * Math.sin(a * 13 + 0.4) + 0.05 * Math.sin(a * 29 + 2.1);
+function holeCut(m, U) { // cut the breach out of a hull (or decal) material: fragments inside the hole, near the skin, are discarded
+  m.onBeforeCompile = sh => { sh.uniforms.uBreachM = U.m; sh.uniforms.uBreachR = U.r; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBreachW;').replace('#include <project_vertex>', '#include <project_vertex>\nvBreachW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform mat4 uBreachM; uniform vec4 uBreachR; varying vec3 vBreachW;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uBreachR.w > 0.5) { vec3 bq = (uBreachM * vec4(vBreachW, 1.0)).xyz; float ba = atan(bq.y, bq.x); float bj = 1.0 + 0.1 * sin(ba * 7.0 + 1.3) + 0.07 * sin(ba * 13.0 + 0.4) + 0.05 * sin(ba * 29.0 + 2.1); if (abs(bq.z) < uBreachR.z && length(bq.xy / uBreachR.xy) < bj) discard; }'); };
+  m.customProgramCacheKey = () => 'bbhole'; m.needsUpdate = true;
+}
+let blastTex = null;
+function blastMap() { // soot burn round the hole: dense near the edge, streaks thrown outward, ragged at the rim; white = soot
+  if (blastTex) return blastTex; const S = 512, H = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(41); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const gr = g.createRadialGradient(H, H, H * 0.3, H, H, H * 0.78); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.lineCap = 'round'; g.filter = 'blur(3px)'; for (let i = 0; i < 46; i++) { const a = r() * TAU, r0 = H * (0.32 + r() * 0.1), r1 = H * (0.5 + r() * 0.3); g.strokeStyle = `rgba(255,255,255,${0.1 + r() * 0.25})`; g.lineWidth = 4 + r() * 10; g.beginPath(); g.moveTo(H + Math.cos(a) * r0, H + Math.sin(a) * r0); g.lineTo(H + Math.cos(a + (r() - 0.5) * 0.08) * r1, H + Math.sin(a + (r() - 0.5) * 0.08) * r1); g.stroke(); } g.filter = 'none'; // soft blast streaks
+  g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 120; i++) { const a = r() * TAU, d = H * (0.62 + r() * 0.36); g.fillStyle = `rgba(0,0,0,${0.3 + r() * 0.6})`; g.beginPath(); g.arc(H + Math.cos(a) * d, H + Math.sin(a) * d, 3 + r() * 14, 0, TAU); g.fill(); } // ragged outer edge
+  g.globalCompositeOperation = 'source-over'; for (let i = 0; i < 900; i++) { const a = r() * TAU, d = H * Math.sqrt(r()) * 0.85; g.fillStyle = `rgba(255,255,255,${r() * 0.5})`; g.fillRect(H + Math.cos(a) * d, H + Math.sin(a) * d, 1 + r() * 3, 1 + r() * 3); } // spatter
+  blastTex = new THREE.CanvasTexture(cv); return blastTex;
+}
+let heatTex = null;
+function heatMap() { // metal still glowing at the torn edge: white-hot at the rim, through orange to dull red, with hot cracks running out
+  if (heatTex) return heatTex; const S = 256, H = S / 2, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(43); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const gr = g.createRadialGradient(H, H, H * 0.5, H, H, H); gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(0.12, 'rgba(255,150,40,0.95)'); gr.addColorStop(0.35, 'rgba(170,40,8,0.6)'); gr.addColorStop(0.7, 'rgba(60,8,0,0.2)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.strokeStyle = 'rgba(255,110,30,0.45)'; g.filter = 'blur(1px)'; for (let i = 0; i < 10; i++) { let a = r() * TAU, d = H * 0.56; g.lineWidth = 1 + r(); g.beginPath(); g.moveTo(H + Math.cos(a) * d, H + Math.sin(a) * d); for (let k = 0; k < 5; k++) { d += H * (0.02 + r() * 0.04); a += (r() - 0.5) * 0.25; g.lineTo(H + Math.cos(a) * d, H + Math.sin(a) * d); } g.stroke(); }
+  heatTex = new THREE.CanvasTexture(cv); heatTex.colorSpace = THREE.SRGBColorSpace; return heatTex;
+}
 function buildHatch(c, w) {
   const S = c.S, hullMeshes = c.g.userData.hull || [], spot = findHatchSpot(c), pt = spot.p, n = spot.n, hm = spot.m ? spot.m.material : new THREE.MeshStandardMaterial({ color: 0x333333 }), base = spot.base;
   // hatch frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
@@ -233,13 +257,34 @@ function buildHatch(c, w) {
   const glyph = decalMat({ color: 0x111111, emissive: S.light, emissiveIntensity: 0.5, alphaMap: glyphMap() });
   const pc = (geo, m, x, y, z, par = g) => { const ms = new THREE.Mesh(geo, m); ms.position.set(x, y, z); ms.castShadow = true; par.add(ms); return ms; };
   // No doorway: the hull is left as it is. The charge goes straight onto the skin at this spot; all that marks it is a hairline
-  // seam and a few faint glyphs, laid onto the skin as decals. When it blows, what is left is a torn, blackened hole with the plating peeled outward.
+  // seam and a few faint glyphs, laid onto the skin as decals. When it blows, the hole is cut in the skin itself (below).
   const door = new THREE.Group(); g.add(door); const lay = (sx, sy, m, off = 0) => { const d = hullDecal(hullMeshes, off ? pt.clone().addScaledVector(xa, off * sc) : pt, q, sx * sc, sy * sc, 0.9, m); door.attach(d); return d; };
   lay(1.5, 1.8, decalMat({ color: 0x050505, alphaMap: seamMap(), opacity: 0.85 })); lay(0.42, 0.5, glyph, 0.95);
-  const breach = new THREE.Group(); breach.visible = false; g.add(breach); { const rr = mulberry(31), shp = new THREE.Shape(), N2 = 22, rad = k => (0.62 + 0.16 * rr()) * (k % 2 ? 0.86 : 1.06);
-    for (let k = 0; k < N2; k++) { const a = k / N2 * TAU, r0 = rad(k); k ? shp.lineTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2) : shp.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 1.2); } pc(new THREE.ShapeGeometry(shp), inner, 0, 0, 0.012, breach);
-    const sc2 = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.5, 28), new THREE.MeshBasicMaterial({ map: scorchMap(), color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false })); sc2.position.z = 0.008; sc2.scale.y = 1.15; breach.add(sc2);
-    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + rr() * 0.4, pet = pc(new THREE.ConeGeometry(0.16 + rr() * 0.1, 0.4 + rr() * 0.3, 3).scale(1, 1, 0.12), skin, Math.cos(a) * 0.72, Math.sin(a) * 0.86, 0.08, breach); pet.rotation.z = a - Math.PI / 2; pet.rotateX(-0.7 - rr() * 0.6); } }
+  // The breach, built now and shown when the charge blows: a real hole cut through the hull's own skin (a discard in the hull
+  // shader, so it follows the curve), a dark cavity behind it with framing and cut cabling, plating bent in by the blast, a soot
+  // burn and a cooling heat ring laid onto the skin as decals.
+  const breach = new THREE.Group(); breach.visible = false; g.add(breach); g.updateMatrixWorld(true);
+  const HU = { m: { value: new THREE.Matrix4().copy(g.matrixWorld).invert() }, r: { value: new THREE.Vector4(HOLE_RX, HOLE_RY, 0.5, 0) } };
+  _ray.set(T1.copy(pt).addScaledVector(n, -0.02), T2.copy(n).negate()); _ray.far = 3; const th = _ray.intersectObjects(hullMeshes, false), thick = th.length ? th[0].distance : 1.5, depth = clamp(thick * 0.85, 0.22, 1.5) / sc; // how deep the hull goes behind the hole
+  HU.r.value.z = Math.min(0.6, thick * 0.6) / sc; for (const m of hullMeshes) holeCut(m.material, HU);
+  const cav = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 12, 0, TAU, 0, Math.PI / 2).rotateX(-Math.PI / 2), inner); cav.material.side = THREE.BackSide; cav.scale.set(HOLE_RX * 1.35, HOLE_RY * 1.35, depth); breach.add(cav);
+  { const rr = mulberry(57), fm = new THREE.MeshStandardMaterial({ color: 0x0d0e10, metalness: 0.8, roughness: 0.45 }), lit = new THREE.MeshStandardMaterial({ color: 0x080808, emissive: S.light, emissiveIntensity: 1.2 }), z0 = -Math.min(0.32, depth * 0.45);
+    for (const y of [-0.3, 0.22]) pc(RB(HOLE_RX * 2.2, 0.07, 0.07, 0.02), fm, 0, y, z0, breach).rotation.z = rr() * 0.3 - 0.15;     // internal frame members across the opening
+    pc(RB(0.07, HOLE_RY * 2.1, 0.06, 0.02), fm, 0.18, 0, z0 - 0.06, breach); pc(RB(0.24, 0.1, 0.02, 0.01), lit, -0.3, -0.12, Math.max(-depth * 0.85, z0 - 0.25), breach); // a panel still lit at the back
+    for (let k = 0; k < 3; k++) { const x = -0.35 + k * 0.3 + rr() * 0.1, pts = []; for (let t = 0; t <= 6; t++) { const u = t / 6; pts.push(v3(x + Math.sin(u * 3 + k) * 0.06, 0.5 - u * (0.55 + rr() * 0.1) - u * u * 0.2, z0 + 0.08 + Math.sin(u * 2) * 0.12)); }
+      pc(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.014 + rr() * 0.01, 5), mat(k === 1 ? 0x5a1d12 : 0x16181a, { roughness: 0.6 }), 0, 0, 0, breach); }                  // cut cabling hanging into the opening
+    const petal = (L, W, bend, seed) => { const r = mulberry(seed), geo = new THREE.PlaneGeometry(1, 1, 2, 5), pa = geo.attributes.position; for (let i = 0; i < pa.count; i++) { const u = pa.getY(i) + 0.5, x = pa.getX(i), a = bend * u, cr = (r() - 0.5) * 0.04;
+        pa.setXYZ(i, x * W * (1 - 0.78 * u) * (0.9 + 0.2 * r()), L * Math.sin(a) / bend, L * (1 - Math.cos(a)) / bend + cr); } geo.computeVertexNormals(); return geo; }; // a torn plate curling away from its root
+    const q0 = new THREE.Quaternion(), gq = g.getWorldQuaternion(new THREE.Quaternion()).invert(), hn = new THREE.Vector3();
+    for (let k = 0; k < 13; k++) { const a = k / 13 * TAU + rr() * 0.3, rj = holeJag(a), rim = v3(Math.cos(a) * HOLE_RX * rj, Math.sin(a) * HOLE_RY * rj, 0), rw = g.localToWorld(rim.clone());
+      _ray.set(T1.copy(rw).addScaledVector(n, 0.5), T2.copy(n).negate()); _ray.far = 1.1; const h = _ray.intersectObjects(hullMeshes, false)[0]; if (!h || !h.face) continue; hullNormal(h, T2, hn);
+      const inw = T3.subVectors(pt, rw); inw.addScaledVector(hn, -inw.dot(hn)).normalize(); const xs = T4.crossVectors(inw, hn); q0.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xs, inw, hn)).premultiply(gq); // local +Y toward the hole centre, +Z out of the skin
+      const inward = k % 3 !== 2, pm = pc(petal(inward ? 0.3 + rr() * 0.25 : 0.12 + rr() * 0.1, 0.22 + rr() * 0.16, inward ? -(1.1 + rr() * 0.9) : 0.6 + rr() * 0.5, 100 + k), skin, 0, 0, 0, breach); pm.position.copy(g.worldToLocal(h.point.clone())); pm.quaternion.copy(q0);
+      if (!inward) pm.rotateZ(Math.PI);                                                                                                                                           // short lips curling back out over the rim
+    }
+    const burn = decalMat({ color: 0x0a0908, alphaMap: blastMap(), opacity: 0.95, roughness: 1 }), heat = new THREE.MeshBasicMaterial({ map: heatMap(), transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, side: THREE.DoubleSide, fog: false });
+    holeCut(burn, HU); holeCut(heat, HU); for (const [sz, m, ro] of [[3.4, burn, 2], [2.1, heat, 3]]) { const d = hullDecal(hullMeshes, pt, q, sz * sc, sz * 1.12 * sc, Math.min(1.2, thick * 1.6 + 0.2), m); d.traverse(o => o.renderOrder = ro); breach.attach(d); } w.heatM = heat; }
+  w.holeU = HU;
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 24 && made < 4; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + 14, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = 30; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(4, 7), size: rand(0.3, 0.55), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
   w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
@@ -255,10 +300,11 @@ function placeCharge(w) {
   radio('lead', 'Charge is on the hatch. Everybody back.', { pri: 3 }); setTimeout(() => { if (G.wreck === w && w.charge) radio('a1', 'Fire in the hole!', { pri: 3 }); }, 2600);
 }
 function updateBreach(w, dt) {
-  const ch = w.charge; if (!ch || ch.done) return; ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
+  const ch = w.charge; if (!ch) return; if (ch.done) { if (w.heatM && w.heatT < 60) { w.heatT += dt; w.heatM.opacity = Math.max(0, 1 - w.heatT / 60) ** 1.6 * (0.9 + 0.1 * Math.sin(G.t * 23) * Math.sin(G.t * 7)); } return; } ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
   if (ch.tick <= 0) { ch.tick = ch.t < 1.5 ? 0.25 : 1; sfxNoise(0.012, 2400, 0.05, 'bandpass', 0, 3); }                                      // a dry tick from the timer, no tone
   if (ch.t > 0) return; ch.done = true; const p = w.hatchP, n = w.hatchN, dist = p.distanceTo(P.pos), c = G.craft;
-  w.hatchDoor.visible = false; if (w.hatchBreach) w.hatchBreach.visible = true; w.hatch = true;
+  w.hatchDoor.visible = false; if (w.hatchBreach) w.hatchBreach.visible = true; w.hatch = true; if (w.holeU) { w.hatchG.updateMatrixWorld(true); w.holeU.m.value.copy(w.hatchG.matrixWorld).invert(); w.holeU.r.value.w = 1; } w.heatT = 0; // the hole opens in the hull itself
+  addEmitter({ type: 'smoke', pos: p.clone(), rate: 1.6, size: 0.45, t: 70, long: 0.6, rise: 0.6 }); addEmitter({ type: 'embers', pos: p.clone(), rate: 4, size: 0.35, t: 25, col: [1, 0.45, 0.1] }); addEmitter({ type: 'spark', pos: p.clone(), rate: 0.5, t: 30, col: [1, 0.8, 0.45] }); // smoulder, embers, and wiring that still shorts
   fxFlash(p, 0xffd9a0, 5e5, 0.3, 500); fxSparks(p, 70, 24, [1, 0.8, 0.5], 1.4); fxDust(p, 34, 1.5, 12, 7, undefined, 0.7, 5); addEmitter({ type: 'smoke', pos: p.clone(), rate: 9, size: 1.6, t: 5, long: 1 });
   for (let i = 0; i < 26; i++) PA.emit(p.x, p.y, p.z, n.x * rand(4, 16) + rand(-5, 5), rand(1, 9), n.z * rand(4, 16) + rand(-5, 5), rand(0.5, 1.3), 0.35, 0.05, 1.6, 1.1, 0.5, 1, 0.4, 9.8);
   sfxBoom(dist, 1.25); shakeAt(p, 3.5); for (let i = 0; i < 7; i++) makeDebris(w.species, p, v3(n.x * rand(4, 9) + rand(-3, 3), rand(3, 7), n.z * rand(4, 9) + rand(-3, 3)), rand(0.15, 0.35));
@@ -332,7 +378,7 @@ function updateCraft(dt) {
     const cool = Math.max(0.04, 1 - w.t / 150); for (let i = 0; i < w.decals.length; i++) w.decals[i].material.emissiveIntensity = cool * (0.32 + Math.sin(G.t * 2 + i * 1.7) * 0.1);
     const nd = w.pos.distanceTo(P.pos); if (nd < 140 && Math.random() < dt * 22) PS.emit(camera.position.x + rand(-18, 18), camera.position.y + rand(2, 9), camera.position.z + rand(-18, 18), env.windDir.x * 1.5, -rand(0.4, 1.2), env.windDir.z * 1.5, rand(4, 8), 0.07, 0.05, 0.25, 0.24, 0.23, 0.8, 0.2, 0);
   }
-  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.35 + 0.08 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
+  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
 }
 // ---------- UFO-downing weapons ----------
 // DEW-7 lock: base half-angle of the aim cone (radians, before the craft's own size and the disruption bonus are added),
