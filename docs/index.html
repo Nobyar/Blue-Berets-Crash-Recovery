@@ -1502,7 +1502,7 @@ function initAudio() {
   const comp = c.createDynamicsCompressor(); AU.muffle.connect(comp); comp.connect(AU.master); AU.master.connect(c.destination); AU.out = AU.muffle;
   const len = c.sampleRate * 2, nb = c.createBuffer(1, len, c.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; AU.noise = nb;
   const loopNoise = (type, f, q) => { const s = c.createBufferSource(); s.buffer = nb; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(AU.out); s.start(); return { f: fl, g }; };
-  AU.wind = loopNoise('bandpass', 380, 0.6); AU.windHi = loopNoise('bandpass', 1900, 1.2); AU.static = loopNoise('highpass', 2500, 0.5); AU.rumble = loopNoise('lowpass', 55, 0.8);
+  AU.wind = loopNoise('bandpass', 380, 0.6); AU.windHi = loopNoise('bandpass', 1900, 1.2); AU.rumble = loopNoise('lowpass', 55, 0.8);
   const osc = (type, f, dest, g0 = 0) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; const g = c.createGain(); g.gain.value = g0; o.connect(g); g.connect(dest || AU.out); o.start(); return { o, g }; };
   AU.osc = osc;
   // ambience beds: all filtered noise, no tonal carriers (the old gated sine "insect" layer read as a beep and is gone)
@@ -1511,7 +1511,6 @@ function initAudio() {
   const bed = (buf, chain) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; let n = s; const fs = chain.map(([type, f, q]) => { const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; n.connect(fl); n = fl; return fl; }); const g = c.createGain(); g.gain.value = 0; n.connect(g); g.connect(AU.amb); s.start(0, Math.random() * buf.duration); return { f: fs[0], g }; };
   AU.fireBed = bed(bb, [['bandpass', 420, 0.5]]); AU.fireBed2 = bed(nb, [['bandpass', 2600, 0.8]]); AU.windLo = bed(bb, [['lowpass', 240, 0.5]]); AU.whistle = bed(nb, [['bandpass', 800, 14]]);
   AU.leaf = bed(nb, [['highpass', 2600, 0.5], ['lowpass', 9000, 0.5]]); AU.rain = bed(nb, [['bandpass', 2600, 0.35]]); AU.rainLo = bed(bb, [['lowpass', 520, 0.6]]);
-  AU.wash = bed(nb, [['bandpass', 5600, 3.5]]); { const l = c.createOscillator(); l.type = 'sine'; l.frequency.value = 41; const lg = c.createGain(); lg.gain.value = 0; l.connect(lg); lg.connect(AU.wash.g.gain); l.start(); AU.washL = lg; }
   // psionic layer
   AU.psiBus = c.createGain(); AU.psiBus.gain.value = 0; const pf = c.createBiquadFilter(); pf.type = 'lowpass'; pf.frequency.value = 300; AU.psiBus.connect(pf); pf.connect(AU.out); AU.psiF = pf; AU.psi1 = osc('sawtooth', 49, AU.psiBus, 0.5); AU.psi2 = osc('sawtooth', 52.3, AU.psiBus, 0.5); AU.psi3 = osc('sine', 911, AU.psiBus, 0.05);
   // music: sparse drone + pulse
@@ -1524,7 +1523,7 @@ function initAudio() {
     const lfo = c.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 3; const ld = c.createGain(); ld.gain.value = 0.2; lfo.connect(ld); ld.connect(am.gain); lfo.start();
     AU.dew = { bus, lfo, lp, src, was: 0 }; } AU.ring = osc('sine', 5200, AU.master, 0);
   AU.craftBus = c.createGain(); AU.craftBus.gain.value = 0; AU.craftPan = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); AU.craftBus.connect(AU.craftPan); AU.craftPan.connect(AU.out); AU.craftV = [];
-  AU.intensity = 0; AU.pulseT = 0; AU.next = { coyote: 20, tick: 1, creak: 5, chitter: 12, amb: 6 }; initSampleAudio();
+  AU.intensity = 0; AU.pulseT = 0; AU.next = { coyote: 20, tick: 1, creak: 5, chitter: 12, amb: 6 }; AU.gust = { v: 0, t: 0, a: 0, r: 1, h: 0, f: 1, next: rand(4, 10) }; initSampleAudio();
 }
 function setCraftVoice(species) {
   if (!AU.on) return; for (const v of AU.craftV) { try { v.o.stop(); } catch (e) { } } AU.craftV = []; if (!species) return;
@@ -1553,30 +1552,31 @@ function sfxNoise(dur, freq, gain, type = 'lowpass', delay = 0, q = 0.7, sweepTo
 function sfxTone(f0, f1, dur, gain, type = 'sine', delay = 0, dest) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), t + Math.min(0.02, dur * 0.2)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); g.connect(dest || AU.out); o.start(t); o.stop(t + dur + 0.05); }
 // slow-attack noise swell for ambience (gusts, thunder, distant ice); sfxNoise has a click-fast attack
 function ambSwell(dur, freq, gain, type = 'lowpass', q = 0.7, sweepTo = 0, attack = 0.3, delay = 0, buf) { if (!AU.on || G.mute) return; const c = AU.ctx, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = buf || AU.noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur); f.Q.value = q; const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(Math.max(gain, 0.0002), t + Math.min(attack, dur * 0.5)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.connect(f); f.connect(g); g.connect(AU.amb || AU.out); s.start(t, Math.random() * s.buffer.duration); s.stop(t + dur + 0.05); }
-// occasional environmental events, one set per map; every one is shaped noise, nothing pitched
+// occasional environmental events, one set per map: rendered wildlife (03y_nature) plus shaped-noise weather and ground sounds
 function ambEvent(kind, w, wet, room) {
-  const r = Math.random(), k = room;
+  const r = Math.random(), k = room, day = env.night < 0.5, dawn = Math.exp(-((G.tod - 6.5) ** 2) / 2) + Math.exp(-((G.tod - 18) ** 2) / 2);
   const thunder = (g) => { ambSwell(rand(3.5, 6), 160, g * k, 'lowpass', 0.6, 45, 0.5, 0, AU.brown); ambSwell(rand(1.2, 2), 320, g * 0.5 * k, 'lowpass', 0.6, 80, 0.15, rand(0.2, 0.7), AU.brown); };
   const rattle = (n, f, g) => { let d = 0; for (let i = 0; i < n; i++) { d += rand(0.025, 0.07); sfxNoise(rand(0.012, 0.03), f * rand(0.8, 1.25), g * rand(0.4, 1) * k, 'bandpass', d, 3); } };
   if (kind === 'desert') {
-    if (r < 0.4) ambSwell(rand(1.2, 2.6), rand(3200, 5200), (0.012 + w * 0.03) * k, 'highpass', 0.5, 0, 0.5);        // grit skittering across hardpan
-    else if (r < 0.75) rattle(6 + (Math.random() * 8 | 0), 3400, 0.018 + w * 0.02);                                       // dry brush rattling
-    else if (env.sand > 0.5) thunder(0.25);                                                                              // dust-storm front rumble
-    else ambSwell(rand(2.5, 4), 420, (0.03 + w * 0.05) * k, 'bandpass', 1.2, 260, 1.1);                                   // long gust moaning over the ridge
+    // no wildlife: only a small wisp of wind now and then, and the front of a dust storm when one is coming
+    if (env.sand > 0.5 && r < 0.2) thunder(0.25); else if (r < 0.7) natClip('wisp', { gain: (0.12 + w * 0.15) * k, dist: rand(5, 30) });
   } else if (kind === 'ice') {
-    if (r < 0.3) { sfxNoise(0.03, 2400, 0.05 * k, 'highpass'); ambSwell(rand(1.4, 2.4), 140, 0.3 * k, 'lowpass', 0.8, 40, 0.02, 0.03, AU.brown); } // ice cracking, then the boom
+    if (r < 0.3) { natClip('icetwang', { gain: 0.3 * k, dist: rand(60, 250) }); }                                    // the ice sheet cracking
     else if (r < 0.7) ambSwell(rand(1.5, 3.5), rand(4200, 6500), (0.012 + w * 0.035) * k, 'highpass', 0.5, 0, 0.7);       // spindrift hissing past
     else ambSwell(rand(3, 5), 520, (0.035 + w * 0.05) * k, 'bandpass', 1.6, 300, 1.4);                                    // katabatic gust
   } else if (kind === 'jungle') {
-    if (r < 0.4) { const n = 3 + (Math.random() * 6 | 0); let d = 0; for (let i = 0; i < n; i++) { d += rand(0.08, 0.5); sfxNoise(0.02, rand(1500, 3200), rand(0.012, 0.03) * k, 'bandpass', d, 5); } } // drips off the canopy
-    else if (r < 0.75) ambSwell(rand(0.8, 2), rand(2200, 4200), (0.02 + w * 0.05) * k, 'highpass', 0.5, 0, 0.3);          // leaves and fronds shifting
-    else if (wet > 0.2 || Math.random() < 0.4) thunder(0.2 + wet * 0.25);                                                 // distant thunder
+    const birds = day ? 0.72 + dawn * 0.15 : 0.12;
+    if (r < birds) { const b = Math.random(); natClip(b < 0.2 ? 'piha' : b < 0.38 ? 'wren' : b < 0.55 ? 'tinamou' : b < 0.7 ? 'trill' : b < 0.86 ? 'parrot' : 'toucan', { gain: rand(0.25, 0.45) * k * (1 - wet * 0.5) }); if (Math.random() < 0.25) natClip(pick(['wren', 'trill']), { gain: rand(0.12, 0.25) * k, delay: rand(1, 4), dist: rand(60, 150) }); }
+    else if (r < birds + 0.1) { const n = 3 + (Math.random() * 6 | 0); let d = 0; for (let i = 0; i < n; i++) { d += rand(0.08, 0.5); sfxNoise(0.02, rand(1500, 3200), rand(0.012, 0.03) * k, 'bandpass', d, 5); } } // drips off the canopy
+    else if (wet > 0.2 || Math.random() < 0.3) thunder(0.2 + wet * 0.25);                                                 // distant thunder
     else rattle(4 + (Math.random() * 5 | 0), 1900, 0.02);                                                                 // something small moving in the litter
   } else {
-    if (r < 0.25) ambSwell(rand(1.6, 2.8), 120, 0.28 * k, 'lowpass', 0.9, 38, 0.03, 0, AU.brown);                        // lake ice settling
-    else if (r < 0.65) ambSwell(rand(1.5, 3), rand(3800, 6000), (0.01 + w * 0.035) * k, 'highpass', 0.5, 0, 0.6);         // blown snow
-    else if (r < 0.85) rattle(5 + (Math.random() * 6 | 0), 2600, 0.014 + w * 0.02);                                       // larch branches ticking together
-    else ambSwell(rand(3, 5), 460, (0.03 + w * 0.05) * k, 'bandpass', 1.4, 280, 1.3);                                     // long gust through the trees
+    if (day && r < 0.22) natClip('raven', { gain: rand(0.25, 0.4) * k, dist: rand(40, 160) });                         // ravens
+    else if (day && r < 0.4) natClip('twitter', { gain: rand(0.15, 0.25) * k, dist: rand(15, 60) });                   // redpolls in the larches
+    else if (!day && r < 0.06 && env.sand < 0.5) natClip('wolf', { gain: 0.3 * k, dist: rand(300, 700) });             // a wolf, far off
+    else if (r < 0.55) natClip('icetwang', { gain: 0.22 * k, dist: rand(80, 300) });                                    // lake ice settling
+    else if (r < 0.75) ambSwell(rand(1.5, 3), rand(3800, 6000), (0.01 + w * 0.035) * k, 'highpass', 0.5, 0, 0.6);       // blown snow
+    else rattle(5 + (Math.random() * 6 | 0), 2600, 0.014 + w * 0.02);                                                   // larch branches ticking together
   }
 }
 // fire crackle and pop: filtered noise bursts at the fire, heard by distance. Small crackles most of the time, a deeper pop now and then.
@@ -1677,25 +1677,34 @@ function say(text, role = 'lead', whisper = false) {
     speechSynthesis.speak(u);
   } catch (e) { }
 }
+// gusts per map: seconds between gusts [min, max] in calm weather, and peak strength (0..1, same scale as the old steady wind)
+// seconds between ambience events, on average, per map (desert stays mostly quiet; the jungle is busy)
+const AMBGAP = { desert: 22, ice: 14, tundra: 11, jungle: 3.5 };
+const GUSTS = { desert: { gap: [16, 40], amp: 0.28 }, ice: { gap: [7, 18], amp: 0.75 }, tundra: { gap: [10, 26], amp: 0.5 }, jungle: { gap: [30, 70], amp: 0.15 } };
 function updateAudio(dt, st) {
   if (!AU.on) return; AU.zone = st.zone; const c = AU.ctx, t = c.currentTime, set = (p, v, k = 0.15) => p.setTargetAtTime(v, t, k);
   AU.duck = lerp(AU.duck, t < AU.voUntil ? 1 : 0, t < AU.voUntil ? 0.3 : 0.08); const dk = 1 - 0.5 * AU.duck; set(AU.sfx.gain, 1 - 0.28 * AU.duck, 0.05);
   const zg = st.zone === 'canyon' ? [0.05, 0.6, 0] : st.zone === 'room' ? [0, 0, 0.55] : [0.2, 0, 0]; set(AU.rev.open.gain, zg[0], 0.3); set(AU.rev.canyon.gain, zg[1], 0.3); set(AU.rev.room.gain, zg[2], 0.2);
   const hush = (1 - env.hush) * dk, A = MAP.au, room = st.zone === 'room' ? 0.4 : 1, quiet = (1 - env.hush * 0.75) * dk * room;
-  const gust = clamp(0.62 + 0.25 * Math.sin(G.t * 0.23 + 1) + 0.18 * Math.sin(G.t * 0.61) + 0.12 * Math.sin(G.t * 1.7 + 2) + 0.1 * Math.sin(G.t * 0.071), 0.15, 1.3);
-  const spd = P.veh ? P.veh.vel.length() : 0, rush = clamp(spd / 28, 0, 1), W = clamp(A.wind * (1 - env.hush * 0.8) + env.wind, 0, 1.3);
-  set(AU.windLo.g.gain, (W * 0.5 * (0.45 + 0.55 * gust) + rush * 0.35) * quiet, 0.4); set(AU.windLo.f.frequency, 170 + 160 * W * gust + rush * 160, 0.4);
-  set(AU.wind.g.gain, (0.02 + W * 0.3 * gust + rush * 0.16) * quiet, 0.3); set(AU.wind.f.frequency, 240 + W * 420 * gust + rush * 240, 0.3);
-  set(AU.windHi.g.gain, (env.sand * 0.12 * gust + W * 0.03 * gust) * (A.rain ? 0.3 : 1) * quiet, 0.3);
-  const wh = clamp(W * gust - 0.5, 0, 1); set(AU.whistle.g.gain, wh * wh * 0.5 * quiet, 0.5); set(AU.whistle.f.frequency, 560 + 520 * gust + 70 * Math.sin(G.t * 2.3), 0.4);
-  set(AU.leaf.g.gain, A.leaf * (0.004 + 0.07 * W * gust * gust) * rand(0.55, 1) * (1 - env.sand * 0.4) * quiet, 0.06);
+  // Wind comes in gusts, not as a bed: between gusts the air is still. Each map sets how often and how hard (desert: rare soft
+  // wisps; ice: frequent strong gusts; jungle: the canopy keeps almost all of it out). Only the "wind" and "storm" weathers add a
+  // steady blow on top, scaled by how hard it is blowing.
+  const GU = GUSTS[A.kind] || GUSTS.desert, U = AU.gust; U.next -= dt;
+  if (U.next < 0 && U.t <= 0) { U.a = GU.amp * rand(0.45, 1) * (1 - env.hush * 0.6); U.r = rand(0.8, 2.2); U.h = rand(0.3, 1.8); U.f = rand(2, 4.5); U.t = U.r + U.h + U.f; U.next = rand(GU.gap[0], GU.gap[1]) / (0.6 + env.wind * 0.8); }
+  if (U.t > 0) { U.t -= dt; const e = U.r + U.h + U.f - U.t, x = e < U.r ? e / U.r : e < U.r + U.h ? 1 : clamp(U.t / U.f, 0, 1); U.v = U.a * x * x * (3 - 2 * x); } else U.v = 0;
+  const storm = clamp((env.wind - 0.3) / 0.7, 0, 1), gust = 0.75 + 0.15 * Math.sin(G.t * 0.61) + 0.1 * Math.sin(G.t * 1.7 + 2);
+  const spd = P.veh ? P.veh.vel.length() : 0, rush = clamp(spd / 28, 0, 1), W = clamp(storm * (0.4 + A.wind) * gust + U.v, 0, 1.3);
+  set(AU.windLo.g.gain, (W * 0.5 + rush * 0.35) * quiet, 0.4); set(AU.windLo.f.frequency, 170 + 160 * W + rush * 160, 0.4);
+  set(AU.wind.g.gain, (W * 0.3 + rush * 0.16) * quiet, 0.3); set(AU.wind.f.frequency, 240 + W * 420 + rush * 240, 0.3);
+  set(AU.windHi.g.gain, (env.sand * 0.12 * storm + W * 0.03) * (A.rain ? 0.3 : 1) * quiet, 0.3);
+  const wh = clamp(W - 0.5, 0, 1); set(AU.whistle.g.gain, wh * wh * 0.5 * quiet, 0.5); set(AU.whistle.f.frequency, 560 + 520 * W + 70 * Math.sin(G.t * 2.3), 0.4);
+  set(AU.leaf.g.gain, A.leaf * 0.07 * W * W * rand(0.55, 1) * (1 - env.sand * 0.4) * quiet, 0.06);
   const wet = A.rain * env.sand; set(AU.rain.g.gain, wet * 0.2 * quiet * (P.veh ? 0.6 : 1), 0.5); set(AU.rainLo.g.gain, wet * wet * 0.5 * quiet, 0.5);
-  const wash = A.wash * (0.5 + 0.5 * env.night) * (1 - wet * 0.7) * (0.7 + 0.3 * Math.sin(G.t * 0.11)) * hush * room; set(AU.wash.g.gain, 0.011 * wash, 0.6); set(AU.washL.gain, 0.006 * wash, 0.6);
-  set(AU.static.g.gain, st.static * 0.05 + env.hush * 0.012 + VO.on * 0.028, 0.03); set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
-  AU.next.coyote -= dt; if (AU.next.coyote < 0) { AU.next.coyote = rand(18, 50); if (A.howl && env.night > 0.6 && hush > 0.6 && env.sand < 0.5) { const f = rand(480, 620) * A.howl; sfxTone(f, f * 1.7, 0.9, 0.03, 'sine'); sfxTone(f * 1.7, f * 1.2, 1.8, 0.035, 'sine', 0.85); if (Math.random() < 0.5) sfxTone(f * 1.3, f * 1.9, 1.3, 0.02, 'sine', 1.6); } }
-  AU.next.tick -= dt; if (AU.next.tick < 0) { AU.next.tick = rand(0.4, 3); if (A.ticks && env.day > 0.8 && env.elev > 0.4 && hush > 0.5) sfxNoise(0.015, 5000, 0.03, 'highpass'); }
+  set(AU.rumble.g.gain, st.infra * 0.9 + st.quake * 0.8);
+  natureTick(dt, A.kind, hush, wet, room);
+  campTick(dt, hush);
   { let near = 0; for (const e of emitters) if (e.type === 'fire' && e.pos) near += (e.size || 1) / (1 + e.pos.distanceToSquared(camera.position) / 60); if (!AU.fireBed) return; const fb = clamp(near * 0.12, 0, 0.35); set(AU.fireBed.g.gain, fb * (0.8 + 0.2 * Math.sin(G.t * 7.3) * Math.sin(G.t * 3.1)), 0.15); set(AU.fireBed2.g.gain, fb * 0.25 * (0.6 + 0.4 * Math.sin(G.t * 11)), 0.1); } // the low roar and hiss of the nearest fires
-  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = rand(5, 14) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W * gust, wet, room); }
+  AU.next.amb -= dt; if (AU.next.amb < 0) { AU.next.amb = (AMBGAP[A.kind] || 10) * rand(0.5, 1.5) / (0.6 + W * 0.5); if (hush > 0.4) ambEvent(A.kind, W, wet, room); }
   // wreck presence
   const near = st.wreckNear; set(AU.wreckHum.g.gain, near * near * 0.16 * st.wreckAlive); set(AU.wreckHum.o.frequency, 58 + near * 14 + st.powerUp * 60); set(AU.wreckHum2.g.gain, near * 0.05 * st.wreckAlive * (0.5 + 0.5 * Math.sin(G.t * 0.9)));
   if (near > 0.15 && st.wreckAlive) { AU.next.creak -= dt; if (AU.next.creak < 0) { AU.next.creak = rand(3, 9); sfxCreak(); if (Math.random() < 0.5) sfxNoise(1.8, 300, 0.05 * near, 'bandpass', 0.3, 2); } if (st.horror) { AU.next.chitter -= dt; if (AU.next.chitter < 0) { AU.next.chitter = rand(9, 24); Math.random() < 0.6 ? sfxChitter(0.1 + near * 0.15) : sfxTone(700, 240, 0.5, 0.05, 'sine', 0); } } }
@@ -1711,6 +1720,182 @@ function updateAudio(dt, st) {
   // concussion: ringing + muffled world
   earRing = Math.max(0, earRing - dt * 0.14); set(AU.ring.g.gain, earRing * 0.05); set(AU.muffle.frequency, earRing > 0.02 ? lerp(20000, 280, clamp(earRing * 1.3, 0, 1)) : (st.hold ? 500 : 20000), 0.1);
   set(AU.master.gain, G.paused ? 0.0001 : G.settings.vol * (st.silence ? 0.02 : 1), 0.08);
+}
+
+// ===== base camp: the team and the FOB getting on with things while you are close by =====
+// Within earshot of the FOB (and while nothing is going on) you hear the team talking among themselves in their own voices (not
+// over the radio), people working through kit (crates, ammo cans, velcro, zips, a tent stake going in, a toolbox, magazines and
+// charging handles from the weapon samples) and the vehicles (doors, a tailgate, an engine run up for a few seconds). Everything
+// is placed in the world at the teammate or vehicle doing it, so it pans and fades as you move. The talk is pre-recorded with the
+// team's Kokoro voices (tools/gen_camp.py, clips camp_<role>_<hash> in voices.json); with no clip it is simply skipped.
+const CAMP = { range: 75, gap: [7, 16], next: 6, gain: 1, busy: 0 };
+// short exchanges: [role, line] in order; a few are one person talking to nobody in particular
+const CAMP_LINES = [
+  [['tech', 'Who moved my crate? It was right here.'], ['a1', 'It walked off. Probably alien.']],
+  [['lead', 'Check your straps. Nothing rattles on the way out.']],
+  [['a2', 'Anyone seen the spare batteries for the thermals?'], ['weapons', 'Green box, second truck.']],
+  [['weapons', 'Charges are in the back. Nobody sits on them.']],
+  [['a1', 'The coffee is still hot, if you can call it coffee.']],
+  [['a3', 'Glass is clean. Zeroed it this morning.']],
+  [['tech', 'Hand me the torque wrench, would you?'], ['a2', 'Which one?'], ['tech', 'The big one.']],
+  [['lead', 'Radio check. Bravo, how copy?'], ['a3', 'Five by five.']],
+  [['a2', 'I hate the waiting. The waiting is the worst part.'], ['a1', 'No. The part after the waiting is the worst part.']],
+  [['weapons', 'Who signed out the last frag? Somebody sign for it.']],
+  [['tech', 'If it\'s still in one piece, I want the whole panel. Not bits.']],
+  [['a1', 'Tell me again why we drive toward the glowing thing.'], ['lead', 'Because they pay us to.']],
+  [['lead', 'Five minutes. Water, ammo, then mount up.']],
+  [['a3', 'Wind\'s picking up out there.'], ['a2', 'Great. Grit in everything again.']],
+  [['viewer', 'I need it quiet in here for a while. Please.']],
+];
+const campLog = k => { AU.campN = (AU.campN || 0) + 1; (AU.campLog ||= {})[k] = (AU.campLog[k] || 0) + 1; };
+const campKey = (role, text) => 'camp_' + role + '_' + vhash(text);
+// ---- rendered kit and vehicle sounds ----
+const CAMPFILL = {
+  crate(d, sr) { rbTone(d, sr, 0, 0.12, 140, 90, 0.8, 0.002); rbGrain(d, sr, 0, 0.03, 600, 1, 0.6, 'lp'); rbGrain(d, sr, 0.001, 0.004, 1800, 2, 0.4); const t = rand(0.25, 0.5); rbTone(d, sr, t, 0.05, 2900, 2850, 0.25, 0.0005); rbGrain(d, sr, t, 0.002, 3500, 3, 0.4); rbNorm(d, 0.9); }, // lid down, then the latch
+  ammocan(d, sr) { for (const [t, a] of [[0, 1], [rand(0.3, 0.45), 0.7]]) { rbTone(d, sr, t, 0.2, rand(780, 900), 760, 0.3 * a, 0.0005); rbTone(d, sr, t, 0.15, rand(1900, 2300), 1800, 0.2 * a, 0.0005); rbGrain(d, sr, t, 0.003, 2500, 1.5, 0.8 * a); rbTone(d, sr, t, 0.06, 160, 120, 0.4 * a); } rbNorm(d, 0.9); },
+  velcro(d, sr) { const len = rand(0.25, 0.45); for (let k = 0; k < len * 900; k++) rbGrain(d, sr, 0.02 + k / 900 * rand(0.9, 1.1), 0.0012, rand(1500, 5000), 1, rand(0.2, 1)); rbNorm(d, 0.85); },
+  zip(d, sr) { const len = rand(0.35, 0.6), r0 = rand(60, 90), r1 = r0 * rand(1.3, 2); let t = 0.02; while (t < len) { const x = t / len; rbGrain(d, sr, t, 0.0015, rand(2500, 4500), 2, 0.7); t += 1 / (r0 + (r1 - r0) * x); } rbNorm(d, 0.85); },
+  stake(d, sr) { const n = 3 + (Math.random() * 3 | 0), f = rand(1800, 2400); for (let k = 0; k < n; k++) { const t = 0.05 + k * rand(0.42, 0.55); rbGrain(d, sr, t, 0.002, f * 1.4, 1, 0.9); rbTone(d, sr, t, 0.12, f, f * 0.99, 0.35, 0.0003); rbTone(d, sr, t, 0.08, f * 2.7, f * 2.68, 0.12, 0.0003); rbTone(d, sr, t, 0.05, 120, 90, 0.5); } rbNorm(d, 0.9); },
+  toolbox(d, sr) { const n = 6 + (Math.random() * 8 | 0); for (let k = 0; k < n; k++) { const t = rand(0.02, 1.1), f = rand(1500, 5500); rbTone(d, sr, t, rand(0.03, 0.1), f, f * 0.995, rand(0.1, 0.35), 0.0004); rbGrain(d, sr, t, 0.002, f * 0.8, 2, rand(0.2, 0.6)); } rbGrain(d, sr, 0, 0.6, 900, 0.8, 0.04); rbNorm(d, 0.85); },
+  door(d, sr) { rbGrain(d, sr, 0, 0.004, 2400, 2, 0.5); rbTone(d, sr, 0.004, 0.18, 95, 60, 1, 0.002); rbGrain(d, sr, 0.004, 0.06, 500, 1, 0.6, 'lp'); rbTone(d, sr, 0.006, 0.12, 1250, 1200, 0.12, 0.0005); rbGrain(d, sr, 0.03, 0.003, 3200, 3, 0.3); rbNorm(d, 0.9); },
+  tailgate(d, sr) { rbGrain(d, sr, 0, 0.25, 1800, 4, 0.08); rbTone(d, sr, 0.28, 0.25, 110, 70, 1, 0.002); rbTone(d, sr, 0.28, 0.2, 640, 600, 0.25, 0.0005); rbTone(d, sr, 0.28, 0.15, 1450, 1400, 0.15, 0.0005); rbGrain(d, sr, 0.28, 0.05, 400, 1, 0.5, 'lp'); for (let k = 0; k < 5; k++) rbGrain(d, sr, 0.3 + k * rand(0.03, 0.06), 0.002, rand(2000, 4000), 3, 0.15); rbNorm(d, 0.9); },
+};
+const CAMPLEN = { crate: 0.7, ammocan: 0.8, velcro: 0.55, zip: 0.7, stake: 2.8, toolbox: 1.4, door: 0.4, tailgate: 0.8 };
+// where a sound at world point p sits for the listener: level, pan and air loss
+function campPlace(p, near = 6) { const cam = camera.position, dx = p.x - cam.x, dz = p.z - cam.z, d = Math.hypot(dx, dz) + 0.5, pan = (dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw)) / d; return { d, a: 1 / (1 + d / near), pan: clamp(pan * 0.85, -0.85, 0.85), lp: 1800 + 14000 * Math.exp(-d / 18), delay: d / 343 }; }
+function campClip(kind, p, gain) { const L = campPlace(p); return rbPlay('camp_' + kind, rbTakes('camp_' + kind, 3, CAMPLEN[kind], ([d], sr) => CAMPFILL[kind](d, sr)), { gain: gain * L.a * CAMP.gain, rate: rand(0.95, 1.05), pan: L.pan, lp: L.lp, delay: L.delay, dest: AU.sfx }); }
+function campVoice(role, text, p, at) { const k = campKey(role, text); if (!PACK.raw[k] && !PACK.buf[k]) return 0; const L = campPlace(p, 5);
+  getClip(k).then(b => { if (!b || G.mute) return; const c = AU.ctx, s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(); s.buffer = b; f.type = 'lowpass'; f.frequency.value = L.lp; g.gain.value = 0.9 * L.a * CAMP.gain; s.connect(f); f.connect(g); let n = g; if (c.createStereoPanner) { const pn = c.createStereoPanner(); pn.pan.value = L.pan; g.connect(pn); n = pn; } n.connect(AU.sfx); s.start(Math.max(c.currentTime, at)); });
+  return PACK.dur[k] || 2; }
+function campTick(dt, hush) {
+  if (!AU.on || G.mute || !LM.fob || !G.team) return; CAMP.next -= dt; CAMP.busy -= dt; const F = LM.fob, cam = camera.position;
+  if (CAMP.next > 0 || CAMP.busy > 0) return; CAMP.next = rand(CAMP.gap[0], CAMP.gap[1]);
+  if (Math.hypot(cam.x - F.x, cam.z - F.z) > CAMP.range || env.hush > 0.4 || G.stress > 0 || (P.veh && P.veh.vel.length() > 4)) return;
+  const here = G.team.filter(c => c.state === 'alive' && !c.hidden && !c.riding && Math.hypot(c.pos.x - F.x, c.pos.z - F.z) < 60 && c.pos.distanceTo(cam) < 45);
+  const r = Math.random(), voices = PACK.voices && G.settings.voices !== false;
+  if (r < 0.45 && voices && here.length && AU.ctx.currentTime > AU.voUntil) {                                 // the team talking among themselves
+    const ok = CAMP_LINES.filter(ex => ex.every(([role, t]) => here.some(c => c.role === role) && (PACK.raw[campKey(role, t)] || PACK.buf[campKey(role, t)])));
+    if (ok.length) { const ex = pick(ok); let at = AU.ctx.currentTime + 0.2; for (const [role, t] of ex) { const c = here.find(h => h.role === role), dur = campVoice(role, t, v3(c.pos.x, c.pos.y + 1.6, c.pos.z), at); at += dur + rand(0.35, 0.9); } CAMP.busy = at - AU.ctx.currentTime + 2; campLog('talk'); return; }
+  }
+  const vs = (G.vehicles || []).filter(v => v !== P.veh && v.vel.length() < 0.5 && v.pos.distanceTo(cam) < 50);
+  if (r < 0.7 && here.length) {                                          // somebody working through kit
+    const c = pick(here), p = v3(c.pos.x + rand(-0.6, 0.6), c.pos.y + 0.9, c.pos.z + rand(-0.6, 0.6)), k = pick(['crate', 'ammocan', 'velcro', 'zip', 'stake', 'toolbox', 'gun', 'gun']);
+    if (k === 'gun') { if (useSamples()) { const L = campPlace(p); const key = pick(['charge', 'magin', 'magout']); playClip(key, { gain: 0.5 * L.a, lp: L.lp, delay: L.delay, rate: rand(0.95, 1.05) }); if (key === 'magout') playClip('magin', { gain: 0.5 * L.a, lp: L.lp, delay: L.delay + rand(0.6, 1.2) }); } else campClip('velcro', p, 0.5); }
+    else campClip(k, p, k === 'stake' ? 0.55 : 0.7); campLog(k); return;
+  }
+  if (vs.length) {                                                       // the vehicles: doors, a tailgate, an engine run up
+    const v = pick(vs), p = v3(v.pos.x, v.pos.y + 0.8, v.pos.z), q = Math.random();
+    if (q < 0.45) { campClip('door', p, 0.8); if (Math.random() < 0.5) setTimeout(() => campClip('door', p, 0.6), rand(1200, 3500)); }
+    else if (q < 0.75) campClip('tailgate', p, 0.7);
+    else if (useSamples() && PACK.buf.dsl) { const L = campPlace(p, 10), c = AU.ctx, t = c.currentTime + L.delay, s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(), run = rand(4, 9); s.buffer = PACK.buf.dsl; s.loop = true; s.playbackRate.value = rand(0.9, 1); f.type = 'lowpass'; f.frequency.value = Math.min(L.lp, 3000);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5 * L.a, t + 0.4); g.gain.setValueAtTime(0.5 * L.a, t + run); g.gain.exponentialRampToValueAtTime(0.0001, t + run + 1.2); s.connect(f); f.connect(g); g.connect(AU.sfx); s.start(t, Math.random() * 3); s.stop(t + run + 1.3); campClip('door', p, 0.7); }
+    campLog(q < 0.45 ? 'door' : q < 0.75 ? 'tailgate' : 'engine');
+  }
+}
+
+// ===== nature: rendered wildlife and weather one-shots per map (clips built by 03y_render, cached on first use) =====
+// Desert: no wildlife, only soft wisps of wind now and then. Jungle: birds through the day (screaming-piha "wee-woo", tinamou
+// whistles, wren warbles, trills, parrot squawks, toucan croaks), cicada choruses that swell and die away, crickets, katydids
+// and frogs at night. Tundra: ravens, small birds, lake ice twanging, a wolf now and then at night. Antarctic: ice and wind only.
+const NAT = { gain: 1, next: { chorus: 8, night: 4 } }; // gain: master level of all nature clips
+// a tonal note with a pitch contour fn(x) in Hz over x = 0..1, an envelope, and a little second and third harmonic
+function natNote(d, sr, at, len, fn, amp, h2 = 0.12, h3 = 0.04, sh = 0.8) {
+  const i0 = at * sr | 0, n = len * sr | 0; let ph = Math.random() * TAU;
+  for (let i = 0; i < n && i0 + i < d.length; i++) { const x = i / n; ph += TAU * fn(x) / sr; const e = Math.sin(Math.PI * Math.min(1, x * (1 + sh))) ** 0.6 * (x > 0.85 ? (1 - x) / 0.15 : 1); d[i0 + i] += (Math.sin(ph) + h2 * Math.sin(2 * ph) + h3 * Math.sin(3 * ph)) * e * amp; }
+}
+// a buzzy, harsh voice (parrot, raven, toucan): a pulse train at f0 through formant band-passes, with jitter
+function natHarsh(d, sr, at, len, f0fn, formants, amp, jitter = 0.08) {
+  const i0 = at * sr | 0, n = len * sr | 0, bq = formants.map(([f, q]) => rbBiquad('bp', f, q, sr)); let ph = 0, j = 0;
+  for (let i = 0; i < n && i0 + i < d.length; i++) { const x = i / n; j += (Math.random() * 2 - 1) * 0.02 - j * 0.01; ph += f0fn(x) * (1 + jitter * j * 10) / sr; const saw = 2 * (ph % 1) - 1, s = saw + (Math.random() * 2 - 1) * 0.12; let y = 0; for (const b of bq) y += b(s); const e = Math.sin(Math.PI * x) ** 0.5; d[i0 + i] += y * e * amp; }
+}
+const NATFILL = {
+  // soft wisp of wind: band-passed noise whose centre drifts up and back, a slow swell, a trace of grit high up
+  wisp(d, sr) { const n = d.length, lo = rbBiquad('bp', rand(450, 700), 0.9, sr), hi = rbBiquad('bp', rand(1100, 1700), 1.1, sr), peak = rand(0.35, 0.6), lp1 = rbBiquad('lp', 1900, 0.7, sr), lp2 = rbBiquad('lp', 1900, 0.7, sr);
+    for (let i = 0; i < n; i++) { const x = i / n, w = Math.random() * 2 - 1, up = Math.exp(-((x - peak) ** 2) / 0.03); d[i] = lp2(lp1(lo(w) * (1 - 0.6 * up) + hi(w) * up)) * Math.sin(Math.PI * x) ** 1.6; }
+    for (let k = 0; k < 10; k++) rbGrain(d, sr, rand(0.3, 0.7) * n / sr, rand(0.002, 0.005), rand(2500, 4000), 1.5, rand(0.003, 0.01)); rbNorm(d, 0.8); },
+  // screaming piha: a short rising "pee" then the loud "pee-yoo" whip, the call of the Amazon understorey
+  piha(d, sr) { let t = rand(0, 0.1); natNote(d, sr, t, 0.32, x => 1300 + 900 * x, 0.35); t += rand(0.45, 0.6); natNote(d, sr, t, 0.22, x => 1700 + 1200 * Math.sin(Math.PI * Math.min(1, x * 1.6)) - 900 * x, 1, 0.15, 0.05, 0.4); natNote(d, sr, t + 0.2, 0.3, x => 2600 - 1300 * x, 0.8, 0.1); rbNorm(d, 0.9); },
+  // tinamou: two to four long, pure, slightly falling whistles
+  tinamou(d, sr) { const n = 2 + (Math.random() * 3 | 0), f = rand(900, 1300); let t = 0.05; for (let k = 0; k < n; k++) { const ff = f * (1 + k * 0.04); natNote(d, sr, t, rand(0.45, 0.65), x => ff * (1 - 0.06 * x) * (1 + 0.004 * Math.sin(x * 60)), 0.8 - k * 0.08, 0.06, 0.02, 0.5); t += rand(0.8, 1.1); } rbNorm(d, 0.9); },
+  // wren: a quick warbled phrase of 8-16 notes, each its own little sweep
+  wren(d, sr) { const n = 8 + (Math.random() * 9 | 0), base = rand(2400, 3400); let t = 0.03; for (let k = 0; k < n; k++) { const a = base * rand(0.7, 1.5), b = a * rand(0.7, 1.35), l = rand(0.04, 0.09); natNote(d, sr, t, l, x => a + (b - a) * x, rand(0.5, 1), 0.08, 0.02, 0.3); t += l + rand(0.01, 0.05); } rbNorm(d, 0.9); },
+  // trill: a fast run of the same short note, falling in pitch and fading
+  trill(d, sr) { const n = 18 + (Math.random() * 14 | 0), f = rand(3200, 4400), r = rand(0.035, 0.05); for (let k = 0; k < n; k++) natNote(d, sr, 0.03 + k * r, r * 0.7, x => f * (1 - k / n * 0.25) * (1 + 0.15 * (1 - x)), 1 - k / n * 0.6, 0.05, 0, 0.2); rbNorm(d, 0.9); },
+  // parrot: one to three harsh squawks
+  parrot(d, sr) { const n = 1 + (Math.random() * 3 | 0); let t = 0.02; for (let k = 0; k < n; k++) { const f0 = rand(450, 700), l = rand(0.18, 0.32); natHarsh(d, sr, t, l, x => f0 * (1 + 0.5 * Math.sin(Math.PI * x)), [[1400, 4], [2600, 5], [3800, 6]], 1, 0.12); t += l + rand(0.12, 0.3); } rbNorm(d, 0.9); },
+  // toucan: a run of gruff, croaking "grek" notes
+  toucan(d, sr) { const n = 4 + (Math.random() * 4 | 0), f0 = rand(160, 230); for (let k = 0; k < n; k++) natHarsh(d, sr, 0.02 + k * rand(0.22, 0.28), 0.12, x => f0 * (1.15 - 0.3 * x), [[700, 3], [1300, 4]], 1, 0.15); rbNorm(d, 0.9); },
+  // cicada chorus: a click train (200-300 Hz) through a resonant 4-7 kHz band, beating, swelling up and dying away
+  cicada(d, sr) { const n = d.length, rate = rand(190, 300), fc = rand(4200, 6800), am = rand(18, 45), bq = rbBiquad('bp', fc, 7, sr), bq2 = rbBiquad('bp', fc * 1.9, 9, sr); let ph = 0, env = 0;
+    for (let i = 0; i < n; i++) { const t = i / sr, x = i / n; ph += rate * (1 + 0.02 * Math.sin(t * 1.3)) / sr; const click = (ph % 1) < 0.08 ? Math.random() * 2 - 1 : 0, sw = x < 0.3 ? (x / 0.3) ** 2 : x > 0.75 ? ((1 - x) / 0.25) ** 1.5 : 1; env = sw * (0.65 + 0.35 * Math.sin(TAU * am * t));
+      d[i] = (bq(click) + 0.3 * bq2(click)) * env; } rbNorm(d, 0.85); },
+  // field cricket: chirps of 3-4 pulses on a ~4.7 kHz carrier, about twice a second
+  cricket(d, sr) { const f = rand(4300, 5200), per = rand(0.38, 0.6), pulses = 3 + (Math.random() * 2 | 0); for (let t = rand(0, 0.2); t < d.length / sr - 0.2; t += per * rand(0.95, 1.05)) for (let k = 0; k < pulses; k++) natNote(d, sr, t + k * 0.028, 0.016, () => f, 0.9, 0.04, 0, 0.1); rbNorm(d, 0.85); },
+  // katydid: three dry rasps, "ka-ty-did"
+  katydid(d, sr) { let t = 0.05; for (let k = 0; k < 3; k++) { const l = rand(0.07, 0.12); for (let j = 0; j < l * 180; j++) rbGrain(d, sr, t + j / 180, 0.002, rand(7000, 9500), 4, rand(0.3, 1)); t += l + rand(0.08, 0.14); } rbNorm(d, 0.85); },
+  // tree frog: a few hollow "tok"s or a soft trill
+  frog(d, sr) { const f = rand(1400, 2400), n = 2 + (Math.random() * 5 | 0), r = rand(0.09, 0.2); for (let k = 0; k < n; k++) natNote(d, sr, 0.03 + k * r, 0.035, x => f * (1 - 0.15 * x), 1, 0.3, 0.1, 0.1); rbNorm(d, 0.85); },
+  // raven: two or three deep, hoarse "kraa"s
+  raven(d, sr) { const n = 2 + (Math.random() * 2 | 0); let t = 0.03; for (let k = 0; k < n; k++) { const l = rand(0.22, 0.35), f0 = rand(260, 340); natHarsh(d, sr, t, l, x => f0 * (1 + 0.15 * Math.sin(Math.PI * x)), [[900, 3], [1500, 4], [2400, 5]], 1, 0.2); t += l + rand(0.25, 0.45); } rbNorm(d, 0.9); },
+  // small northern bird (redpoll, bunting): a few thin high "tsee"s and a twitter
+  twitter(d, sr) { let t = 0.03; const n = 3 + (Math.random() * 6 | 0); for (let k = 0; k < n; k++) { const a = rand(4500, 6500), l = rand(0.03, 0.08); natNote(d, sr, t, l, x => a * (1 + rand(-0.1, 0.1) * x), rand(0.4, 1), 0.03, 0, 0.3); t += l + rand(0.03, 0.15); } rbNorm(d, 0.85); },
+  // wolf: a long howl rising, holding with a slow waver and falling away; breathy on top
+  wolf(d, sr) { const f0 = rand(330, 420), up = rand(1.4, 1.7), n = d.length, bq = rbBiquad('bp', 1100, 2, sr), lp = rbBiquad('lp', 2400, 0.7, sr); let ph = 0;
+    for (let i = 0; i < n; i++) { const x = i / n, f = f0 * (x < 0.2 ? 1 + (up - 1) * Math.sin(x / 0.2 * Math.PI / 2) : x < 0.75 ? up * (1 + 0.012 * Math.sin(i / sr * 30)) : up - (up - 0.85) * ((x - 0.75) / 0.25) ** 1.5); ph += TAU * f / sr;
+      const e = Math.min(1, x / 0.08) * (x > 0.8 ? (1 - x) / 0.2 : 1); d[i] = lp(Math.sin(ph) + 0.35 * Math.sin(2 * ph) + 0.1 * Math.sin(3 * ph) + 0.05 * bq(Math.random() * 2 - 1)) * e; } rbNorm(d, 0.85); },
+  // lake / sea ice: a sharp crack, then the dispersive "pew" twang ringing down the sheet, and a low boom
+  icetwang(d, sr) { rbGrain(d, sr, 0, 0.003, 3000, 0.7, 1); const n = d.length; let ph = 0; for (let i = 0; i < n; i++) { const x = i / n, f = 2600 * Math.pow(0.07, Math.min(1, x * 2.2)); ph += TAU * f / sr; d[i] += Math.sin(ph) * Math.exp(-x * 6) * 0.5; } rbTone(d, sr, 0.01, 1.2, 70, 40, 0.6, 0.02); rbNorm(d, 0.9); },
+};
+const NATLEN = { wisp: 3.6, piha: 1.4, tinamou: 4.6, wren: 1.6, trill: 1.6, parrot: 1.6, toucan: 2.4, cicada: 8, cricket: 4, katydid: 0.8, frog: 1.4, raven: 1.6, twitter: 1.4, wolf: 3.6, icetwang: 1.5 };
+function natClip(kind, o = {}) {
+  if (!AU.on || G.mute || !NATFILL[kind]) return null; const takes = rbTakes('nat_' + kind, 3, NATLEN[kind], ([d], sr) => NATFILL[kind](d, sr));
+  const dist = o.dist ?? rand(25, 120), a = 1 / (1 + dist / 40); AU.ambN = (AU.ambN || 0) + 1; (AU.ambLog ||= {})[kind] = (AU.ambLog[kind] || 0) + 1;
+  return rbPlay('nat_' + kind, takes, { gain: (o.gain ?? 0.3) * a * NAT.gain, rate: o.rate ?? rand(0.96, 1.04), pan: o.pan ?? rand(-0.85, 0.85), lp: 2500 + 16000 * Math.exp(-dist / 90), delay: o.delay || 0, dest: AU.amb });
+}
+// steady-but-intermittent layers that are not single events: jungle cicada choruses by day, crickets / katydids / frogs at night
+// render the clips a map uses a little at a time after deploy, so the first bird call never costs a frame
+const NATMAP = { desert: ['wisp'], jungle: ['piha', 'tinamou', 'wren', 'trill', 'parrot', 'toucan', 'cicada', 'cricket', 'katydid', 'frog'], tundra: ['raven', 'twitter', 'wolf', 'icetwang'], ice: ['icetwang'] };
+function natPrewarm(kind) { if (NAT.warm === kind || !AU.on) return; NAT.warm = kind; (NATMAP[kind] || []).forEach((k, i) => setTimeout(() => rbTakes('nat_' + k, 3, NATLEN[k], ([d], sr) => NATFILL[k](d, sr)), 300 + i * 250)); }
+function natureTick(dt, kind, hush, wet, room) {
+  natPrewarm(kind); if (!AU.on || hush < 0.4) return; const q = hush * room, nx = NAT.next; nx.chorus -= dt; nx.night -= dt;
+  if (kind === 'jungle') {
+    if (nx.chorus < 0) { nx.chorus = env.night > 0.5 ? rand(25, 60) : rand(9, 28); if (env.night < 0.5) { natClip('cicada', { gain: rand(0.18, 0.32) * q, dist: rand(20, 70) }); if (Math.random() < 0.3) natClip('cicada', { gain: rand(0.1, 0.2) * q, dist: rand(50, 110), delay: rand(1, 3) }); } }
+    if (nx.night < 0) { nx.night = rand(1.5, 5); if (env.night > 0.4) { const r = Math.random(); r < 0.5 ? natClip('cricket', { gain: 0.16 * q, dist: rand(8, 40) }) : r < 0.75 ? natClip('katydid', { gain: 0.14 * q, dist: rand(10, 40) }) : natClip('frog', { gain: (0.14 + wet * 0.15) * q, dist: rand(15, 60) }); } }
+  }
+}
+
+// ===== rendered clips: sounds built sample by sample into AudioBuffers once (on first use), then played like recordings. =====
+// Nothing here is downloaded. Each clip is shaped noise, resonators and envelopes worked out ahead of time, so a footstep or a
+// bird call is a whole recorded-style take with its own detail rather than a few live oscillators.
+const RND = { cache: {} };
+// RBJ biquad as a per-sample function: lp / hp / bp (constant 0 dB peak)
+function rbBiquad(type, f, q, sr) {
+  const w = TAU * Math.min(f, sr * 0.45) / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * q); let b0, b1, b2; const a0 = 1 + al, a1 = -2 * cs / a0, a2 = (1 - al) / a0;
+  if (type === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; } else if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else { b0 = al; b1 = 0; b2 = -al; }
+  b0 /= a0; b1 /= a0; b2 /= a0; let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  return x => { const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
+}
+// a short burst of filtered noise added into d: starts at `at` seconds, `len` long, fast attack and exponential fall
+function rbGrain(d, sr, at, len, f, q, amp, type = 'bp') {
+  const i0 = at * sr | 0, n = Math.max(8, len * sr | 0), bq = rbBiquad(type, f, q, sr), atk = Math.max(2, n * 0.08), norm = type === 'bp' ? Math.sqrt(q) : 1;
+  for (let i = 0; i < n * 3 && i0 + i < d.length; i++) { const e = i < atk ? i / atk : Math.exp(-(i - atk) / n * 2.2); d[i0 + i] += bq(Math.random() * 2 - 1) * e * amp * norm; }
+}
+// a decaying sine (optionally gliding from f0 to f1): body thumps, rings, chirps
+function rbTone(d, sr, at, len, f0, f1, amp, atk = 0.002, shape = 0) {
+  const i0 = at * sr | 0, n = len * sr | 0, a = Math.max(1, atk * sr); let ph = Math.random() * TAU;
+  for (let i = 0; i < n && i0 + i < d.length; i++) { const x = i / n, f = f0 * Math.pow(f1 / f0, x); ph += TAU * f / sr; const e = (i < a ? i / a : 1) * (shape ? Math.sin(Math.PI * x) ** shape : Math.exp(-x * 5)); d[i0 + i] += Math.sin(ph) * e * amp; }
+}
+function rbNorm(d, peak = 0.9) { let m = 0; for (const x of d) m = Math.max(m, Math.abs(x)); if (m > 0) for (let i = 0; i < d.length; i++) d[i] *= peak / m; return d; }
+// mono or stereo buffer from a fill(channels[], sr) function; fill() is called once per buffer
+function rbBuf(sec, fill, ch = 1) { const c = AU.ctx, sr = c.sampleRate, b = c.createBuffer(ch, Math.max(1, sec * sr | 0), sr), ds = []; for (let k = 0; k < ch; k++) ds.push(b.getChannelData(k)); fill(ds, sr); return b; }
+// n takes of one sound, rendered on first request and cached by key
+function rbTakes(key, n, sec, fill, ch = 1) { return RND.cache[key] ||= Array.from({ length: n }, (_, i) => rbBuf(sec, (ds, sr) => fill(ds, sr, i), ch)); }
+// play one take (never the same take twice running) at a gain, rate, pan and delay, into a destination (default effects bus)
+function rbPlay(key, takes, o = {}) {
+  if (!AU.on || G.mute || !takes || !takes.length) return null; const c = AU.ctx; let i; do i = Math.random() * takes.length | 0; while (takes.length > 1 && i === RND['l_' + key]); RND['l_' + key] = i;
+  const s = c.createBufferSource(), g = c.createGain(); s.buffer = takes[i]; s.playbackRate.value = o.rate || 1; g.gain.value = o.gain ?? 1; let n = s;
+  if (o.lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; n.connect(f); n = f; } n.connect(g); n = g;
+  if (o.pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(o.pan, -1, 1); n.connect(p); n = p; } n.connect(o.dest || AU.sfx || AU.out); s.start(c.currentTime + (o.delay || 0)); return s;
 }
 
 // ===== recorded samples (guns, explosions, diesel loops) and generated radio voices, packed in audio.json =====
@@ -1761,7 +1946,7 @@ sfxShot = function (dist, kind = 'rifle') {
   if (dist < 3 && kind !== 'supp') { sfxNoise(0.012, 5200, 0.06, 'bandpass', 0.055, 7); sfxNoise(0.02, 2400, 0.04, 'bandpass', 0.085, 5); }  // bolt carrier
   if (dist < 3 && AU.amb) { const t = AU.ctx.currentTime, d = kind === 'supp' ? 0.75 : 0.4; AU.amb.gain.cancelScheduledValues(t); AU.amb.gain.setValueAtTime(d, t); AU.amb.gain.setTargetAtTime(1, t + 0.06, 0.3); } // your own shot briefly swallows the ambience
 };
-// ---- footsteps: shaped noise per surface (heel, sole, grit); no recorded source ----
+// ---- shaped-noise helper (also used for the wet impact of hits in 04_chars) ----
 function stepNoise(dur, freq, gain, type = 'lowpass', q = 0.7, sweepTo = 0, attack = 0.004, delay = 0, pan = 0) {
   if (!AU.on || G.mute || gain <= 0.0005) return; const c = AU.ctx, t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = AU.noise; s.loop = true;
   const f = c.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur); f.Q.value = q;
@@ -1773,18 +1958,32 @@ function groundSurface(x, z) {
   if (k === 'ice') return b === 2 ? 'ice' : 'snow'; if (k === 'tundra') return b === 2 ? 'ice' : b === 4 ? 'gravel' : 'snow';
   if (k === 'jungle') return b === 2 || b === 6 ? 'mud' : b === 4 ? 'gravel' : 'litter'; return b === 4 ? 'gravel' : b === 6 ? 'soil' : b === 2 ? 'hardpan' : b === 1 || b === 5 ? 'rock' : 'soil';
 }
+// ---- footsteps: rendered takes per surface (see 03y_render). Each take is a boot heel (body thump + the surface's grain), a
+// roll onto the toe, and the material's own texture: gravel and grit as clusters of tiny resonant clicks, snow as a dense
+// rising crunch, mud as a low squelch with a suction pop as the boot lifts, leaf litter as dry crackle. Five takes per surface,
+// never the same take twice running, small pitch and level changes on top, and a quiet kit rattle on the heavier steps. ----
+const STEP = { takes: 5, gain: 0.65, kit: 0.16 };
+function stepFill(surface, d, sr) {
+  const G_ = (at, len, f, q, a, t) => rbGrain(d, sr, at, len, f, q, a, t), T_ = (at, len, f0, f1, a, atk, sh) => rbTone(d, sr, at, len, f0, f1, a, atk, sh);
+  const toe = rand(0.075, 0.115), heelBody = (f, dec, a) => { T_(0, dec, f * rand(1.05, 1.2), f * 0.8, a, 0.0015); G_(0, dec * 0.8, f * 2.2, 0.7, a * 0.6, 'lp'); T_(toe, dec * 0.7, f * 1.3, f, a * 0.35, 0.002); };
+  const cluster = (n, t0, spread, f0, f1, q0, q1, l0, l1, a0, a1) => { for (let k = 0; k < n; k++) G_(t0 + spread * Math.pow(Math.random(), 1.7), rand(l0, l1), rand(f0, f1), rand(q0, q1), rand(a0, a1)); };
+  if (surface === 'gravel') { heelBody(95, 0.035, 0.5); cluster(55, 0, 0.07, 1500, 6500, 2, 6, 0.0008, 0.003, 0.08, 0.35); cluster(35, toe, 0.06, 1800, 7000, 2, 6, 0.0008, 0.0025, 0.05, 0.25); cluster(10, toe + 0.05, 0.12, 2500, 6000, 3, 8, 0.001, 0.003, 0.02, 0.08); }
+  else if (surface === 'soil') { heelBody(90, 0.04, 0.55); cluster(40, 0, 0.09, 700, 2600, 1, 2.5, 0.002, 0.006, 0.05, 0.18); cluster(18, toe, 0.07, 900, 3000, 1, 2.5, 0.002, 0.005, 0.03, 0.12); G_(0.01, 0.09, 1600, 0.7, 0.05); }
+  else if (surface === 'hardpan') { heelBody(110, 0.028, 0.55); cluster(18, 0, 0.04, 2000, 4500, 2, 4, 0.0008, 0.002, 0.08, 0.3); G_(toe, 0.002, 3200, 2, 0.25); G_(toe + 0.01, 0.05, 2400, 0.8, 0.04); }
+  else if (surface === 'rock') { heelBody(125, 0.022, 0.6); G_(0, 0.0016, 2600, 1.2, 0.8); G_(0.002, 0.004, 1400, 3, 0.25); G_(toe, 0.0014, 3100, 1.2, 0.45); G_(toe + 0.006, rand(0.03, 0.06), 3200, 0.8, 0.06); cluster(4, toe, 0.05, 3000, 6000, 3, 6, 0.001, 0.002, 0.03, 0.1); }
+  else if (surface === 'snow') { heelBody(80, 0.045, 0.45); for (let k = 0; k < 220; k++) { const x = Math.pow(Math.random(), 0.7); G_(x * 0.15, rand(0.0008, 0.002), rand(900, 2400) * (0.85 + x * 0.3), rand(2, 4), rand(0.04, 0.16) * (0.4 + x)); } for (let k = 0; k < 4; k++) G_(rand(0.04, 0.15), rand(0.006, 0.012), rand(1200, 1900), 14, rand(0.05, 0.12)); cluster(60, toe + 0.03, 0.1, 1000, 2600, 2, 4, 0.0008, 0.002, 0.03, 0.1); }
+  else if (surface === 'ice') { heelBody(130, 0.016, 0.5); G_(0, 0.0018, 3600, 4, 0.7); T_(0.001, 0.035, rand(2700, 4100), rand(2600, 3900), 0.06); G_(toe, 0.0015, 4200, 4, 0.35); G_(toe + 0.004, 0.04, 6000, 0.7, 0.03, 'hp'); }
+  else if (surface === 'mud') { heelBody(70, 0.055, 0.6); for (let k = 0; k < 5; k++) G_(0.005 + k * 0.012, 0.03, 420 - k * 45, 4, 0.22); T_(toe + 0.07, 0.05, rand(650, 800), rand(220, 280), 0.12, 0.004, 1); G_(toe + 0.075, 0.03, 900, 3, 0.1); cluster(6, toe + 0.08, 0.05, 1200, 2500, 3, 6, 0.002, 0.005, 0.03, 0.07); }
+  else if (surface === 'litter') { heelBody(85, 0.04, 0.45); cluster(80, 0, 0.11, 2000, 8000, 1.5, 4, 0.0005, 0.002, 0.06, 0.4); cluster(40, toe, 0.09, 2500, 8500, 1.5, 4, 0.0005, 0.0018, 0.04, 0.3); if (Math.random() < 0.4) G_(rand(0.02, 0.1), 0.0012, rand(1500, 2200), 1.2, 0.8); G_(0.01, 0.12, 4000, 0.6, 0.03); }
+  else { heelBody(140, 0.018, 0.6); G_(0, 0.002, 1800, 1.5, 0.7); T_(0.001, 0.03, 900, 880, 0.08); T_(0.001, 0.02, 2400, 2350, 0.04); G_(toe, 0.0018, 2100, 1.5, 0.35); G_(toe + 0.004, 0.025, 3000, 0.8, 0.04); } // hard floor: bunker, rooms
+  rbNorm(d, 0.9);
+}
+// kit rattle: buckles, a sling swivel, magazines shifting in a pouch; a few metal tings and a soft fabric scuff
+function kitFill(d, sr) { const n = 2 + (Math.random() * 4 | 0); for (let k = 0; k < n; k++) { const at = rand(0.005, 0.07), f = rand(2400, 6200); rbTone(d, sr, at, rand(0.02, 0.06), f, f * 0.995, rand(0.15, 0.4), 0.0005); rbGrain(d, sr, at, 0.0015, f * 0.7, 2, 0.3); } rbGrain(d, sr, 0, 0.06, 1800, 0.7, 0.12); rbGrain(d, sr, rand(0.05, 0.09), 0.01, rand(900, 1400), 3, 0.25); rbNorm(d, 0.8); }
 function sfxStep(surface, power = 0.6, pan = 0) {
-  const v = power * rand(0.8, 1.1), r = rand(0.9, 1.12), toe = rand(0.07, 0.1);
-  stepNoise(0.07, 150 * r, 0.5 * v, 'lowpass', 0.8, 60, 0.003, 0, pan);                                    // boot heel: the weight of the step, on every surface
-  if (surface === 'soil') { stepNoise(0.11, 1900 * r, 0.14 * v, 'bandpass', 0.7, 900, 0.008, 0.004, pan); stepNoise(0.08, 2800 * r, 0.07 * v, 'bandpass', 0.8, 1500, 0.01, toe, pan); }
-  else if (surface === 'gravel') { stepNoise(0.1, 2600 * r, 0.16 * v, 'bandpass', 0.6, 1400, 0.004, 0.003, pan); for (let i = 0; i < 4; i++) stepNoise(0.014, rand(3200, 6200), rand(0.05, 0.11) * v, 'bandpass', 3, 0, 0.001, rand(0.005, 0.11), pan); }
-  else if (surface === 'hardpan') { stepNoise(0.05, 2300 * r, 0.12 * v, 'bandpass', 1, 1200, 0.002, 0.002, pan); if (Math.random() < 0.5) stepNoise(0.02, rand(3500, 5000), 0.06 * v, 'bandpass', 4, 0, 0.001, rand(0.02, 0.06), pan); }
-  else if (surface === 'rock') { stepNoise(0.035, 1800 * r, 0.16 * v, 'bandpass', 1.4, 0, 0.001, 0, pan); stepNoise(0.06, 3200 * r, 0.05 * v, 'highpass', 0.7, 0, 0.004, toe, pan); }
-  else if (surface === 'snow') { stepNoise(0.16, 1250 * r, 0.2 * v, 'bandpass', 2.2, 620, 0.012, 0.004, pan); stepNoise(0.1, 3400 * r, 0.06 * v, 'highpass', 0.7, 0, 0.02, 0.02, pan); stepNoise(0.09, 1000 * r, 0.09 * v, 'bandpass', 2.5, 700, 0.01, toe + 0.03, pan); }
-  else if (surface === 'ice') { stepNoise(0.03, 2600 * r, 0.14 * v, 'bandpass', 2, 0, 0.001, 0, pan); stepNoise(0.09, 4200 * r, 0.035 * v, 'highpass', 0.7, 0, 0.01, 0.03, pan); }
-  else if (surface === 'mud') { stepNoise(0.13, 520 * r, 0.3 * v, 'lowpass', 2.5, 180, 0.01, 0.003, pan); stepNoise(0.1, 900 * r, 0.12 * v, 'bandpass', 3, 380, 0.03, toe + 0.05, pan); }
-  else if (surface === 'litter') { stepNoise(0.1, 700 * r, 0.16 * v, 'lowpass', 1, 300, 0.006, 0.003, pan); for (let i = 0; i < 3; i++) stepNoise(0.02, rand(2400, 5200), rand(0.03, 0.08) * v, 'bandpass', 2.5, 0, 0.001, rand(0.01, 0.12), pan); }
-  else { stepNoise(0.04, 900 * r, 0.22 * v, 'bandpass', 1.2, 0, 0.001, 0, pan); stepNoise(0.05, 2400 * r, 0.05 * v, 'bandpass', 1, 0, 0.003, toe, pan); } // hard floor
+  if (!AU.on || G.mute || power <= 0.01) return; const takes = rbTakes('step_' + surface, STEP.takes, 0.45, ([d], sr) => stepFill(surface, d, sr));
+  rbPlay('step_' + surface, takes, { gain: STEP.gain * power * rand(0.85, 1.05), rate: rand(0.93, 1.07), pan });
+  if (power > 0.35 && Math.random() < power * 0.8) rbPlay('kit', rbTakes('kit', 6, 0.2, ([d], sr) => kitFill(d, sr)), { gain: STEP.kit * power * rand(0.6, 1), rate: rand(0.95, 1.05), pan: -pan * 0.5, delay: rand(0.02, 0.06) });
 }
 const sfxBoomSynth = sfxBoom;
 sfxBoom = function (dist, big = 1) { if (!useSamples()) return sfxBoomSynth(dist, big); const a = clamp(big, 0.35, 2.2) / (1 + dist / 280), dl = dist / 343; playClip(pick(['exp1', 'exp2']), { gain: a * 1.2, rate: clamp(1.08 - big * 0.14, 0.62, 1.1) * rand(0.96, 1.04), delay: dl, lp: dist > 90 ? 350 + 14000 * Math.exp(-dist / 520) : 0 }); sfxTone(72, 22, 1.1 * Math.min(big, 1.6), 0.9 * a, 'sine', dl); };
@@ -4763,7 +4962,7 @@ $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
 addEventListener('error', e => { G.errN = (G.errN || 0) + 1; if (G.errN <= 3) console.error('runtime error', e.message); });
 addEventListener('unhandledrejection', e => { e.preventDefault(); if ((G.rejN = (G.rejN || 0) + 1) <= 3) console.warn('async failure', e.reason); });
-window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders };
+window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders };
 
 </script>
 </body>
