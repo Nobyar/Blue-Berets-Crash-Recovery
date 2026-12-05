@@ -85,6 +85,19 @@ python3 build.py
 
 Needs only Python 3. three.js r160 is loaded from a CDN at run time.
 
+## Headless tests
+
+```
+npm i --no-save playwright-core
+python3 build.py && cp docs/index.html docs/test.html
+python3 -m http.server 8765 -d docs &
+node test/run.mjs dist        # or follow2, flat, sim, p3 (combat rule) ...
+```
+
+The runner uses `/usr/bin/google-chrome` if present, else `/opt/pw-browsers/chromium`; set `CHROME=/path/to/chrome`
+to pick another. Where the three.js CDN is blocked, `npm i --no-save three@0.160.0` and set
+`THREE_DIR=node_modules/three` to serve it locally.
+
 ## Credits
 
 - Rendering: [three.js](https://threejs.org) (MIT).
