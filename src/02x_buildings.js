@@ -36,7 +36,7 @@ function buildOutbuildings() {
     cyl(1.2, 1.2, 2.2, K.white, p.x + 14, y + 1.1, p.z + 3, world, 14); cyl(0.08, 0.08, 1.2, K.rust, p.x + 14.5, y + 0.6, p.z + 4.3, world, 6); addCollider(p.x + 14, p.z + 3, 1.3, 1.3, 0, y, y + 2.3);
     shed(K, p.x + 16, p.z - 4, 1.4, 1.4, 2.3, 0.3, { wall: K.olive, roof: K.olive, door: true, back: false }); }
   // --- guard post where the road leaves the FOB (no barrier arm across the road) ---
-  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); for (let i = 0; i < 3; i++) bx(0.7, 0.26, 0.42, K.hesco, p.x - 1.9, y + 0.13 + i * 0.26, p.z + 1.8, 0); }
+  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); }
   // --- two abandoned clusters between the FOB and the crash area, by map ---
   const c1 = { x: SITES.c1[0], z: SITES.c1[1] }, c2 = { x: SITES.c2[0], z: SITES.c2[1] };
   if (kind === 'desert') {
