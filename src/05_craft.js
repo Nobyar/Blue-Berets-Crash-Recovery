@@ -605,7 +605,9 @@ function driveCamera(dt) {
 // the team's own 4x4 drives itself: it trails the player's vehicle, keeps a gap, and rolls to a stop when the player gets out
 function teamDrive(v, dt) {
   const riders = G.team.some(c => c.riding === v); if (!riders && !v.ai) return null; v.ai = riders;
-  const lead = P.veh && P.veh !== v ? P.veh : null, R = TM; R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
+  const lead = P.veh && P.veh !== v ? P.veh : null, R = TM;
+  if (lead && G.team.some(c => !c.static && c.state === 'alive' && !c.riding)) { v.lagT = 0; return { t: 0, s: 0, hb: true }; } // still boarding: nobody gets left behind
+ R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
   let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
   // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
