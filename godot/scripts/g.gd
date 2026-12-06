@@ -1,0 +1,154 @@
+extends Node
+## Game state shared by every system (the JS game's G), plus radio, voice clips and sound effects.
+
+const ROLES := {
+	"lead": {"name": "ACTUAL", "col": Color(0.55, 0.85, 1.0)},
+	"viewer": {"name": "ORACLE", "col": Color(0.85, 0.7, 1.0)},
+	"weapons": {"name": "HAMMER", "col": Color(1.0, 0.7, 0.4)},
+	"a1": {"name": "BRAVO-1", "col": Color(0.7, 1.0, 0.7)},
+	"a2": {"name": "BRAVO-2", "col": Color(0.7, 1.0, 0.7)},
+	"a3": {"name": "BRAVO-3", "col": Color(0.7, 1.0, 0.7)},
+	"tech": {"name": "SALVAGE", "col": Color(1.0, 0.95, 0.6)},
+	"mind": {"name": "", "col": Color(0.8, 0.8, 0.85)},
+}
+
+var world: Node3D
+var player: Node3D
+var craft: Node3D
+var wreck: Dictionary = {}
+var hud: Control
+var mission: Node
+var cam: Camera3D
+var root3d: Node3D
+var aliens: Array = []
+var team: Array = []
+var vehicles: Array = []
+var phase := "menu"
+var t := 0.0
+var species := "grey"
+var stats := {}
+var combat_log: Array = []
+var god := false
+var settings := {"sens": 1.0, "vol": 0.8, "voices": true}
+
+var vo_dur := {}
+var sfx_dur := {}
+var _q: Array = []
+var _recent := {}
+var _cur: Dictionary = {}
+var _cur_t := 0.0
+var _voice: AudioStreamPlayer
+var _vo_parts: Array = []
+var _sfx_cache := {}
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var v = JSON.parse_string(FileAccess.get_file_as_string("res://audio/voices.json"))
+	if v: vo_dur = v.dur
+	var s = JSON.parse_string(FileAccess.get_file_as_string("res://audio/sfx.json"))
+	if s: sfx_dur = s.dur
+	_voice = AudioStreamPlayer.new()
+	_voice.bus = "Master"
+	add_child(_voice)
+	_voice.finished.connect(_next_part)
+
+## The combat rule: nothing from the craft can hurt anyone until it has hit the ground (set once, at first impact).
+func hostile_enabled() -> bool:
+	return craft != null and is_instance_valid(craft) and craft.crashed
+
+func hostile_gate(type: String) -> bool:
+	var ok := hostile_enabled()
+	combat_log.append({"t": snappedf(t, 0.01), "type": type, "crashed": ok})
+	if combat_log.size() > 500: combat_log.pop_front()
+	return ok
+
+# ---------------------------------------------------------------- radio
+func vkey(role: String, text: String) -> String:
+	return role + "_" + Core.vhash(text)
+
+func has_voice(role: String, parts: Array) -> bool:
+	for p in parts:
+		if not vo_dur.has(vkey(role, p)): return false
+	return parts.size() > 0
+
+## Queue a radio line. o.vo = list of clip texts to play in sequence (bearing digits); o.pri = priority.
+func radio(role: String, text: String, o: Dictionary = {}) -> void:
+	if text == "": return
+	if _recent.has(text) and t - _recent[text] < 45.0: return
+	_recent[text] = t
+	var e := {"role": role, "text": text, "pri": o.get("pri", 1), "vo": o.get("vo", [text])}
+	_q.append(e)
+
+func clear_radio() -> void:
+	_q.clear(); _cur = {}; _voice.stop(); _vo_parts.clear()
+
+func _process(dt: float) -> void:
+	if get_tree().paused: return
+	if _cur.is_empty() or (t > _cur_t and not _voice.playing and _vo_parts.is_empty()):
+		if _cur.size() > 0 and hud: hud.radio_line({})
+		_cur = {}
+		if _q.size() > 0:
+			var best := 0
+			for i in _q.size():
+				if _q[i].pri > _q[best].pri: best = i
+			_cur = _q.pop_at(best)
+			var dur := _start_voice(_cur.role, _cur.vo)
+			if dur <= 0.0: dur = 1.2 + _cur.text.length() * 0.055
+			_cur_t = t + dur + 0.5
+			if hud: hud.radio_line(_cur)
+
+func _start_voice(role: String, parts: Array) -> float:
+	if not settings.voices or not has_voice(role, parts): return 0.0
+	var dur := 0.0
+	_vo_parts.clear()
+	for p in parts:
+		var k := vkey(role, p)
+		dur += float(vo_dur[k])
+		_vo_parts.append(k)
+	_next_part()
+	return dur
+
+func _next_part() -> void:
+	if _vo_parts.is_empty(): return
+	var k: String = _vo_parts.pop_front()
+	var st: AudioStream = load("res://audio/vo/%s.mp3" % k)
+	if st == null: _next_part(); return
+	_voice.stream = st
+	_voice.volume_db = linear_to_db(settings.vol)
+	_voice.play()
+
+## One-shot voice clip (the briefing officer). Returns its length in seconds, or 0.
+func play_brief(text: String) -> float:
+	var k := "brief_" + Core.vhash(text)
+	if not sfx_dur.has(k): return 0.0
+	_voice.stream = load("res://audio/sfx/%s.mp3" % k)
+	_voice.volume_db = linear_to_db(settings.vol)
+	_voice.play()
+	return float(sfx_dur[k])
+
+# ---------------------------------------------------------------- sound effects
+func _stream(name: String) -> AudioStream:
+	if _sfx_cache.has(name): return _sfx_cache[name]
+	var p := "res://audio/sfx/%s.mp3" % name
+	if not ResourceLoader.exists(p): p = "res://audio/sfx/%s.wav" % name
+	var s: AudioStream = load(p) if ResourceLoader.exists(p) else null
+	_sfx_cache[name] = s
+	return s
+
+## Plays a clip at a 3D position (or flat when pos is INF). Distance delays the sound as in the JS (343 m/s) only for far events.
+func sfx(name: String, pos: Vector3 = Vector3.INF, vol_db: float = 0.0, pitch: float = 1.0, max_d: float = 2000.0) -> void:
+	var s := _stream(name)
+	if s == null or root3d == null: return
+	if pos == Vector3.INF:
+		var p := AudioStreamPlayer.new()
+		p.stream = s; p.volume_db = vol_db + linear_to_db(settings.vol); p.pitch_scale = pitch
+		add_child(p); p.play(); p.finished.connect(p.queue_free)
+	else:
+		var p3 := AudioStreamPlayer3D.new()
+		p3.stream = s; p3.volume_db = vol_db + linear_to_db(settings.vol); p3.pitch_scale = pitch
+		p3.max_distance = max_d; p3.unit_size = 12.0
+		p3.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		root3d.add_child(p3); p3.global_position = pos; p3.play(); p3.finished.connect(p3.queue_free)
+
+func pick(a: Array):
+	return a[randi() % a.size()]

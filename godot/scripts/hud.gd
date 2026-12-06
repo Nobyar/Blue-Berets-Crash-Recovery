@@ -1,0 +1,165 @@
+extends Control
+## HUD: compass with the psionic/spotter fix, objective, radio subtitles, weapon and ammo, health and stamina,
+## DEW-7 lock and craft systems, interaction prompts, damage and night-vision overlays, pause and debrief.
+
+const NEON := Color(0.27, 0.96, 0.6)
+var font: Font
+var radio: Dictionary = {}
+var radio_t := 0.0
+var overlay: ColorRect
+var ov_mat: ShaderMaterial
+var panel: PanelContainer
+var panel_label: RichTextLabel
+var debug_txt := ""
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	font = ThemeDB.fallback_font
+	G.hud = self
+	overlay = ColorRect.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ov_mat = ShaderMaterial.new()
+	ov_mat.shader = load("res://shaders/overlay.gdshader")
+	overlay.material = ov_mat
+	add_child(overlay)
+	move_child(overlay, 0)
+	panel = PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.custom_minimum_size = Vector2(620, 380)
+	panel.position = Vector2(-310, -190)
+	var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.02, 0.03, 0.04, 0.9); sb.border_color = NEON; sb.set_border_width_all(1); sb.set_content_margin_all(22)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel_label = RichTextLabel.new()
+	panel_label.bbcode_enabled = true
+	panel_label.fit_content = true
+	panel_label.add_theme_font_size_override("normal_font_size", 16)
+	panel.add_child(panel_label)
+	panel.visible = false
+	add_child(panel)
+
+func radio_line(e: Dictionary) -> void:
+	radio = e
+	radio_t = 0.0
+
+func _process(dt: float) -> void:
+	radio_t += dt
+	var p = G.player
+	if p:
+		ov_mat.set_shader_parameter("hurt", p.hurt_flash + (1.0 - p.hp / 100.0) * 0.5)
+		ov_mat.set_shader_parameter("nv", 1.0 if p.nv else 0.0)
+		ov_mat.set_shader_parameter("time_s", G.t)
+		var scope: float = p.ads if p.wdef().id == "dmr" else 0.0
+		ov_mat.set_shader_parameter("scope", scope)
+	queue_redraw()
+
+func _txt(s: String, pos: Vector2, size: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
+	draw_string_outline(font, pos, s, align, w, size, 4, Color(0, 0, 0, 0.6))
+	draw_string(font, pos, s, align, w, size, col)
+
+func _draw() -> void:
+	var p = G.player
+	if p == null or G.phase == "menu": return
+	var vs := get_viewport_rect().size
+	var W := vs.x
+	var H := vs.y
+	# compass
+	var cy := 28.0
+	var cw := minf(640.0, W * 0.5)
+	var cx := W / 2
+	draw_rect(Rect2(cx - cw / 2, cy - 16, cw, 32), Color(0, 0, 0, 0.35))
+	var head: float = fposmod(rad_to_deg(-(p.yaw if p.veh == null else p.veh.yaw + p.vyaw)), 360.0)
+	var span := 120.0
+	for deg in range(0, 360, 5):
+		var dd := Core.ang_diff(deg_to_rad(deg), deg_to_rad(head))
+		var x := cx + rad_to_deg(dd) / span * cw
+		if absf(rad_to_deg(dd)) > span / 2: continue
+		var major := deg % 45 == 0
+		draw_line(Vector2(x, cy + 6), Vector2(x, cy + (16 if major else 11)), Color(1, 1, 1, 0.7 if major else 0.35), 1.0)
+		if deg % 90 == 0: _txt(["N", "E", "S", "W"][deg / 90], Vector2(x - 6, cy + 2), 16, NEON if deg == 0 else Color.WHITE)
+		elif deg % 45 == 0: _txt(str(deg), Vector2(x - 11, cy + 2), 11, Color(1, 1, 1, 0.6))
+	_txt("%03d" % roundi(head), Vector2(cx - 14, cy + 34), 14, Color.WHITE)
+	var m = G.mission
+	if m and m.fix != Vector3.INF:
+		var b := Core.bearing_deg(m.fix.x - p.pos.x, m.fix.z - p.pos.z)
+		var dd := Core.ang_diff(deg_to_rad(b), deg_to_rad(head))
+		var x := cx + clampf(rad_to_deg(dd) / span, -0.5, 0.5) * cw
+		draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 14), Vector2(x - 7, cy - 24), Vector2(x + 7, cy - 24)]), Color(1.0, 0.75, 0.2))
+		var dist := Vector2(m.fix.x - p.pos.x, m.fix.z - p.pos.z).length()
+		_txt("%s %dm" % [m.fix_label, dist], Vector2(x - 60, cy - 28), 12, Color(1.0, 0.8, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 120)
+	# objective
+	if m:
+		_txt(m.objective, Vector2(24, 80), 20, NEON)
+		_txt(m.objsub, Vector2(24, 104), 15, Color(0.9, 0.92, 0.95))
+	# radio
+	if radio.size() > 0:
+		var role: Dictionary = G.ROLES.get(radio.role, {"name": radio.role, "col": Color.WHITE})
+		var line: String = ("%s: " % role.name if role.name != "" else "") + radio.text
+		var a := clampf(radio_t * 4, 0, 1)
+		var by := H - 150.0
+		draw_rect(Rect2(W / 2 - 420, by - 24, 840, 34), Color(0, 0, 0, 0.45 * a))
+		_txt(line, Vector2(W / 2 - 410, by), 17, Color(role.col.r, role.col.g, role.col.b, a), HORIZONTAL_ALIGNMENT_CENTER, 820)
+	# health / stamina
+	draw_rect(Rect2(24, H - 54, 220, 10), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(24, H - 54, 220 * p.hp / 100.0, 10), Color(0.9, 0.25, 0.2) if p.hp < 35 else Color(0.85, 0.9, 0.9))
+	draw_rect(Rect2(24, H - 38, 220, 5), Color(0, 0, 0, 0.5))
+	draw_rect(Rect2(24, H - 38, 220 * p.stamina / 100.0, 5), Color(0.6, 0.8, 1.0, 0.8))
+	_txt("HP %d" % p.hp, Vector2(24, H - 60), 13, Color.WHITE)
+	# weapon
+	var wd: Dictionary = p.wdef()
+	_txt(wd.name, Vector2(W - 324, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	if wd.has("mag"):
+		var s := "%d / %d" % [p.ammo[p.w], p.reserve[p.w]]
+		if p.reload_t > 0: s = "RELOADING"
+		_txt(s, Vector2(W - 324, H - 36), 26, NEON, HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	# DEW-7 / craft systems
+	var c = G.craft
+	if c and c.summon <= 0 and c.state == "flying" and (wd.id == "emitter" or c.dis > 0):
+		var bw := 300.0
+		var bx := W / 2 - bw / 2
+		var by2 := H - 96.0
+		draw_rect(Rect2(bx, by2, bw, 8), Color(0, 0, 0, 0.55))
+		draw_rect(Rect2(bx, by2, bw * (1.0 - c.dis / 100.0), 8), Color(c.S.light.r, c.S.light.g, c.S.light.b, 0.9))
+		_txt("CRAFT SYSTEMS %d%%" % roundi(100 - c.dis), Vector2(bx, by2 - 6), 12, Color.WHITE)
+		if p.beam_on: _txt("LOCK" if p.on_target else "NO LOCK", Vector2(bx + bw - 80, by2 - 6), 12, NEON if p.on_target else Color(1, 0.4, 0.3), HORIZONTAL_ALIGNMENT_RIGHT, 80)
+	# crosshair
+	if p.veh == null and not (p.ads > 0.6 and wd.id in ["carbine", "dmr"]):
+		var g: float = 6.0 + (1.0 - p.ads) * 6.0 + Vector2(p.vel.x, p.vel.z).length() * 1.2
+		var cc := Vector2(W / 2, H / 2)
+		for v in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			draw_line(cc + v * g, cc + v * (g + 7), Color(1, 1, 1, 0.8), 1.5)
+	# prompt
+	var pr := _prompt(p)
+	if pr != "": _txt(pr, Vector2(W / 2 - 200, H / 2 + 60), 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 400)
+	if debug_txt != "": _txt(debug_txt, Vector2(24, 140), 13, Color(1, 1, 0.6))
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and G.phase != "done" and not get_tree().paused:
+		_txt("Click to play", Vector2(W / 2 - 100, H / 2 - 30), 18, NEON, HORIZONTAL_ALIGNMENT_CENTER, 200)
+
+func _prompt(p) -> String:
+	var m = G.mission
+	if m == null: return ""
+	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
+	for v in m.trucks:
+		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
+	if G.wreck.has("pos") and G.craft:
+		if not m.hatch_open and m.charge_t < 0 and p.pos.distance_to(G.craft.hatch_p) < 4.5: return "[F] place breaching charge"
+		if m.item and m.item.visible and p.pos.distance_to(m.item.global_position) < 3.0: return "[F] tag: " + str(m.item.get_meta("name"))
+		for a in G.aliens:
+			if not a.dead and not a.captured and not a.hidden and p.pos.distance_to(a.pos) < 2.5 and (a.beh == "plead" or a.beh == "playdead" or a.hp < a.hp_max * 0.35):
+				return "[F] restrain"
+	return ""
+
+func show_panel(bb: String) -> void:
+	panel_label.text = bb
+	panel.visible = true
+
+func hide_panel() -> void:
+	panel.visible = false
+
+func debrief() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var s := G.stats
+	var tm := int(G.t - s.start)
+	var sp: Dictionary = Core.SPECIES[s.species]
+	show_panel("[center][font_size=26][color=#46f59a]EXTRACTION COMPLETE[/color][/font_size]\n%s %s — recovered[/center]\n\nMission time\t\t%dm %ds\nRounds fired / hits\t%d / %d\nOccupants killed\t\t%d\nOccupants captured\t%d\nUnaccounted for\t\t%d\nTeam casualties\t\t%d\n\n[i]This sortie did not happen. You were never here.[/i]\n\n[center]Press Enter for the main menu[/center]" % [sp.name, sp.craft, tm / 60, tm % 60, s.shots, s.hits, s.killed, s.captured, s.escaped, s.casualties])

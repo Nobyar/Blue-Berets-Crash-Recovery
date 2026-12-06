@@ -1,0 +1,508 @@
+extends Node3D
+## The player: movement (speeds, stamina, stances from updatePlayer in 04_chars.js), weapons, DEW-7, interaction.
+
+const WEAPONS := [
+	{"id": "carbine", "name": "M4A1 CARBINE", "mag": 30, "res": 210, "rpm": 780, "auto": true, "dmg": 34, "ads_fov": 48, "rec": [0.011, 0.005], "spread": 0.0012, "hip": 0.022, "rt": 1.7, "snd": "car", "key": KEY_1},
+	{"id": "dmr", "name": "MK11 MARKSMAN RIFLE", "mag": 10, "res": 60, "rpm": 220, "auto": false, "dmg": 80, "ads_fov": 14, "rec": [0.03, 0.008], "spread": 0.0002, "hip": 0.035, "rt": 2.2, "snd": "dmr", "key": KEY_2},
+	{"id": "pistol", "name": "M17 SIDEARM", "mag": 17, "res": 68, "rpm": 420, "auto": false, "dmg": 25, "ads_fov": 62, "rec": [0.02, 0.008], "spread": 0.004, "hip": 0.018, "rt": 1.4, "snd": "pis", "key": KEY_3},
+	{"id": "knife", "name": "COMBAT KNIFE", "melee": true, "ads_fov": 75, "key": KEY_4},
+	{"id": "emitter", "name": "DEW-7 EMITTER", "tool": true, "ads_fov": 34, "key": KEY_5},
+]
+const RECOIL_PAT := [0, 0.3, -0.2, 0.5, 0.8, 0.3, -0.5, -0.9, -0.4, 0.4, 0.9, 0.5, -0.3, -0.8]
+const DEW_CONE := 0.07
+const DEW_GRACE := 0.65
+const BASE_FOV := 75.0
+
+var pos := Vector3.ZERO
+var vel := Vector3.ZERO
+var yaw := 0.0
+var pitch := 0.0
+var stance := 0
+var eye := 1.68
+var on_ground := true
+var hp := 100.0
+var stamina := 100.0
+var winded := false
+var sprinting := false
+var last_hurt := -99.0
+var dead := false
+var dead_t := 0.0
+var w := 0
+var ammo := []
+var reserve := []
+var reload_t := 0.0
+var fire_cd := 0.0
+var shot_n := 0
+var ads := 0.0
+var bob := 0.0
+var shake := 0.0
+var rec_p := 0.0
+var rec_y := 0.0
+var veh: Node3D = null
+var vyaw := 0.0
+var nv := false
+var light_on := false
+var beam_on := false
+var dew_grace := 0.0
+var on_target := false
+var lean := 0.0
+var land := 0.0
+var swap_t := 0.0
+var knife_t := 0.0
+var frozen := 0.0
+var hurt_flash := 0.0
+
+var cam: Camera3D
+var vm_root: Node3D
+var vms := []
+var flash_light: SpotLight3D
+var muzzle_light: OmniLight3D
+var muzzle_flash: MeshInstance3D
+var beam: MeshInstance3D
+var beam_mat: StandardMaterial3D
+var beam_light: OmniLight3D
+var _mouse := Vector2.ZERO
+var _lmb := false
+var _lmb_pressed := false
+var _rmb := false
+var _pressed := {}
+
+func _ready() -> void:
+	cam = Camera3D.new()
+	cam.fov = BASE_FOV
+	cam.near = 0.03
+	cam.far = 9000.0
+	add_child(cam)
+	cam.current = true
+	G.cam = cam
+	vm_root = Node3D.new()
+	vm_root.scale = Vector3.ONE * 0.74
+	cam.add_child(vm_root)
+	for wd in WEAPONS:
+		var m := Viewmodel.build(wd.id)
+		m.visible = false
+		vm_root.add_child(m)
+		vms.append(m)
+		ammo.append(wd.get("mag", 0))
+		reserve.append(wd.get("res", 0))
+	var fill := OmniLight3D.new()   # a soft key light on the weapon only (layer 2), so the gun reads at dusk and at night
+	fill.light_cull_mask = 2; fill.omni_range = 1.4; fill.light_energy = 0.55; fill.light_color = Color(1.0, 0.95, 0.9)
+	cam.add_child(fill); fill.position = Vector3(0.35, 0.25, 0.1)
+	flash_light = SpotLight3D.new()
+	flash_light.spot_range = 60; flash_light.spot_angle = 22; flash_light.light_energy = 3.0; flash_light.visible = false
+	flash_light.light_color = Color(1.0, 0.95, 0.85); flash_light.shadow_enabled = true
+	cam.add_child(flash_light)
+	flash_light.position = Vector3(0.15, -0.1, 0)
+	muzzle_light = OmniLight3D.new()
+	muzzle_light.omni_range = 9; muzzle_light.light_color = Color(1.0, 0.7, 0.35); muzzle_light.light_energy = 0
+	cam.add_child(muzzle_light)
+	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.albedo_color = Color(1.0, 0.75, 0.4)
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
+	fm.albedo_texture = _flash_tex()
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fm.emission_enabled = true; fm.emission = Color(1.0, 0.6, 0.25); fm.emission_energy_multiplier = 6.0
+	var q := QuadMesh.new(); q.size = Vector2(0.22, 0.22)
+	muzzle_flash = Mk.inst(cam, q, fm, Vector3(0.1, -0.06, -0.85))
+	muzzle_flash.visible = false
+	muzzle_flash.layers = 2
+	beam_mat = StandardMaterial3D.new()
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	beam_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.7)
+	beam_mat.emission_enabled = true; beam_mat.emission = Color(0.5, 0.85, 1.0); beam_mat.emission_energy_multiplier = 8.0
+	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var bc := CylinderMesh.new(); bc.top_radius = 0.06; bc.bottom_radius = 0.012; bc.height = 1.0; bc.radial_segments = 6; bc.rings = 1
+	beam = Mk.inst(G.root3d, bc, beam_mat)
+	beam.visible = false
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam_light = OmniLight3D.new(); beam_light.omni_range = 18; beam_light.light_color = Color(0.5, 0.85, 1.0); beam_light.visible = false
+	G.root3d.add_child(beam_light)
+	select(0)
+
+func _flash_tex() -> Texture2D:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var d := Vector2(x - 31.5, y - 31.5)
+			var a := atan2(d.y, d.x)
+			var r := d.length() / 32.0
+			var star := 0.5 + 0.5 * pow(absf(cos(a * 3.0)), 6.0)
+			var v := clampf(1.0 - r / (0.45 + 0.55 * star), 0, 1)
+			img.set_pixel(x, y, Color(1, 1, 1, v * v))
+	return ImageTexture.create_from_image(img)
+
+func spawn_at(p: Vector3, y: float) -> void:
+	pos = p
+	pos.y = Core.height_at(p.x, p.z)
+	yaw = y
+	pitch = 0.0
+	hp = 100.0
+	dead = false
+	vel = Vector3.ZERO
+	stance = 0
+
+func wdef() -> Dictionary:
+	return WEAPONS[w]
+
+func select(i: int) -> void:
+	if i < 0 or i >= WEAPONS.size(): return
+	w = i
+	for k in vms.size(): vms[k].visible = k == i
+	swap_t = 0.35
+	reload_t = 0.0
+	beam_on = false
+
+# ---------------------------------------------------------------- input
+func _unhandled_input(e: InputEvent) -> void:
+	if G.phase == "menu" or get_tree().paused: return
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_mouse += e.relative
+	elif e is InputEventMouseButton:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and e.pressed:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_lmb = e.pressed
+			if e.pressed: _lmb_pressed = true
+		elif e.button_index == MOUSE_BUTTON_RIGHT: _rmb = e.pressed
+		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP: select((w + WEAPONS.size() - 1) % WEAPONS.size())
+		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_DOWN: select((w + 1) % WEAPONS.size())
+	elif e is InputEventKey and e.pressed and not e.echo:
+		_pressed[e.physical_keycode] = true
+
+func key(k: Key) -> bool:
+	return Input.is_physical_key_pressed(k)
+
+func hit(k: Key) -> bool:
+	return _pressed.get(k, false)
+
+# ---------------------------------------------------------------- update
+func tick(dt: float) -> void:
+	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / BASE_FOV, ads))
+	if frozen > 0: frozen -= dt; _mouse *= 0.04
+	# gamepad look / move
+	var rs := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if rs.length() > 0.15: _mouse += rs * rs.length() * dt * 1400.0
+	if dead:
+		dead_t += dt
+		eye = lerpf(eye, 0.25, dt * 3)
+		_place_cam(dt, 1.2)
+		_mouse = Vector2.ZERO
+		_pressed.clear()
+		if dead_t > 4.0 and G.mission: G.mission.respawn()
+		return
+	if veh == null:
+		yaw -= _mouse.x * sens
+	else:
+		vyaw = clampf(vyaw - _mouse.x * sens, -2.6, 2.6)
+	pitch = clampf(pitch - _mouse.y * sens, -1.5, 1.5)
+	_mouse = Vector2.ZERO
+	if G.t - last_hurt > 6.0: hp = minf(100.0, hp + dt * 4.0)
+	hurt_flash = maxf(0.0, hurt_flash - dt * 1.5)
+	if hit(KEY_N): nv = not nv
+	if hit(KEY_L): light_on = not light_on
+	flash_light.visible = light_on
+	if hit(KEY_X) and G.mission: G.mission.ping()
+	if veh:
+		if hit(KEY_F): veh.exit_vehicle()
+		_pressed.clear()
+		return
+	_move(dt)
+	_weapons(dt)
+	if hit(KEY_F) and G.mission: G.mission.interact()
+	_place_cam(dt, 0.0)
+	_pressed.clear()
+	_lmb_pressed = false
+
+func _move(dt: float) -> void:
+	if hit(KEY_C): stance = 0 if stance == 1 else 1
+	if hit(KEY_Z): stance = 0 if stance == 2 else 2
+	eye = lerpf(eye, [1.68, 1.05, 0.36][stance], 1.0 - exp(-dt * 9.0))
+	var ls := Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
+	if ls.length() < 0.15: ls = Vector2.ZERO
+	var f := (1.0 if key(KEY_W) else 0.0) - (1.0 if key(KEY_S) else 0.0) - ls.y
+	var s := (1.0 if key(KEY_D) else 0.0) - (1.0 if key(KEY_A) else 0.0) + ls.x
+	if frozen > 0: f = 0; s = 0
+	var moving := absf(f) + absf(s) > 0.1
+	if stamina <= 2: winded = true
+	elif stamina > 22: winded = false
+	sprinting = (key(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_STICK)) and f > 0.5 and stance == 0 and not winded and ads < 0.5
+	var mx: float = 7.6 if sprinting else [4.4, 2.3, 0.9][stance]
+	if ads > 0.5: mx *= 0.6
+	var fw := Core.fwd_of(yaw)
+	var rt := Core.right_of(yaw)
+	var wl := maxf(Vector2(f, s).length(), 1.0)
+	var wx := (fw.x * f + rt.x * s) / wl * mx
+	var wz := (fw.z * f + rt.z * s) / wl * mx
+	var n := Core.normal_at(pos.x, pos.z)
+	var was := on_ground
+	if on_ground:
+		var k := minf(1.0, dt * (10.0 if moving else 13.0))
+		vel.x += (wx - vel.x) * k
+		vel.z += (wz - vel.z) * k
+		if n.y < 0.7: vel.x += n.x * 14 * dt; vel.z += n.z * 14 * dt
+		if hit(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A):
+			if stance: stance = 0
+			elif stamina > 6: vel.y = 4.9; on_ground = false; stamina -= 7
+	else:
+		vel.x += (wx - vel.x) * dt * 1.2
+		vel.z += (wz - vel.z) * dt * 1.2
+		vel.y -= 12.5 * dt
+	pos += vel * dt
+	_collide()
+	var gh := ground_at(pos.x, pos.z, pos.y)
+	if pos.y <= gh + 0.001 or (was and pos.y - gh < 0.5 and vel.y <= 0.01):
+		if not was:
+			land = minf(1.0, -vel.y / 8.0)
+			if vel.y < -14: hurt((-vel.y - 14) * 7, "fall")
+		pos.y = gh; vel.y = 0; on_ground = true
+	else:
+		on_ground = false
+	pos.x = clampf(pos.x, -Core.EDGE, Core.EDGE)
+	pos.z = clampf(pos.z, -Core.EDGE, Core.EDGE)
+	var spd := Vector2(vel.x, vel.z).length()
+	stamina = clampf(stamina + (-9.0 if sprinting else (7.0 if moving else 14.0)) * dt, 0, 100)
+	lean = lerpf(lean, (1.0 if key(KEY_E) else 0.0) - (1.0 if key(KEY_Q) else 0.0), 1.0 - exp(-dt * 9))
+	bob += spd * dt * (1.4 if sprinting else 1.9)
+
+func ground_at(x: float, z: float, _y: float) -> float:
+	var h := Core.height_at(x, z)
+	if G.world:
+		for c in G.world.colliders:
+			if c.get("deck", false):
+				var dx: float = x - c.x
+				var dz: float = z - c.z
+				var lx: float = dx * c.cs - dz * c.sn
+				var lz: float = dx * c.sn + dz * c.cs
+				if absf(lx) < c.hw and absf(lz) < c.hd and _y >= c.y1 - 0.6: h = maxf(h, c.y1)
+	return h
+
+func _collide() -> void:
+	if G.world == null: return
+	var tmp := Char.new()
+	tmp.radius = 0.38
+	tmp.pos = pos
+	for c in G.world.colliders:
+		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
+		if pos.y > c.y1 - 0.05: continue
+		tmp._push_box(c)
+	if G.wreck.has("pos"):
+		var wp: Vector3 = G.wreck.pos
+		var r: float = G.wreck.R * 0.8 + 0.38
+		var d := Vector2(tmp.pos.x - wp.x, tmp.pos.z - wp.z)
+		if d.length() < r:
+			var nn := d.normalized() if d.length() > 0.01 else Vector2(1, 0)
+			tmp.pos.x = wp.x + nn.x * r; tmp.pos.z = wp.z + nn.y * r
+	pos.x = tmp.pos.x; pos.z = tmp.pos.z
+	tmp.free()
+
+func _place_cam(dt: float, roll: float) -> void:
+	shake = maxf(0.0, shake - dt * 2.5)
+	land = maxf(0.0, land - dt * 3.0)
+	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
+	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
+	var spd := Vector2(vel.x, vel.z).length()
+	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8)
+	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.02
+	var lean_off := Core.right_of(yaw) * lean * 0.35
+	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
+	cam.position = Vector3.ZERO
+	rotation = Vector3.ZERO
+	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll)
+	var wd := wdef()
+	var tfov := lerpf(BASE_FOV, wd.ads_fov, ads) if veh == null else BASE_FOV
+	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
+	# viewmodel sway / bob / ADS / swap
+	var vm: Node3D = vms[w]
+	var hipp := Vector3(0.16, -0.17, -0.34)
+	var adsp := Vector3(0.0, -0.074, -0.24) if wd.id == "carbine" else (Vector3(0.0, -0.074, -0.17) if wd.id == "dmr" else Vector3(0.0, -0.075, -0.3))
+	if wd.id == "knife": adsp = hipp
+	var p := hipp.lerp(adsp, ads)
+	p.y += sin(bob * PI * 2.0) * 0.008 * minf(1.0, spd / 4.0) - swap_t * 0.5 - land * 0.04
+	p.x += cos(bob * PI) * 0.008 * minf(1.0, spd / 4.0) * (1.0 - ads)
+	if sprinting: p += Vector3(0.05, -0.05, 0.0)
+	vm.position = vm.position.lerp(p, 1.0 - exp(-dt * 20))
+	var sprint_rot := Vector3(-0.25, 0.6, 0.2) if sprinting and wd.id != "knife" else Vector3.ZERO
+	vm.rotation = vm.rotation.lerp(sprint_rot + Vector3(knife_t * -1.2, knife_t * 0.6, 0), 1.0 - exp(-dt * 12))
+	vm_root.visible = veh == null and not dead
+	swap_t = maxf(0.0, swap_t - dt * 2.5)
+
+# ---------------------------------------------------------------- weapons
+func _weapons(dt: float) -> void:
+	for i in WEAPONS.size():
+		if hit(WEAPONS[i].key): select(i)
+	if hit(KEY_LEFT): select((w + WEAPONS.size() - 1) % WEAPONS.size())
+	if hit(KEY_RIGHT): select((w + 1) % WEAPONS.size())
+	var wd := wdef()
+	var want_ads := (_rmb or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.4) and not sprinting
+	ads = move_toward(ads, 1.0 if want_ads else 0.0, dt * 6.0)
+	var trig := _lmb or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.4
+	fire_cd -= dt
+	knife_t = maxf(0.0, knife_t - dt * 4.0)
+	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
+	if muzzle_light.light_energy < 0.1: muzzle_flash.visible = false
+	beam_on = false
+	if wd.get("tool", false):
+		beam_on = trig and swap_t <= 0
+		_dew(dt)
+		return
+	_dew(dt)
+	if wd.get("melee", false):
+		if (_lmb_pressed or (trig and fire_cd <= 0)) and fire_cd <= 0:
+			fire_cd = 0.55; knife_t = 1.0
+			_melee()
+		return
+	if reload_t > 0:
+		reload_t -= dt
+		if reload_t <= 0:
+			var need: int = wd.mag - ammo[w]
+			var take: int = mini(need, reserve[w])
+			ammo[w] += take; reserve[w] -= take
+		return
+	if (hit(KEY_R) or Input.is_joy_button_pressed(0, JOY_BUTTON_X)) and ammo[w] < wd.mag and reserve[w] > 0:
+		reload_t = wd.rt
+		G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
+		get_tree().create_timer(wd.rt * 0.6).timeout.connect(func(): G.sfx("magin", Vector3.INF, -6))
+		return
+	var want: bool = trig and (wd.auto or _lmb_pressed or not _lmb)
+	if want and fire_cd <= 0 and swap_t <= 0 and not sprinting:
+		if ammo[w] <= 0:
+			if reserve[w] > 0: reload_t = wd.rt; G.sfx("magout", Vector3.INF, -6)
+			fire_cd = 0.25
+			return
+		if not wd.auto and not _lmb_pressed and _lmb: return
+		_fire(wd)
+
+func _fire(wd: Dictionary) -> void:
+	fire_cd = 60.0 / wd.rpm
+	ammo[w] -= 1
+	shot_n += 1
+	G.stats.shots = G.stats.get("shots", 0) + 1
+	var rp: float = RECOIL_PAT[shot_n % RECOIL_PAT.size()]
+	rec_p += wd.rec[0] * (1.0 - ads * 0.4)
+	rec_y += wd.rec[1] * rp
+	pitch += wd.rec[0] * 0.35
+	shake = maxf(shake, 0.15)
+	muzzle_light.light_energy = 6.0
+	muzzle_flash.visible = true
+	muzzle_flash.rotation.z = randf() * TAU
+	muzzle_flash.position = Vector3(0.17, -0.12, -1.0).lerp(Vector3(0.0, -0.05, -0.9), ads)
+	G.sfx(wd.snd + str(1 + randi() % 3), Vector3.INF, -3.0, randf_range(0.96, 1.04))
+	var spread: float = lerpf(wd.hip, wd.spread, ads) + Vector2(vel.x, vel.z).length() * 0.002
+	var from := cam.global_position
+	var dir := (-cam.global_basis.z + cam.global_basis.x * randf_range(-spread, spread) + cam.global_basis.y * randf_range(-spread, spread)).normalized()
+	var res := shoot_ray(from, dir, 1200.0)
+	if G.mission: G.mission.tracer(from + dir * 1.2 + cam.global_basis.x * 0.12 - cam.global_basis.y * 0.08, res.point, Color(1.0, 0.75, 0.4))
+	if res.has("char"):
+		var ch: Char = res.char
+		var dmg: float = wd.dmg * (2.2 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
+		G.stats.hits = G.stats.get("hits", 0) + 1
+		if G.mission: G.mission.damage_char(ch, dmg, dir, "player")
+	elif res.has("ground") and G.mission:
+		G.mission.impact_fx(res.point, res.normal)
+
+## Ray from the eye: occupants/team bodies, the wreck hull (sphere-ish), the terrain. Returns {point, char?, part?, ground?}.
+func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
+	var best_t := max_d
+	var out := {"point": from + dir * max_d}
+	for a in G.aliens:
+		var h: Array = a.ray_hit(from, dir, best_t)
+		if h.size() > 0 and h[0] < best_t: best_t = h[0]; out = {"point": from + dir * h[0], "char": a, "part": h[1]}
+	# terrain march
+	var step := 1.5
+	var t := 0.5
+	while t < best_t:
+		var p := from + dir * t
+		if Core.height_at(p.x, p.z) > p.y:
+			var lo := t - step
+			var hi := t
+			for k in 8:
+				var mid := (lo + hi) * 0.5
+				var pm := from + dir * mid
+				if Core.height_at(pm.x, pm.z) > pm.y: hi = mid
+				else: lo = mid
+			var pp := from + dir * hi
+			return {"point": pp, "ground": true, "normal": Core.normal_at(pp.x, pp.z)}
+		t += step
+		step = minf(step * 1.04, 6.0)
+	if G.wreck.has("pos") and not out.has("char"):
+		var wp: Vector3 = G.wreck.pos
+		var r: float = G.wreck.R * 0.7
+		var oc := from - wp
+		var b := oc.dot(dir)
+		var disc := b * b - (oc.dot(oc) - r * r)
+		if disc > 0:
+			var th := -b - sqrt(disc)
+			if th > 0 and th < best_t:
+				var pp := from + dir * th
+				return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
+	return out
+
+func _melee() -> void:
+	G.sfx("cas1", Vector3.INF, -12, 0.6)
+	var from := cam.global_position
+	var dir := -cam.global_basis.z
+	for a in G.aliens:
+		var h: Array = a.ray_hit(from, dir, 2.2)
+		if h.size() > 0 and G.mission:
+			G.mission.damage_char(a, 55.0, dir, "player")
+			return
+
+## DEW-7: lock cone, range, line of sight and grace as updateDowning() in 05_craft.js.
+func _dew(dt: float) -> void:
+	on_target = false
+	beam.visible = false
+	beam_light.visible = false
+	var c = G.craft
+	var fl: bool = c != null and c.state == "flying" and c.summon <= 0
+	var glow: MeshInstance3D = vms[4].get_node_or_null("glow")
+	if not beam_on:
+		if glow: glow.material_override.emission_energy_multiplier = 2.0
+		return
+	var from := cam.global_position
+	var dir := -cam.global_basis.z
+	var d := 0.0
+	var ang := 9.0
+	var los := false
+	if fl:
+		var to: Vector3 = c.global_position - from
+		d = to.length()
+		ang = acos(clampf(to.dot(dir) / d, -1, 1))
+		los = d < 4000 and Core.terrain_los(from, c.global_position)
+	var soft: float = clampf(c.dis / 40.0, 0, 1) if c else 0.0
+	var cone: float = DEW_CONE + soft * 0.06 + (c.R / maxf(d, 1.0) if c else 0.0)
+	var hit_ := fl and los and d < 1700.0 and ang < cone
+	if hit_: dew_grace = DEW_GRACE
+	elif fl and los and dew_grace > 0 and ang < cone * 2.2:
+		dew_grace -= dt; hit_ = true
+	on_target = hit_
+	if hit_: c.beam(dt * (3.0 if G.god else 1.0))
+	var o: Vector3 = glow.global_position if glow else from + dir
+	var e: Vector3 = c.global_position if hit_ else from + dir * 900.0
+	var L := o.distance_to(e)
+	beam.visible = true
+	beam.global_position = (o + e) * 0.5
+	beam.look_at(e, Vector3.UP if absf((e - o).normalized().y) < 0.99 else Vector3.RIGHT)
+	beam.rotate_object_local(Vector3.RIGHT, -PI / 2)
+	var wob := randf_range(0.7, 1.3)
+	beam.scale = Vector3(wob * (1.0 + L / 150.0), L, wob * (1.0 + L / 150.0))
+	beam_mat.albedo_color.a = randf_range(0.35, 0.8)
+	beam_light.visible = true
+	beam_light.global_position = o + (e - o).normalized() * 2.0
+	beam_light.light_energy = randf_range(1.5, 3.0)
+	shake = maxf(shake, 0.25)
+	if glow: glow.material_override.emission_energy_multiplier = randf_range(3, 8)
+
+func hurt(dmg: float, _src: String = "") -> void:
+	if dead or G.god: return
+	hp -= dmg
+	last_hurt = G.t
+	hurt_flash = minf(1.0, hurt_flash + dmg / 30.0)
+	shake = maxf(shake, 0.4)
+	if hp <= 0:
+		hp = 0; dead = true; dead_t = 0.0
+		if G.mission: G.mission.on_player_dead()
