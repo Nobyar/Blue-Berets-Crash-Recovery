@@ -572,11 +572,7 @@ function buildPlayerRig() {
   const arms = (g, lz = -0.2, ly = -0.035, rz = 0.09) => { limb(g, [-0.2, -0.2, 0.22], [-0.03, ly - 0.02, lz + 0.04], 0.04, sleeve); hand(g, -0.012, ly, lz); limb(g, [0.13, -0.22, 0.34], [0.02, -0.1, rz + 0.03], 0.042, sleeve); hand(g, 0.006, -0.085, rz, 1.05); };
   const mk = f => { const g = new THREE.Group(); f(g); vm.add(g); vmModels.push(g); g.visible = false; return g; };
   mk(g => { // carbine
-    B(g, 0.042, 0.072, 0.21, dark, 0, 0, 0.02, 0.008); C(g, 0.027, 0.025, 0.27, poly, 0, 0.004, -0.22, 8); B(g, 0.016, 0.01, 0.46, dark, 0, 0.04, -0.12, 0.002); C(g, 0.0095, 0.0095, 0.17, steel, 0, 0.004, -0.42); C(g, 0.014, 0.012, 0.055, steel, 0, 0.004, -0.52, 10);
-    g.userData.rear = [C(g, 0.016, 0.016, 0.2, dark, 0, 0.006, 0.22), B(g, 0.04, 0.085, 0.15, poly, 0, -0.012, 0.3, 0.012), B(g, 0.042, 0.115, 0.022, poly, 0, -0.018, 0.385, 0.008)]; // buffer tube and stock: at the cheek when aimed, so they drop out of view instead of being cut by the near plane
-    B(g, 0.03, 0.1, 0.044, poly, 0, -0.082, 0.092, 0.01).rotation.x = -0.3; (g.userData.mag = B(g, 0.026, 0.16, 0.06, dark, 0, -0.105, -0.02, 0.008)).rotation.x = 0.17; B(g, 0.006, 0.01, 0.07, dark, 0, -0.05, 0.045, 0.002);
-    const ot = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.075, 20, 1, true).rotateX(Math.PI / 2), mat(0x101112, { roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide })); ot.position.set(0, 0.068, -0.02); g.add(ot); B(g, 0.03, 0.012, 0.05, dark, 0, 0.037, -0.02, 0.003); const lens = new THREE.Mesh(new THREE.CircleGeometry(0.023, 20), new THREE.MeshBasicMaterial({ color: 0x406080, transparent: true, opacity: 0.06, depthWrite: false })); lens.position.set(0, 0.068, -0.055); g.add(lens);
-    g.userData.dot = B(g, 0.003, 0.003, 0.001, new THREE.MeshBasicMaterial({ color: 0xff2200 }), 0, 0.068, -0.04, 0.0005); C(g, 0.014, 0.016, 0.09, dark, 0.036, 0.006, -0.3, 10); B(g, 0.012, 0.014, 0.05, dark, 0.024, 0.012, 0.03, 0.003);
+    vmCarbine(g, { gm, dark, poly, steel, stip });
     arms(g); g.userData.ads = [0, -0.068, -0.3];
   });
   mk(g => { // marksman rifle
@@ -614,7 +610,6 @@ function buildPlayerRig() {
   muzzleLight = new THREE.PointLight(0xffc070, 0, 18, 2); muzzleLight.position.set(0.15, -0.1, -0.9); camera.add(muzzleLight);
   flashlight = new THREE.SpotLight(0xf2f6ff, 0, 150, 0.5, 0.7, 0.95); flashlight.position.set(0.16, -0.12, -0.62); flashlight.target.position.set(0.02, -0.02, -8); camera.add(flashlight, flashlight.target); flashlight.shadow.mapSize.set(1024, 1024); flashlight.shadow.camera.near = 0.6; flashlight.shadow.bias = -0.002;
   // body awareness: legs, boots and plate carrier visible when looking down
-  detail(vmModels[0], { rail: [[0, 0.046, -0.3, 0.1]], pins: [[0, -0.02, 0.06], [0, -0.03, 0.14]], grooves: [[0.022, -0.06, 0.1, 5], [-0.022, -0.06, 0.1, 5]] });
   detail(vmModels[1], { rail: [[0, 0.05, -0.34, 0.08]], pins: [[0, -0.02, 0.08]], grooves: [[0.023, -0.06, 0.12, 6], [-0.023, -0.06, 0.12, 6]] });
   bodyRig = new THREE.Group(); scene.add(bodyRig); const leg = mat(0x111214, { roughness: 0.95 }), boot = mat(0x0a0a0b, { roughness: 0.6 }), gear = mat(0x18191b, { roughness: 0.75 });
   bodyRig.userData.legs = [-1, 1].map(s => { const g = new THREE.Group(); g.position.set(s * 0.12, 0.92, 0); const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.72, 4, 10), leg); th.position.y = -0.44; g.add(th); B(g, 0.12, 0.11, 0.3, boot, 0, -0.865, -0.06, 0.035); const kp = new THREE.Mesh(unitSph, boot); kp.scale.set(0.075, 0.085, 0.06); kp.position.set(0, -0.42, -0.07); g.add(kp); B(g, 0.07, 0.2, 0.12, gear, s * 0.105, -0.22, 0, 0.02); bodyRig.add(g); return g; });
