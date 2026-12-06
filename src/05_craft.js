@@ -63,7 +63,16 @@ function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
   c.pos.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]) + 80; c.ai.tgt.copy(c.pos);
-  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); } return c;
+  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); c.summon = SUMMON_T; c.gone = true; c.g.visible = false; for (const d of c.drones) d.g.visible = false; } return c;
+}
+/* The summoning: when the alert goes out the craft is not over the camp yet. For SUMMON_T seconds the psionic assets work to pull
+   it in (the chatter is in SUMMON, 055_lines.js); until then it is hidden, silent and cannot be touched, then it arrives over its
+   first-contact spot. Was 0: the craft was in the sky the moment the mission started. */
+const SUMMON_T = 15;
+function craftArrive(c, quiet) {
+  c.summon = 0; c.gone = false; c.g.visible = true; for (const d of c.drones) d.g.visible = true; c.g.position.copy(c.pos);
+  if (!quiet) { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 400), col = c.S.col; fxSparks(c.pos, 40, 45, col, 0.8); for (let i = 0; i < 24; i++) PA.emit(c.pos.x + rand(-c.R, c.R), c.pos.y + rand(-3, 3), c.pos.z + rand(-c.R, c.R), 0, 0, 0, rand(0.4, 0.8), 6, 0.6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxTone(30, 110, 1.4, 0.55 * a, 'sine', dd / 343); sfxNoise(1.6, 160, 0.45 * a, 'lowpass', dd / 343, 0.8, 50); P.shake = Math.min(1.5, P.shake + 0.4 * a); }
+  if (typeof onCraftArrived === 'function') onCraftArrived(c, quiet);
 }
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
@@ -114,7 +123,7 @@ function craftFly(c, dt) {
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
-  if (c.state !== 'flying') return; c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
+  if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
   const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
   // keep the crash inside the map
   const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
@@ -360,7 +369,7 @@ function settleWreck(c) {
 }
 function updateCraft(dt) {
   const c = G.craft; if (G.flyby) { craftFly(G.flyby, dt); if (G.flyby) { const fb = G.flyby; fb.g.position.copy(fb.pos); fb.g.rotation.y += dt * 3; fb.light.position.copy(fb.pos); fb.light.position.y -= 12; fb.light.intensity = 220; } }
-  if (!c) return; c.t += dt;
+  if (!c) return; if (c.summon > 0) { c.summon -= dt; if (c.summon > 0) return; craftArrive(c); } c.t += dt;
   if (c.state === 'flying') { craftFly(c, dt); if (c.beamT < -1.5) c.dis = Math.max(0, c.dis - 1.3 * dt); if (c.dis >= 100) disableCraft(c); }
   else if (c.state === 'falling') craftFall(c, dt);
   if (c.state !== 'wrecked') c.g.position.copy(c.pos);
