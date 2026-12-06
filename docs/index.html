@@ -618,27 +618,44 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
   void main(){ vec3 d=normalize(vD); float h=max(d.y,0.0);
     vec3 c=mix(horizon,zenith,pow(h,0.42));
     float sd=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.99985,0.99995,sd)*40.0+pow(sd,300.0)*1.2+pow(sd,10.0)*0.22);
-    float md=max(dot(d,moonDir),0.0); c+=night*vec3(0.8,0.85,1.0)*(smoothstep(0.9998,0.99992,md)*5.0+pow(md,400.0)*0.15);
-    float b=dot(d,mwN); float band=exp(-b*b*22.0); float n=n3(d*5.0)*0.6+n3(d*14.0)*0.4; float dustLane=smoothstep(0.35,0.75,n3(d*9.0+3.0))*exp(-b*b*160.0);
-    c+=night*band*(vec3(0.055,0.06,0.085)*(0.3+1.4*n*n)-vec3(0.03)*dustLane)*smoothstep(0.0,0.25,d.y);
+    float md=max(dot(d,moonDir),0.0); vec3 mt=(d-moonDir*md)*650.0; float mare=0.8+0.3*n3(mt*1.7)-0.32*smoothstep(0.45,0.7,n3(mt*0.55+5.0)); c+=night*vec3(0.8,0.85,1.0)*(smoothstep(0.9998,0.99992,md)*5.0*mare+pow(md,400.0)*0.15+pow(md,30.0)*0.018);
+    float b=dot(d,mwN); vec3 gc=normalize(cross(mwN,vec3(0.0,1.0,0.0))); float lc=dot(normalize(d-mwN*b),gc); float core=exp(-(1.0-lc)*3.2); float band=exp(-b*b*(26.0-15.0*core))*(0.4+1.2*core); float n=n3(d*4.0)*0.5+n3(d*9.5)*0.3+n3(d*24.0)*0.2; float clump=smoothstep(0.32,0.78,n); float rift=smoothstep(0.45,0.68,n3(d*6.0+3.0)*0.65+n3(d*16.0+1.0)*0.35)*exp(-(b+0.015)*(b+0.015)*260.0)*(0.55+0.6*core); vec3 mwc=mix(vec3(0.045,0.055,0.085),vec3(0.075,0.064,0.05),core);
+    c+=night*band*mwc*(0.3+1.5*clump*clump)*(1.0-0.85*clamp(rift,0.0,1.0))*smoothstep(0.0,0.3,d.y); c+=night*(1.0-fogMix)*(vec3(0.005,0.008,0.004)*exp(-pow((d.y-0.1)/0.09,2.0))+vec3(0.004,0.003,0.001)*exp(-d.y*12.0));
     if(d.y>0.01&&cloud>0.0){ vec2 q=d.xz/(d.y+0.16)*1.25+vec2(uT*0.003,uT*0.001); float cl=n3(vec3(q,1.0))*0.5+n3(vec3(q*2.3,4.0))*0.3+n3(vec3(q*5.3,7.0))*0.2; cl=smoothstep(0.62-cloud*0.22,0.86-cloud*0.14,cl)*smoothstep(0.01,0.16,d.y); vec3 lit=mix(horizon*1.15,vec3(dot(horizon+zenith,vec3(0.4))),0.45)+sunCol*(pow(sd,5.0)*0.9+0.08)*(1.0-night); c=mix(c,lit,cl*(0.75-0.6*night)); }
     if(aur>0.0&&night>0.01) c+=aur*night*aurora(d,uT);
     if(d.y<0.0) c=mix(horizon,fogCol,clamp(-d.y*6.0,0.0,1.0));
     c=mix(c,fogCol,fogMix*(1.0-0.5*h)); gl_FragColor=vec4(max(c,0.0),1.0); }`,
 }));
 sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+/* stars: own random stream (so terrain seeds don't shift); brightness from a steep magnitude curve, size and glow grow with it, colour from a star-type mix (blue-white to orange); the shader twinkles them (more near the horizon) and dims and reddens them low in the sky */
+const STARS_N = 14000, STAR_SIZE = 1.6;
 const starGeo = new THREE.BufferGeometry();
 {
-  const n = 9000, p = new Float32Array(n * 3), c = new Float32Array(n * 3), u = v3(), ax = v3().crossVectors(mwN, UP).normalize(), ay = v3().crossVectors(mwN, ax);
+  const rnd = mulberry(4242), r = (a = 1, b) => b === undefined ? rnd() * a : a + rnd() * (b - a);
+  const n = STARS_N, p = new Float32Array(n * 3), c = new Float32Array(n * 3), sz = new Float32Array(n), tw = new Float32Array(n), u = v3(), ax = v3().crossVectors(mwN, UP).normalize(), ay = v3().crossVectors(mwN, ax);
+  const TYPES = [[0.1, [0.72, 0.84, 1.2]], [0.45, [0.95, 0.97, 1.05]], [0.25, [1.05, 0.97, 0.82]], [0.15, [1.12, 0.82, 0.58]], [0.05, [1.15, 0.68, 0.48]]];
   for (let i = 0; i < n; i++) {
-    if (i < n * 0.55) u.set(sr(-1, 1), sr(-1, 1), sr(-1, 1)).normalize();
-    else { const a = sr(TAU), o = (sr() + sr() + sr() - 1.5) * 0.28; u.copy(ax).multiplyScalar(Math.cos(a)).addScaledVector(ay, Math.sin(a)).addScaledVector(mwN, o).normalize(); }
+    if (i < n * 0.5) u.set(r(-1, 1), r(-1, 1), r(-1, 1)).normalize();
+    else { const a = r(TAU), o = (r() + r() + r() - 1.5) * 0.22; u.copy(ax).multiplyScalar(Math.cos(a)).addScaledVector(ay, Math.sin(a)).addScaledVector(mwN, o).normalize(); }
     if (u.y < -0.05) u.y = -u.y; p.set([u.x * 8000, u.y * 8000, u.z * 8000], i * 3);
-    const b = Math.pow(sr(), 6) * 1.0 + 0.1, t = sr(); c.set([b * (0.8 + 0.3 * t), b * 0.9, b * (1.1 - 0.3 * t)], i * 3);
+    const m = Math.pow(r(), 16), b = 0.1 + 1.7 * m; let k = r(), t = TYPES[0][1]; for (const [w, col] of TYPES) { if (k < w) { t = col; break; } k -= w; }
+    c.set([b * t[0], b * t[1], b * t[2]], i * 3); sz[i] = STAR_SIZE * (1 + 2.6 * Math.pow(m, 0.75)); tw[i] = r();
   }
-  starGeo.setAttribute('position', new THREE.BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  /* the old star field drew 49050 numbers from the shared sr() stream; draw them still, so everything seeded after it (map layouts) stays the same */
+  for (let i = 0; i < 49050; i++) sr();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.BufferAttribute(c, 3)); starGeo.setAttribute('sz', new THREE.BufferAttribute(sz, 1)); starGeo.setAttribute('tw', new THREE.BufferAttribute(tw, 1));
 }
-const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.5, sizeAttenuation: false, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+const stars = new THREE.Points(starGeo, new THREE.ShaderMaterial({ uniforms: { op: { value: 1 }, uT: { value: 0 }, px: { value: 1 } }, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false,
+  vertexShader: `attribute float sz,tw; uniform float uT,px,op; varying vec3 vC;
+    void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); vec3 wd=normalize((modelMatrix*vec4(position,0.0)).xyz); float alt=max(wd.y,0.0);
+      float ext=smoothstep(-0.03,0.3,alt); float sc=(0.12+0.55*(1.0-smoothstep(0.0,0.45,alt)))*sin(uT*(5.0+tw*11.0)+tw*61.0)*sin(uT*(2.3+tw*4.0)+tw*17.0);
+      vC=color*mix(vec3(1.0,0.72,0.5),vec3(1.0),ext)*(0.15+0.85*ext)*(1.0+sc)*op; gl_PointSize=sz*px*(0.85+0.15*ext); }`,
+  fragmentShader: `varying vec3 vC; void main(){ vec2 q=gl_PointCoord-0.5; float r2=dot(q,q)*4.0; float a=exp(-r2*5.0)+0.12*exp(-r2*1.2); if(a<0.01) discard; gl_FragColor=vec4(vC*a,1.0); }`,
+}));
+/* the sky's Milky Way band turns with the star field (stars.rotation.y follows the clock); keep the shader's mwN in step, and feed the star shader its fade, time and pixel ratio */
+const mwN0 = mwN.clone();
+sky.onBeforeRender = () => { mwN.copy(mwN0).applyAxisAngle(UP, stars.rotation.y); };
+stars.onBeforeRender = (r) => { const U = stars.material.uniforms; U.op.value = stars.material.opacity; U.uT.value = G.t; U.px.value = r.getPixelRatio(); };
 stars.frustumCulled = false; stars.renderOrder = -9; scene.add(stars);
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 10, far: 700 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
