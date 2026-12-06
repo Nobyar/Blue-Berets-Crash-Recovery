@@ -3067,7 +3067,7 @@ function updateDropMags(dt) {
 function collideDynamic(p, r) {
   let hit = null; const test = (x, z, rad, y1) => { const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), m = rad + r; if (d < m && d > 1e-4 && p.y < y1) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); hit = { y1 }; } };
   for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, v.type === 'sled' ? 1.1 : 1.7, v.pos.y + v.K.bodyH);
-  if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); }
+  if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); if (p.y < top && wreckGridPush(p, r)) hit = { y1: top }; }
   for (const d of G.debris) if (d.rest && d.r > 0.9 && !d.gone) test(d.p.x, d.p.z, d.r * 0.6, d.p.y + d.r * 0.7);
   return hit;
 }
@@ -3730,7 +3730,7 @@ class Craft {
   dispose() { scene.remove(this.g); freeLight(this.light); freeGPU(this.g); for (const d of this.drones) { scene.remove(d.g); freeGPU(d.g); } }
 }
 /* every craft, its wreck, hatch, breach decals and drones are built fresh per mission: hand their buffers and shader programs back to the GPU when it goes, or each mission leaves a few hundred behind. A shared geometry or material that is still in use elsewhere is simply uploaded again on its next draw. */
-function freeGPU(root) { const ms = new Set(); root.traverse(o => { if (o.geometry && o.geometry !== unitCyl) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) ms.add(m); }); for (const m of ms) m.dispose(); }
+function freeGPU(root) { const ms = new Set(); root.traverse(o => { if (o.geometry && o.geometry !== unitCyl) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) ms.add(m); }); for (const m of ms) if (m !== terrainMat) m.dispose(); }
 function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
@@ -3793,16 +3793,52 @@ function craftFly(c, dt) {
   // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
   if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
+  if (Math.hypot(c.vel.x, c.vel.z) > 5) c.lastHead = Math.atan2(c.vel.z, c.vel.x);   /* the line it was last moving on, for the fall */
+}
+/* The fall once it is knocked out. It used to be turned toward a point in its working area, popped upward and eased down at
+   0.82 g, taking ten seconds or more from a high pass. Now it keeps the heading and most of the speed it was flying with, the
+   lift goes all at once and it drops along that line, nose following the path, a little quicker than a dead weight would. On the
+   way down its drive coughs back to life once or twice, a short surge of lift and light, then dies again. */
+const FALL_QUICK = 0.85;       /* the fall takes this share of the time a dead weight would need (the nose-down dive adds a little to gravity) */
+const FALL_T_MAX = 6;          /* ...and never more than this many seconds, however high it was */
+const FALL_KEEP = 0.85;        /* share of its flying speed it keeps */
+const FALL_SINK = 14;          /* m/s of sink the moment the lift goes */
+const FALL_DRAG = 0.03;        /* horizontal drag per second while falling (was 0.12) */
+const FALL_BAND = [380, 950];  /* the impact and slide stay this far from the bunker, metres (the crash used to be steered to within 70 m of the working area's centre) */
+const FALL_COUGH = 0.35;       /* how long each surge of lift lasts, seconds */
+function fallPath(c) {
+  const gy = heightAt(c.pos.x, c.pos.z), alt = Math.max(30, c.pos.y - gy), T = clamp((Math.sqrt(FALL_SINK * FALL_SINK + 2 * 9.81 * alt) - FALL_SINK) / 9.81 * FALL_QUICK, 3.2, FALL_T_MAX);
+  let hs = Math.hypot(c.vel.x, c.vel.z), a = Math.atan2(c.vel.z, c.vel.x);
+  if (hs < 20) { a = c.lastHead ?? (hs > 1 ? a : Math.atan2(AREA.z - c.pos.z, AREA.x - c.pos.x) + rand(-0.8, 0.8)); hs = rand(28, 40); } else hs *= FALL_KEEP;   // a hover between jumps: it slides off the way it last moved
+  // how far it can run along a heading before the impact and slide would leave the working area (or come near the map's edge)
+  const F = LM.fob, band = (x, z) => { const d = Math.hypot(x - F.x, z - F.z); return d < FALL_BAND[0] ? FALL_BAND[0] - d : d > FALL_BAND[1] ? d - FALL_BAND[1] : 0; };
+  const run = (an) => { const dx = Math.cos(an), dz = Math.sin(an); let o0 = band(c.pos.x, c.pos.z); for (let s = 5; s <= 900; s += 5) { const x = c.pos.x + dx * s, z = c.pos.z + dz * s, o = band(x, z); if (Math.abs(x) > EDGE - 220 || Math.abs(z) > EDGE - 220 || o > o0 + 0.01) return s - 5; o0 = Math.min(o0, o); } return 900; };  /* out of the band (or further out of it) ends the run */
+  if (!c.flyby) { let best = a, bs = run(a); if (bs < 25 * (T + 1.3)) for (let k = 1; k <= 9; k++) for (const sg of [1, -1]) { const an = a + sg * k * 0.1, s2 = run(an); if (s2 > bs + 1) { bs = s2; best = an; } } /* heading too short: it yaws toward open ground as it goes, up to 50 degrees */
+    a = best; hs = Math.min(hs, Math.max(18, bs / (T + 1.3))); }   /* the slide after impact runs on about 1.3 s worth of speed */
+  const lx = c.pos.x + Math.cos(a) * hs * T, lz = c.pos.z + Math.sin(a) * hs * T, drop = Math.max(20, c.pos.y - c.R * 0.32 - heightAt(lx, lz));
+  const nc = c.species === 'grey' ? 1 : 1 + (Math.random() < 0.6 ? 1 : 0), Te = T - nc * FALL_COUGH * 0.6;   // the surges of lift cost a little time: aim a little short so it still lands on time
+  c.vel.set(Math.cos(a) * hs, -FALL_SINK, Math.sin(a) * hs); c.fallA = Math.max(9.81, 2 * (drop - FALL_SINK * Te) / (Te * Te)); c.fallT0 = T; c.fallAlt = alt;
+  c.coughs = Array.from({ length: nc }, (_, i) => T * lerp(0.18, 0.7, (i + rand(0.2, 0.8)) / nc)); c.coughT = 0; c.spinA = 0; c.angVel.set(0, 0, 0);
+}
+const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion(), _fe = new THREE.Euler(), _fy = new THREE.Vector3(0, 1, 0);
+// in the air after it is knocked out: full weight, little drag, the drive coughing, lights dead or flickering, and the hull
+// turning to follow its path down (the tic-tac and boomerang nose over into the dive; the saucers dip their leading edge and wobble)
+function fallAir(c, dt) {
+  const t = c.fallT, k = c.coughs.findIndex(t0 => t >= t0 && t < t0 + FALL_COUGH), cough = k >= 0, dist = c.pos.distanceTo(P.pos);
+  c.vel.y -= c.fallA * (cough ? 0.3 : 1) * dt; const dr = 1 - FALL_DRAG * dt; c.vel.x *= dr; c.vel.z *= dr;
+  if (cough && !(c.coughed & (1 << k))) { c.coughed = (c.coughed || 0) | (1 << k); c.vel.y += 3; fxSparks(c.pos, 34, 22, c.S.col, 1.4); fxFlash(c.pos, c.S.light, 2e5, 0.12, 300);
+    if (c.species === 'grey') sfxTone(rand(180, 240), rand(420, 520), FALL_COUGH + 0.2, 0.3 / (1 + dist / 400), 'sine', dist / 343);
+    else { sfxTone(rand(50, 75), rand(150, 230), FALL_COUGH + 0.15, 0.45 / (1 + dist / 400), 'sawtooth', dist / 343); sfxNoise(0.4, 480, 0.35 / (1 + dist / 300), 'lowpass', dist / 343); } }
+  c.lightK = cough ? rand(0.85, 1) : Math.random() < 0.07 ? rand(0.2, 0.6) : (c.species === 'nordic' ? 0.15 : 0.04);
+  const hs = Math.hypot(c.vel.x, c.vel.z) || 1, gam = Math.atan2(c.vel.y, hs), wob = (0.05 + t * 0.045) * (cough ? 0.4 : 1);
+  if (c.species === 'nordic' || c.species === 'reptilian') { c.rollBias ??= rand(-0.35, 0.35); _fe.set(clamp(gam * 0.85, -0.85, 0.15) + Math.sin(t * 3.1) * wob * 0.5, yawTo(c.vel.x, c.vel.z), Math.sin(t * 2.3 + 1) * wob * 2 + c.rollBias * Math.min(1, t / 2), 'YXZ'); _fq.setFromEuler(_fe); }
+  else { c.spinA += dt * (c.species === 'grey' ? 1.6 : 2.2) * Math.max(0.2, 1 - t / 6);   // the spin winds down as the drive dies
+    _fq.setFromAxisAngle(T3.set(c.vel.z / hs, 0, -c.vel.x / hs), clamp(-gam * 0.55, 0, 0.6)); _fq2.setFromAxisAngle(T3.set(Math.cos(t * 4.2), 0, Math.sin(t * 4.2)), wob * 1.6); _fq.multiply(_fq2).multiply(_fq2.setFromAxisAngle(_fy, c.spinA)); }
+  c.quat.slerp(_fq, 1 - Math.exp(-dt * (cough ? 1.5 : 3)));
 }
 function disableCraft(c) {
   if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
-  const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
-  // keep the crash inside the map
-  const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
-  // it falls toward a point inside its working area, at a speed that gets it there in the seven or so seconds the fall lasts,
-  // rather than gliding on in whatever direction it was running
-  if (!c.flyby) { const la = rand(TAU), lr = rand(0, AREA.r * 0.6), lx = AREA.x + Math.cos(la) * lr - c.pos.x, lz = AREA.z + Math.sin(la) * lr - c.pos.z, ld = Math.hypot(lx, lz) || 1, sp = clamp(ld / 7, 10, 48); c.vel.x = lx / ld * sp; c.vel.z = lz / ld * sp; }
-  c.vel.y = rand(8, 20); c.angVel.set(rand(-1, 1), rand(-0.5, 0.5), rand(-1, 1)).multiplyScalar(c.species === 'nordic' ? 0.4 : 1.6);
+  fallPath(c);
   for (let i = 0; i < 5; i++) makeDebris(c.species, c.pos, T1.copy(c.vel).add(v3(rand(-15, 15), rand(0, 12), rand(-15, 15))), rand(0.4, 1.2));
   sfxScream(c.species); G.stats.downT = G.t;
   if (c.species === 'grey') { c.lightK = 0; G.silenceT = 1.6; setCraftVoice(null); }
@@ -3811,18 +3847,18 @@ function disableCraft(c) {
   else c.trail = addEmitter({ type: 'glow', obj: c.g, rate: 25, size: 4, col: [1.6, 1.4, 0.9], t: 99 });
   fxSparks(c.pos, 60, 30, c.S.col, 2); onCraftDisabled(c);
 }
-function predictImpact(c) { const p = T1.copy(c.pos), v = T2.copy(c.vel); let t = 0; while (t < 40) { v.y -= 9.81 * 0.82 * 0.1; v.x *= 0.998; v.z *= 0.998; p.addScaledVector(v, 0.1); t += 0.1; if (p.y < heightAt(p.x, p.z) + 2) break; } const hs = Math.hypot(v.x, v.z), sl = hs * hs / (2 * 9.81 * 1.3); return { x: clamp(p.x + v.x / (hs || 1) * sl * 0.5, -EDGE, EDGE), z: clamp(p.z + v.z / (hs || 1) * sl * 0.5, -EDGE, EDGE), t }; }
+function predictImpact(c) { const p = T1.copy(c.pos), v = T2.copy(c.vel); let t = 0; while (t < 40) { v.y -= (c.hitOnce || !c.fallA ? 9.81 * 0.82 : c.fallA) * 0.1; v.x *= 1 - FALL_DRAG * 0.1; v.z *= 1 - FALL_DRAG * 0.1; p.addScaledVector(v, 0.1); t += 0.1; if (p.y < heightAt(p.x, p.z) + 2) break; } const hs = Math.hypot(v.x, v.z), sl = hs * hs / (2 * 9.81 * 1.3); return { x: clamp(p.x + v.x / (hs || 1) * sl * 0.5, -EDGE, EDGE), z: clamp(p.z + v.z / (hs || 1) * sl * 0.5, -EDGE, EDGE), t }; }
 function craftFall(c, dt) {
   c.fallT += dt; const S = c.S;
-  c.vel.y -= 9.81 * 0.82 * dt; c.vel.x *= 1 - 0.12 * dt; c.vel.z *= 1 - 0.12 * dt; c.pos.addScaledVector(c.vel, dt);
+  if (!c.hitOnce && c.coughs) fallAir(c, dt); else { c.vel.y -= 9.81 * 0.82 * dt; c.vel.x *= 1 - 0.12 * dt; c.vel.z *= 1 - 0.12 * dt; } c.pos.addScaledVector(c.vel, dt);
   if (Math.abs(c.pos.x) > EDGE) { c.pos.x = clamp(c.pos.x, -EDGE, EDGE); c.vel.x *= -0.3; } if (Math.abs(c.pos.z) > EDGE) { c.pos.z = clamp(c.pos.z, -EDGE, EDGE); c.vel.z *= -0.3; }
   const r = c.R * 0.32, h = heightAt(c.pos.x, c.pos.z);
-  if (c.species === 'nordic') c.lightK = Math.max(0.15, c.lightK - dt * 0.12);
+  if (c.species === 'nordic' && c.hitOnce) c.lightK = Math.max(0.15, c.lightK - dt * 0.12);
   if (c.pos.y - r < h) {
     if (!c.crashed) { c.crashed = true; G.crashT = G.t; }   // the one place hostile behavior is enabled
     const n = normalAt(c.pos.x, c.pos.z, T1); c.pos.y = h + r; const vn = c.vel.dot(n), speed = c.vel.length();
     if (vn < 0) {
-      const imp = -vn; const e = imp > 12 ? 0.32 : imp > 4 ? 0.18 : 0; c.vel.addScaledVector(n, -(1 + e) * vn);
+      const imp = -vn; const e = imp > 40 ? 0.12 : imp > 12 ? 0.28 : imp > 4 ? 0.18 : 0; /* a hull coming in this hard ploughs in rather than bouncing high */ c.vel.addScaledVector(n, -(1 + e) * vn);
       if (imp > 6) {
         const first = !c.hitOnce; c.hitOnce = true; if (first) c.inDir = v3(c.vel.x, 0, c.vel.z).normalize(); const pw = clamp(imp / 40, 0.2, 1.5);
         deformTerrain(c.pos.x, c.pos.z, c.R * (0.9 + pw * 0.7), (0.5 + pw * 1.7) * 1.4, 0.55);
@@ -3936,6 +3972,20 @@ function heatMap() { // metal still glowing at the torn edge: white-hot at the r
   g.strokeStyle = 'rgba(255,110,30,0.45)'; g.filter = 'blur(1px)'; for (let i = 0; i < 10; i++) { let a = r() * TAU, d = H * 0.56; g.lineWidth = 1 + r(); g.beginPath(); g.moveTo(H + Math.cos(a) * d, H + Math.sin(a) * d); for (let k = 0; k < 5; k++) { d += H * (0.02 + r() * 0.04); a += (r() - 0.5) * 0.25; g.lineTo(H + Math.cos(a) * d, H + Math.sin(a) * d); } g.stroke(); }
   heatTex = new THREE.CanvasTexture(cv); heatTex.colorSpace = THREE.SRGBColorSpace; return heatTex;
 }
+/* the breach point as the team marks it: a ring of hi-vis orange spray paint round the seam and an arrow under it, plus a
+   green chemlight on the ground below. Hidden until the team reaches the wreck and calls it out. */
+const MARK_COL = 0xff6a12, MARK_GLOW = 0.8;    /* paint colour, and how much it glows so it still reads at dusk and at night */
+const MARK_SHOW_M = 90;                        /* the on-screen BREACH marker shows inside this range, until the charge is on */
+let paintTex = null, glowSprTex = null;
+function glowSpriteTex() { if (glowSprTex) return glowSprTex; const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S); return (glowSprTex = new THREE.CanvasTexture(cv)); }
+function paintMap() { // white where the paint is: a sprayed ring with overspray and a couple of runs, and a chevron under it
+  if (paintTex) return paintTex; const S = 512, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(71); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const spray = (x, y, w) => { g.globalAlpha = 0.9; g.beginPath(); g.arc(x, y, w, 0, TAU); g.fill(); g.globalAlpha = 0.18; for (let k = 0; k < 6; k++) { const a = r() * TAU, d = w * (1 + r() * 1.6); g.fillRect(x + Math.cos(a) * d, y + Math.sin(a) * d, 2, 2); } g.globalAlpha = 1; };
+  g.fillStyle = '#fff'; for (let i = 0; i < 260; i++) { const a = i / 260 * TAU * 1.04, rx = 168 + Math.sin(a * 3) * 4, ry = 196 + Math.cos(a * 2) * 5; spray(256 + Math.cos(a) * rx, 236 + Math.sin(a) * ry, 13 + r() * 3); }  // the ring, closed with a little overlap
+  for (const [x0, y0] of [[256 - 70, 452], [256 + 40, 446]]) for (let y = 0; y < 30 + r() * 30; y += 2) spray(x0 + Math.sin(y * 0.2) * 1.5, y0 - 30 + y, 3.2 - y / 30);       // paint runs
+  g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#fff'; g.lineWidth = 22; g.beginPath(); g.moveTo(196, 500); g.lineTo(256, 448); g.lineTo(316, 500); g.stroke();             // chevron pointing up at it
+  paintTex = new THREE.CanvasTexture(cv); return paintTex;
+}
 function buildHatch(c, w) {
   const S = c.S, hullMeshes = c.g.userData.hull || [], spot = findHatchSpot(c), pt = spot.p, n = spot.n, hm = spot.m ? spot.m.material : new THREE.MeshStandardMaterial({ color: 0x333333 }), base = spot.base;
   // hatch frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
@@ -3974,6 +4024,12 @@ function buildHatch(c, w) {
     holeCut(burn, HU); holeCut(heat, HU); for (const [sz, m, ro] of [[3.4, burn, 2], [2.1, heat, 3]]) { const d = hullDecal(hullMeshes, pt, q, sz * sc, sz * 1.12 * sc, Math.min(1.2, thick * 1.6 + 0.2), m); d.traverse(o => o.renderOrder = ro); breach.attach(d); } w.heatM = heat; }
   w.holeU = HU;
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 40 && made < 7; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + c.R, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = c.R * 2.5; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(5, 9), size: rand(0.5, 1), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
+  { const paint = decalMat({ color: MARK_COL, emissive: MARK_COL, emissiveIntensity: MARK_GLOW, alphaMap: paintMap(), opacity: 0.95, roughness: 0.7 }); holeCut(paint, HU);
+    const mk = new THREE.Group(); mk.visible = false; g.add(mk); const pd = hullDecal(hullMeshes, pt, q, 3 * sc, 3 * sc, 0.9, paint); pd.traverse(o => o.renderOrder = 2); mk.attach(pd);
+    const fa = Math.atan2(n.z, n.x), hx = n.x * n.x + n.z * n.z > 0.01 ? fa : base; let lx = pt.x + Math.cos(hx) * 1.1, lz = pt.z + Math.sin(hx) * 1.1; if (G.wreck && G.wreck.grid && typeof wreckGridPush === 'function') { const lp = v3(lx, 0, lz); wreckGridPush(lp, 0.3); lx = lp.x; lz = lp.z; }
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), new THREE.MeshStandardMaterial({ color: 0x0a2a10, emissive: 0x4dff6a, emissiveIntensity: 3 })); stick.rotation.z = Math.PI / 2; stick.position.y = 0.02;   // lying on the ground
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSpriteTex(), color: 0x4dff6a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })); halo.scale.setScalar(1.4); halo.position.y = 0.12;
+    const cm = new THREE.Group(); cm.add(stick, halo); cm.position.set(lx, heightAt(lx, lz) + 0.01, lz); cm.rotation.y = rand(TAU); cm.visible = false; scene.add(cm); w.props.push(cm); w.mark = { g: mk, chem: cm, halo, paint, glyph }; }
   w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
@@ -3986,6 +4042,19 @@ function placeCharge(w) {
   const led = add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshStandardMaterial({ color: 0x200000, emissive: 0xff2010, emissiveIntensity: 2 }), 0.1, 0.02, 0.092);
   w.charge = { t: 5, pack, led, tick: 0 }; P.tagAnim = 1; sfxNoise(0.09, 1800, 0.12, 'bandpass', 0, 2); sfxNoise(0.05, 600, 0.2, 'lowpass', 0.12, 1);
   radio('lead', 'Charge is on the hatch. Everybody back.', { pri: 3 }); setTimeout(() => { if (G.wreck === w && w.charge) radio('a1', 'Fire in the hole!', { pri: 3 }); }, 2600);
+}
+// the breach point once the team reaches the wreck: paint and chemlight shown, called out on the radio, and a small BREACH
+// marker on screen inside MARK_SHOW_M until the charge is on
+let breachMk = null;
+function updateHatchMark(w, dt) {
+  const mk = w.mark; if (!mk) return;
+  if (w.arrived && !mk.on) { mk.on = true; mk.g.visible = true; mk.chem.visible = true; setTimeout(() => { if (G.wreck === w && !w.charge && !w.hatch) radio('a1', 'Hatch seam is on this side. Marked it orange, chemlight under it.', { pri: 2 }); }, 6500); }
+  if (mk.on) mk.halo.material.opacity = 0.5 + 0.08 * Math.sin(G.t * 3.3) * Math.sin(G.t * 1.7);
+  if (!breachMk) { breachMk = document.createElement('div'); breachMk.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:6;font:11px "Share Tech Mono",monospace;color:#ff8a3a;text-align:center;text-shadow:0 0 3px #000,0 0 2px #000;display:none;white-space:nowrap;letter-spacing:1px';
+    breachMk.innerHTML = '<div style="width:11px;height:11px;border:2px solid #ff8a3a;box-shadow:0 0 3px #000;transform:rotate(45deg);margin:0 auto 5px"></div><span></span>'; document.body.appendChild(breachMk); }
+  const d = P.pos.distanceTo(w.hatchP), hud = document.getElementById('objsub'), on = mk.on && !w.charge && !w.hatch && G.phase === 'secure' && !P.dead && !P.veh && d < MARK_SHOW_M && d > 2.4 && hud && hud.offsetParent !== null;
+  let vis = false; if (on) { const v = T4.copy(w.hatchP).project(camera); if (v.z < 1 && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02) { const r = renderer.domElement.getBoundingClientRect(); breachMk.style.left = (r.left + (v.x + 1) / 2 * r.width) + 'px'; breachMk.style.top = (r.top + (1 - v.y) / 2 * r.height) + 'px'; breachMk.style.transform = 'translate(-50%,-9px)'; breachMk.style.opacity = String(clamp((d - 2.4) / 4, 0, 1) * 0.9); breachMk.lastChild.textContent = 'BREACH ' + Math.round(d) + ' m'; vis = true; } }
+  breachMk.style.display = vis ? 'block' : 'none';
 }
 function updateBreach(w, dt) {
   const ch = w.charge; if (!ch) return; if (ch.done) { if (w.heatM && w.heatT < 60) { w.heatT += dt; w.heatM.opacity = Math.max(0, 1 - w.heatT / 60) ** 1.6 * (0.9 + 0.1 * Math.sin(G.t * 23) * Math.sin(G.t * 7)); } return; } ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
@@ -4013,11 +4082,12 @@ function scorchMap() { // soot with a cracked, glowing centre; the alpha map kee
 function settleWreck(c) {
   c.state = 'wrecked'; c.vel.set(0, 0, 0); const S = c.S;
   // align toward ground plane, tilted and half-buried
-  const n = normalAt(c.pos.x, c.pos.z, T1), up = T2.set(0, 1, 0).applyQuaternion(c.quat); if (up.dot(n) < 0) up.negate(); TQ.setFromUnitVectors(up, T3.copy(n).add(v3(rand(-0.25, 0.25), 0, rand(-0.25, 0.25))).normalize()); c.quat.premultiply(TQ); c.g.quaternion.copy(c.quat);
+  const gd = c.R * 0.5, n = T1.set(heightAt(c.pos.x - gd, c.pos.z) - heightAt(c.pos.x + gd, c.pos.z), 2 * gd, heightAt(c.pos.x, c.pos.z - gd) - heightAt(c.pos.x, c.pos.z + gd)).normalize(), up = T2.set(0, 1, 0).applyQuaternion(c.quat); /* the lie of the ground under the whole hull, not the slope of one crater wall */ if (up.dot(n) < 0) up.negate(); const jit = WRECK_TILT[c.species] ?? 0.14; TQ.setFromUnitVectors(up, T3.copy(n).add(v3(rand(-jit, jit), 0, rand(-jit, jit))).normalize()); c.quat.premultiply(TQ); if (c.inDir) { TQ.setFromAxisAngle(T3.crossVectors(T2.set(0, 1, 0), c.inDir).normalize(), rand(0.04, 0.1)); c.quat.premultiply(TQ); } c.g.quaternion.copy(c.quat); /* nose (the leading side) dug in */
   deformTerrain(c.pos.x, c.pos.z, c.R * 1.3, 0.7, 0.5, 0.5); c.pos.y = heightAt(c.pos.x, c.pos.z) + c.R * 0.12; c.g.position.copy(c.pos);
-  crumpleWreck(c);
+  crumpleWreck(c); const seat = seatWreck(c);
   if (c.trail) c.trail.dead = true; if (c.smokeT) c.smokeT.dead = true;
   const w = G.wreck = { pos: c.pos.clone(), R: c.R, species: c.species, craft: c, hatch: false, alive: 1, t: 0, lightOn: c.species === 'nordic' ? 1 : 0, power: 0 };
+  w.foot = seat.foot; w.grid = seat.grid; w.seat = { sunk: seat.sunk, heaps: seat.heaps, circles: seat.foot.length, ms: seat.ms };
   w.smoke = addEmitter({ type: 'smoke', pos: c.pos.clone().setY(c.pos.y + 2), rate: c.species === 'reptilian' ? 5 : c.species === 'grey' ? 1.6 : 2.5, size: c.species === 'reptilian' ? 3 : 1.6, t: 1e5, long: 1.6, rise: 1.3 });
   LP.site.forEach(freeLight); w.fireL = takeLight(LP.site, c.species === 'reptilian' ? 0xff7a30 : S.light, 0, 110, T4.copy(c.pos).setY(c.pos.y + 3)); // pooled, no shadow pass: a shadowed point light re-rendered the site six times a frame
   if (c.species === 'reptilian') { for (let i = 0; i < 2; i++) addEmitter({ type: 'fire', pos: c.pos.clone().add(v3(rand(-7, 7), 1, rand(-7, 7))), rate: 9, size: 0.9, t: rand(200, 320) }); w.fl = 110; }
@@ -4026,7 +4096,7 @@ function settleWreck(c) {
   else { w.fl = 60; addEmitter({ type: 'glow', pos: c.pos.clone(), rate: 2.5, size: 5, col: [0.6, 0.55, 0.4], t: 1e5 }); }
   addEmitter({ type: 'dust', pos: c.pos.clone(), rate: 3, size: 4, t: 40 });
   // fiery site: ring of fires on the hull, burning furrow, embers, glowing fused ground, secondary smoke
-  const fc = FIRECOL[c.species], props = w.props = [], decals = w.decals = [], nf = c.species === 'reptilian' ? 7 : 4;
+  const fc = FIRECOL[c.species], props = w.props = seat.berm ? [seat.berm] : [], decals = w.decals = [], nf = c.species === 'reptilian' ? 7 : 4;
   crashScar(c, w); wreckDamage(c, w);
   for (let i = 0; i < nf; i++) { const a = rand(TAU), d = rand(0.3, 1.25) * c.R, fp = c.pos.clone().add(v3(Math.cos(a) * d, 0, Math.sin(a) * d)); fp.y = heightAt(fp.x, fp.z) + (d < c.R * 0.8 ? rand(0.5, 2) : 0.2); addEmitter({ type: 'fire', pos: fp, rate: rand(7, 12), size: rand(0.8, 1.6), t: rand(70, 200), col: i % 3 === 2 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: fp.clone(), rate: 0.9, size: 1.2, t: 420, long: 1 }); }
   addEmitter({ type: 'embers', pos: c.pos.clone().setY(c.pos.y + 1), rate: 2, size: c.R * 0.6, t: 160, col: fc.map(v => v * 0.6) }); addEmitter({ type: 'smoke', pos: c.pos.clone().add(v3(rand(-6, 6), 1, rand(-6, 6))), rate: 1.8, size: 2.2, t: 400, long: 1.1 });
@@ -4061,7 +4131,7 @@ function updateCraft(dt) {
     const cool = Math.max(0.04, 1 - w.t / 150); for (let i = 0; i < w.decals.length; i++) w.decals[i].material.emissiveIntensity = cool * (0.32 + Math.sin(G.t * 2 + i * 1.7) * 0.1);
     const nd = w.pos.distanceTo(P.pos); if (nd < 140 && Math.random() < dt * 22) PS.emit(camera.position.x + rand(-18, 18), camera.position.y + rand(2, 9), camera.position.z + rand(-18, 18), env.windDir.x * 1.5, -rand(0.4, 1.2), env.windDir.z * 1.5, rand(4, 8), 0.07, 0.05, 0.25, 0.24, 0.23, 0.8, 0.2, 0);
   }
-  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
+  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); updateHatchMark(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
 }
 // ---------- UFO-downing weapons ----------
 // DEW-7 lock: base half-angle of the aim cone (radians, before the craft's own size and the disruption bonus are added),
@@ -4642,6 +4712,77 @@ function crashScar(c, w) {
 }
 // a slab of turned earth: a rough, lumpy plate, thicker in the middle and broken at the edges
 function slabGeo() { const geo = new THREE.BoxGeometry(1, 0.3, 0.8, 5, 1, 4), pa = geo.attributes.position; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), e = Math.max(Math.abs(x) / 0.5, Math.abs(z) / 0.4), h = hash2(Math.round(x * 40), Math.round(z * 40)); pa.setXYZ(i, x * (0.85 + 0.3 * h), y * (1.3 - 0.9 * e * e) + (y > 0 ? 0.06 * h : 0), z * (0.8 + 0.35 * hash2(Math.round(z * 31), 7))); } return mergeVertices(geo.deleteAttribute('uv').deleteAttribute('normal')).toNonIndexed(); }
+
+// ---- how the wreck meets the ground. Settling only tilted the hull to the slope and set its centre a fixed height up, so a long
+// or tilted hull could stand clear of the ground: on the Nordic boomerang a soldier could walk under a wing, with the camera
+// inside it. Now: the underside is sampled with rays from below, the hull is pushed down until much of it is buried, spoil is
+// heaped against the hull wherever the underside still stands clear, and the footprint is worked out from the hull's real
+// outline (the heaps included), so nothing can be walked or seen under. ----
+const WRECK_SINK = 0.4;        /* this share of the underside (by area) ends up below ground */
+const WRECK_DIG = 0.3;         /* ...by this much, metres */
+const WRECK_SINK_MAX = 0.16;   /* never sunk deeper than this fraction of R below where it came to rest */
+const WRECK_TILT = { grey: 0.14, insectoid: 0.14, reptilian: 0.12, nordic: 0.06 };   /* random lean off the slope, radians */
+const BERM_MAX = 2.6;          /* tallest spoil heap, metres */
+function wreckSolid(c) { const out = []; c.g.updateMatrixWorld(true); c.g.traverse(o => { if (o.isMesh && o.visible && !o.material.transparent && o.material.blending !== THREE.AdditiveBlending) out.push(o); }); return out; }
+// the underside on a grid: for each cell under the hull, the height of the hull's lowest surface there. Drawn from below into a
+// small depth target, one pixel per cell (casting rays at every cell took up to a second on the detailed hulls)
+let _udRT = null, _udMat = null;
+function wreckUnderside(c, step) {
+  const solid = wreckSolid(c), b = new THREE.Box3(); for (const m of solid) b.expandByObject(m);
+  const x0 = b.min.x - step, z0 = b.min.z - step, nx = Math.ceil((b.max.x - x0) / step) + 2, nz = Math.ceil((b.max.z - z0) / step) + 2, U = new Float32Array(nx * nz).fill(NaN);
+  const near = 0.5, far = b.max.y - b.min.y + 3, cam = new THREE.OrthographicCamera(x0 - step / 2, x0 + (nx - 0.5) * step, z0 + (nz - 0.5) * step, z0 - step / 2, near, far);
+  cam.up.set(0, 0, 1); cam.position.set(0, b.min.y - 2, 0); cam.lookAt(0, b.min.y + 10, 0); cam.updateMatrixWorld(true); cam.updateProjectionMatrix();
+  /* looking up with +Z as the image's up: image x runs along world +x; check the image's y against world z once, so a flip can't slip in */
+  const t = new THREE.Vector3(0, 0, z0 + (nz - 0.5) * step).setY(b.min.y).project(cam), flipY = t.y < 0;
+  if (!_udRT || _udRT.width !== nx || _udRT.height !== nz) { if (_udRT) _udRT.dispose(); _udRT = new THREE.WebGLRenderTarget(nx, nz, { depthBuffer: true }); }
+  _udMat = _udMat || new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  const sc = new THREE.Scene(), par = c.g.parent, hid = []; sc.overrideMaterial = _udMat; c.g.traverse(o => { if (o.isMesh && o.visible && !solid.includes(o)) { o.visible = false; hid.push(o); } }); sc.add(c.g);
+  const prevRT = renderer.getRenderTarget(), cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(_udRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(sc, cam); const px = new Uint8Array(nx * nz * 4); renderer.readRenderTargetPixels(_udRT, 0, 0, nx, nz, px);
+  renderer.setRenderTarget(prevRT); renderer.setClearColor(cc, ca); renderer.shadowMap.autoUpdate = sh; par.add(c.g); for (const o of hid) o.visible = true; c.g.updateMatrixWorld(true);
+  const k = 255 / 256 / 255; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const o = ((flipY ? nz - 1 - j : j) * nx + i) * 4, d = k * (px[o] / 16777216 + px[o + 1] / 65536 + px[o + 2] / 256 + px[o + 3]); if (d < 0.999) U[j * nx + i] = cam.position.y + near + d * (far - near); }
+  return { U, x0, z0, nx, nz, step };
+}
+function seatWreck(c) {
+  const t0 = performance.now(), g = wreckUnderside(c, 1), { U, x0, z0, nx, nz, step } = g, X = i => x0 + i * step, Z = j => z0 + j * step;
+  // 1. sink: lower the hull until WRECK_SINK of the underside is WRECK_DIG under the ground
+  const cl = []; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const u = U[j * nx + i]; if (u === u) cl.push(u - heightAt(X(i), Z(j))); }
+  cl.sort((a, b) => a - b); const dy = cl.length ? clamp(cl[Math.floor(cl.length * WRECK_SINK)] + WRECK_DIG, 0, c.R * WRECK_SINK_MAX) : 0;
+  c.pos.y -= dy; c.g.position.copy(c.pos); c.g.updateMatrixWorld(true); for (let k = 0; k < U.length; k++) U[k] -= dy;
+  // 2. spoil: a heap of earth against the hull at every edge cell that still stands clear of the ground, its crown tucked up
+  // under the skin, so the gap is closed from outside. Heaps are drawn with the ground's own material and colour.
+  const cov = new Uint8Array(nx * nz); for (let k = 0; k < U.length; k++) if (U[k] === U[k]) cov[k] = 1;
+  const edge = (i, j) => cov[j * nx + i] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !cov[(j + b) * nx + i + a]);
+  const heaps = []; for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { if (!edge(i, j)) continue; const x = X(i), z = Z(j), gap = U[j * nx + i] - heightAt(x, z); if (gap < 0.12) continue; if (heaps.some(h => Math.hypot(h.x - x, h.z - z) < Math.max(1.2, h.rr * 0.3) && h.hh >= Math.min(gap + 0.35, BERM_MAX) - 0.2)) continue;
+    const hh = Math.min(gap + 0.35, BERM_MAX), rr = 1.6 + hh * 2.4, dx = x - c.pos.x, dz = z - c.pos.z, L = Math.hypot(dx, dz) || 1; heaps.push({ x: x - dx / L * rr * 0.15, z: z - dz / L * rr * 0.15, hh, rr }); }
+  let berm = null;
+  if (heaps.length) { const parts = [], gc = new THREE.Color(), RN = 6, SG = 18;
+    for (const h of heaps) { const pos = [], col = [], tn = [], uv = [], idx = [], sd = rand(100);
+      for (let a = 0; a <= RN; a++) for (let b = 0; b < SG; b++) { const d = a / RN, an = b / SG * TAU, wob = 1 + 0.3 * (vnoise(Math.cos(an) * 1.6 + sd, Math.sin(an) * 1.6 - sd) - 0.5), x = h.x + Math.cos(an) * d * h.rr * wob, z = h.z + Math.sin(an) * d * h.rr * wob, k = 1 - d * d;
+        pos.push(x, heightAt(x, z) - 0.05 + h.hh * k * k * (0.9 + 0.2 * vnoise(x * 1.3 + sd, z * 1.3)), z); groundCol(x, z, gc).multiplyScalar(0.8 + 0.15 * d); col.push(gc.r, gc.g, gc.b); tn.push(vnoise(x / 270 + 3.1, z / 270 - 7.7), vnoise(x / 62 - 1.3, z / 62 + 4.2), vnoise(x / 23 + 9.4, z / 23 + 0.6)); uv.push((x + HALF) / 7, (z + HALF) / 7); }
+      for (let a = 0; a < RN; a++) for (let b = 0; b < SG; b++) { const p0 = a * SG + b, p1 = a * SG + (b + 1) % SG, q0 = p0 + SG, q1 = p1 + SG; idx.push(p0, p1, q0, p1, q1, q0); }
+      const ge = new THREE.BufferGeometry(); ge.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); ge.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); ge.setAttribute('tn', new THREE.Float32BufferAttribute(tn, 3)); ge.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); ge.setIndex(idx); ge.computeVertexNormals(); parts.push(ge); }
+    const geo = mergeGeometries(parts, false); parts.forEach(p => p.dispose()); berm = new THREE.Mesh(geo, terrainMat); berm.castShadow = berm.receiveShadow = true; scene.add(berm);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (!cov[j * nx + i] && heaps.some(h => Math.hypot(X(i) - h.x, Z(j) - h.z) < h.rr * 0.45)) cov[j * nx + i] = 2; }
+  // 3. footprint: circles inscribed in the covered cells (hull and heaps), biggest first, until the outline is filled
+  const D = new Float32Array(nx * nz), near = new Int32Array(nx * nz).fill(-1); for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { if (!cov[j * nx + i]) continue; let d = 1e9; for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) if (!cov[b * nx + a]) { const e = (a - i) * (a - i) + (b - j) * (b - j); if (e < d) { d = e; near[j * nx + i] = b * nx + a; } } D[j * nx + i] = Math.sqrt(d) * step - step * 0.5; }
+  const done = new Uint8Array(nx * nz), foot = []; let left = cov.reduce((s, v) => s + (v ? 1 : 0), 0); const all = left;
+  while (left > all * 0.015 && foot.length < 40) { let bi = -1, bd = 0; for (let k = 0; k < D.length; k++) if (cov[k] && !done[k] && D[k] > bd) { bd = D[k]; bi = k; } if (bi < 0 || bd < step * 0.5) break;
+    const ci = bi % nx, cj = (bi / nx) | 0, r = bd + step * 0.35, x = X(ci), z = Z(cj); foot.push({ x, z, r, y: c.pos.y });
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (cov[k] && !done[k] && Math.hypot(X(i) - x, Z(j) - z) <= r + step * 0.5) { done[k] = 1; left--; } } }
+  return { foot, berm, grid: { cov, near, x0, z0, nx, nz, step }, sunk: +dy.toFixed(2), heaps: heaps.length, ms: Math.round(performance.now() - t0) };
+}
+// what the circles miss at the ragged edge of the outline: a point standing on a covered cell is put back on the nearest open one
+function wreckGridPush(p, r) {
+  const w = G.wreck, gr = w && w.grid; if (!gr) return false; const { cov, near, x0, z0, nx, nz, step } = gr; let moved = false;
+  const at = (i, j) => i < 0 || j < 0 || i >= nx || j >= nz ? -1 : (cov[j * nx + i] && near[j * nx + i] >= 0 ? j * nx + i : -1);
+  for (let it = 0; it < 3; it++) { const i = Math.round((p.x - x0) / step), j = Math.round((p.z - z0) / step), k = at(i, j);
+    if (k >= 0) { const ni = near[k] % nx, nj = (near[k] / nx) | 0, tx = x0 + ni * step, tz = z0 + nj * step, dx = tx - p.x, dz = tz - p.z, L = Math.hypot(dx, dz) || 1, go = Math.max(0, L - step * 0.5) + 0.05; p.x += dx / L * go; p.z += dz / L * go; moved = true; continue; } // standing on the hull's plan: back out to the nearest open cell
+    let push = false; const need = r + step * 0.75; /* hull can reach this far past a covered cell's centre */
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { if ((a || b) && at(i + a, j + b) >= 0) { const cx = x0 + (i + a) * step, cz = z0 + (j + b) * step, dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz) || 1e-3; if (d < need) { p.x += dx / d * (need - d); p.z += dz / d * (need - d); push = moved = true; } } }
+    if (!push) return moved; }
+  return moved;
+}
 
 // ===== snowmobiles: two orange DOE sleds parked at the FOB on the Antarctic map only =====
 // Same rigid-body solver as the 4x4s (Vehicle.step in 05_craft.js) with four contacts: two steered skis at the nose that glide
@@ -5581,13 +5722,15 @@ function radDial(k, dir, d) {
   g.fillStyle = 'rgba(232,226,207,0.8)'; g.font = '20px "Share Tech Mono", monospace'; g.textAlign = 'center'; g.fillText(d < 15 ? 'CLOSE' : d < 40 ? 'NEAR' : Math.round(d / 10) * 10 + ' m', cx, cx + 7);
 }
 // ---------- interaction ----------
+// how far the hull keeps a soldier from a point beside it: stand on the point and let the collisions push you out
+function standGap(p) { const q = v3(p.x, heightAt(p.x, p.z), p.z); for (let i = 0; i < 4; i++) collideDynamic(q, 0.38); return Math.hypot(q.x - p.x, q.z - p.z); }
 function findInteract() {
   if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle };
   const cp = camera.position, dir = camera.getWorldDirection(T1).clone(); let best = null, bs = 0.5; const consider = (pos, reach, text, fn) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > reach) return; const s = to.dot(dir) / d + (1 - d / reach) * 0.3; if (s > bs) { bs = s; best = { text, fn }; } };
   for (const v of G.vehicles) { const up = T3.set(0, 1, 0).applyQuaternion(v.quat).y; consider(T4.copy(v.pos).setY(v.pos.y + 0.8), 4.2, up < 0.3 ? 'Flip vehicle' : (v.type === 'pulse' ? 'Drive pulse-array truck' : v.type === 'sled' ? 'Ride snowmobile' : 'Drive 4x4'), up < 0.3 ? () => { v.quat.setFromAxisAngle(UP, 0); v.pos.y = heightAt(v.pos.x, v.pos.z) + 1.4; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); } : () => enterVehicle(v)); }
   if (BK.on && BK.door && !BK.door.open) consider(BK.door.pos, 2.7, 'Open blast door', openBunkerDoor);
   const w = G.wreck;
-  if (w) { if (!w.hatch && !w.charge) { const h = w.hatchP, gap = Math.max(0, ...wreckFoot(w).map(f => f.r + 0.38 - Math.hypot(h.x - f.x, h.z - f.z))), up = Math.max(0, h.y - heightAt(h.x, h.z) - 1.6); consider(h, Math.max(3.4, Math.hypot(gap, up) + 1.5), 'Place breaching charge', () => placeCharge(w)); } // the hull keeps you R*0.8 out: reach far enough to touch a hatch set back or high on the skin
+  if (w) { if (!w.hatch && !w.charge) { const h = w.hatchP, gap = w.hatchGap ??= standGap(h), up = Math.max(0, h.y - heightAt(h.x, h.z) - 1.6); { const R = Math.max(4.8, Math.hypot(gap, up) + 2.8), to = T2.subVectors(h, cp), dd = to.length(); if (dd < R) { const sc = to.dot(dir) / dd + 0.45 + (1 - dd / R) * 0.3; if (sc > bs) { bs = sc; best = { text: 'Place breaching charge', fn: () => placeCharge(w) }; } } } } /* offered from further off and without aiming dead on it: face it roughly and it's there */ // the hull keeps you R*0.8 out: reach far enough to touch a hatch set back or high on the skin
     for (const d of G.debris) { if (d.gone) continue; if (d.key && !d.tagged && d.rest) consider(d.p, 3, `Tag: ${d.key}`, () => { d.tagged = true; w.tagged++; P.tagAnim = 1; sfxUi(1200); evidenceMarker(d, w.tagged); G.stats.tagged = w.tagged; const line = { vibrate: 'It\'s vibrating. Like it knows.', hum: 'It hums when you get close.', warm: 'It\'s warm. Body-temperature warm.', geometry: 'I can\'t tell how many sides it has.' }[d.react]; if (w.tagged < w.need) { const say2 = Math.random() < 0.6 ? line : ''; radio('tech', `Tag received — ${d.key.toLowerCase()}. ${say2}`, { vo: ['Tag received.', say2 || null], cat: 'tag' }); } }); }
     for (const a of G.aliens) if (a.state === 'alive' && a.canCapture && !a.captured && !a.hidden) consider(a.pts[1], 3, a.kind === 'nordic' ? 'Detain occupant' : 'Restrain occupant', () => { a.captured = true; a.hostile = false; P.tagAnim = 1; sfxNoise(0.1, 2500, 0.2, 'bandpass'); G.stats.captured = (G.stats.captured || 0) + 1; radio('lead', pick(['One in custody. Hood it. Don\'t look it in the eyes.', 'Occupant secured. Salvage, get a cage on the truck.'])); if (a.kind === 'nordic') headText(pick(['thank you for not being what they said you were', 'we will go with you. remember that we chose to']), 5); });
   }
@@ -5992,7 +6135,7 @@ $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
 addEventListener('error', e => { G.errN = (G.errN || 0) + 1; if (G.errN <= 3) console.error('runtime error', e.message); });
 addEventListener('unhandledrejection', e => { e.preventDefault(); if ((G.rejN = (G.rejN || 0) + 1) <= 3) console.warn('async failure', e.reason); });
-window.BB = { HALF, EDGE, CELL, PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, placeVehicles, SLA, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND, moveChar, updateChar };
+window.BB = { wreckFoot, collideDynamic, inWreck, HALF, EDGE, CELL, PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, placeVehicles, SLA, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND, moveChar, updateChar };
 
 </script>
 </body>
