@@ -637,8 +637,13 @@ function updateShells(dt) { if (!shellIM) return; let any = false; for (let i = 
 function hurtPlayer(d, src) { if (src === 'alien' && !hostileGate('damage_player')) return; if (G.god || P.dead) return; padRumble(0.8, 0.4, 180); P.hp -= d; P.lastHurt = G.t; P.hurt = Math.min(1, P.hurt + d / 40); P.shake = Math.min(1.5, P.shake + d / 30); sfxNoise(0.12, 500, 0.3); if (P.hp <= 0) { P.hp = 0; P.dead = true; P.deadT = 0; if (P.veh) exitVehicle(); radio('lead', pick(['Six is down! Six is down!', 'Man down! Medic on Six, now!'])); } }
 function shakeAt(pos, power) { const d = pos.distanceTo(P.pos); P.shake = Math.min(2.5, P.shake + power / (1 + (d / 60) ** 2)); }
 function touchAxis() { const t = G.touchMove; return PAD.on && (PAD.move.x || PAD.move.y) ? (t && (t.x || t.y) ? t : PAD.move) : t || { x: 0, y: 0 }; }
+// look speed in radians per mouse count. Aimed, it follows the true zoom of the sight (the tangent of half the view angle, not the
+// angle itself), so a mouse count moves the picture the same distance through every sight as from the hip, and the 'Aimed
+// sensitivity' setting scales it from there. Controllers and touch feed mouse counts too, so they get the same scaling.
+const ADS_SWAY = 0.15; /* share of the hip gun swing left when fully aimed, so the sights stay on the crosshair while turning */
+function lookScale() { const base = G.settings.fov || 75, z = Math.tan(camera.fov * Math.PI / 360) / Math.tan(base * Math.PI / 360); return 0.0021 * (G.settings.sens || 1) * (base / 75) * z * lerp(1, G.settings.adsSens || 1, P.ads || 0); }
 function updatePlayer(dt) {
-  const sens = 0.0021 * G.settings.sens * (camera.fov / 75);
+  const sens = lookScale();
   if (P.frozen > 0) { P.frozen -= dt; mouse.dx *= 0.04; mouse.dy *= 0.04; }
   if (!P.dead) { if (P.veh) P.vyaw = clamp(P.vyaw - mouse.dx * sens, -2.6, 2.6); else P.yaw -= mouse.dx * sens; P.pitch = clamp(P.pitch - mouse.dy * sens, -1.5, 1.5); }
   P.swx = lerp(P.swx, clamp(mouse.dx * 0.0006, -0.05, 0.05), dt * 8); P.swy = lerp(P.swy, clamp(mouse.dy * 0.0006, -0.05, 0.05), dt * 8);
@@ -688,8 +693,8 @@ function updateViewmodel(dt, W) {
   const scoped = W.scope && a > 0.85 || (W.id === 'designator' && a > 0.85); $('scope').style.opacity = scoped ? 1 : 0; vm.visible = !scoped && !P.veh;
   const sp = P.sprinting ? 1 : 0; P.spK = lerp(P.spK || 0, sp, dt * 8); P.swap = Math.max(0, (P.swap || 0) - dt * 3.5); P.tagAnim = Math.max(0, P.tagAnim - dt * 1.4); P.melee = Math.max(0, (P.melee || 0) - dt * 3.5);
   const ru = P.reload > 0 ? clamp(1 - P.reload / W.rt, 0, 1) : -1, rl = ru >= 0 ? Math.sin(Math.min(1, ru / 0.85) * Math.PI) * 0.7 : 0, seat = ru > 0.7 && ru < 0.8 ? Math.sin((ru - 0.7) / 0.1 * Math.PI) : 0; reloadMag(g, ru, W); const idle = Math.sin(G.t * 1.4) * 0.003, bobx = Math.cos(P.bob) * 0.008 * (1 - a), boby = Math.abs(Math.sin(P.bob)) * 0.008 * (1 - a), kick = Math.max(0, 1 - (G.t - P.lastShot) * 9);
-  g.position.set(lerp(0.2, ad[0], a) + bobx + P.swx * (1 - a * 0.7) - P.spK * 0.07, lerp(-0.2, ad[1], a) - boby + idle + P.swy * (1 - a * 0.7) - rl * 0.16 + seat * 0.012 - P.swap * 0.3 - P.spK * 0.05 - P.tagAnim * 0.25 - Math.sin(P.land * Math.PI) * 0.03, lerp(-0.42, ad[2], a) + kick * 0.035 - P.melee * 0.25);
-  g.rotation.set(rl * 0.6 + P.swy * 2 - kick * 0.04 * (1 - a * 0.6) - P.spK * 0.25 + P.melee * 0.5, P.swx * 2 + P.spK * 0.75 + rl * 0.3, rl * 0.5 + P.swx * 1.5 - P.melee * 0.8);
+  const swk = 1 - a * (1 - ADS_SWAY); g.position.set(lerp(0.2, ad[0], a) + bobx + P.swx * swk - P.spK * 0.07, lerp(-0.2, ad[1], a) - boby + idle + P.swy * swk - rl * 0.16 + seat * 0.012 - P.swap * 0.3 - P.spK * 0.05 - P.tagAnim * 0.25 - Math.sin(P.land * Math.PI) * 0.03, lerp(-0.42, ad[2], a) + kick * 0.035 - P.melee * 0.25);
+  g.rotation.set(rl * 0.6 + P.swy * 2 * swk - kick * 0.04 * (1 - a * 0.6) - P.spK * 0.25 + P.melee * 0.5, P.swx * 2 * swk + P.spK * 0.75 + rl * 0.3, rl * 0.5 + P.swx * 1.5 * swk - P.melee * 0.8);
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 500); if (flashM) flashM.visible = G.t - P.lastShot < 0.045 && !P.veh;
   const fl = P.light && !P.veh ? 1 : 0, fli = G.flick > 0 ? (hash2(G.t * 30 | 0, 9) > 0.5 ? 0.1 : 1) : 1; flashlight.intensity = lerp(flashlight.intensity, 62 * fl * fli, 0.4);
 }
