@@ -270,7 +270,7 @@ const G = {
   t: 0, dt: 0, started: false, paused: true, tod: 17.55, timeScale: 40, weather: 'clear',
   phase: 'brief', craft: null, wreck: null, aliens: [], team: [], debris: [], grenades: [], bullets: [],
   vehicles: [], structures: [], god: false, touch: false, stats: {}, species: 'grey', lastPing: null,
-  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, adsSens: 1, adsMode: 'hold', padSens: 1, aimAssist: true, vol: 0.8 },
+  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, adsSens: 1, adsMode: 'hold', padSens: 1, aimAssist: true, touchSens: 1, vol: 0.8 },
 };
 
 // ---------- combat rule: nothing alien may fight back until its craft has crashed ----------
@@ -2728,8 +2728,7 @@ function buildPlayerRig() {
     g.userData.ads = [0, -0.034, -0.3]; g.userData.pistol = 1;
   });
   mk(g => { // knife
-    const bl = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.2, 4).rotateX(-Math.PI / 2), mat(0x8e9498, { metalness: 0.95, roughness: 0.18 })); bl.scale.set(0.14, 1, 1); bl.position.set(0, 0.02, -0.2); g.add(bl); C(g, 0.014, 0.013, 0.11, poly, 0, 0.015, -0.045, 10); B(g, 0.012, 0.05, 0.012, dark, 0, 0.015, -0.1, 0.003);
-    limb(g, [0.14, -0.22, 0.3], [0.01, 0.0, -0.01], 0.042, sleeve); hand(g, 0.0, 0.012, -0.05, 1.05); g.userData.ads = [0.1, -0.1, -0.3];
+    vmKnife(g, { limb, gm, steel, sleeve, glove });
   });
   mk(g => { // directed-energy emitter
     const shell = mat(0x1b1e1c, { roughness: 0.5, metalness: 0.5, map: metalTex }); C(g, 0.062, 0.058, 0.56, shell, 0, 0.03, -0.08, 20); for (const z of [-0.3, -0.16, 0.02]) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.008, 8, 24), steel); r.position.set(0, 0.03, z); g.add(r); }
@@ -2988,6 +2987,65 @@ function vmCarbine(g, K) {
   B(R, 0.008, 0.01, 0.05, K.dark, 0, -0.022, 0.265, 0.003); B(R, 0.0015, 0.03, 0.012, hole, 0.021, 0.012, 0.34, 0.0005); B(R, 0.0015, 0.03, 0.012, hole, -0.021, 0.012, 0.34, 0.0005); /* adjust lever, sling slots */
   vmBake(R); g.userData.rear = [R];
   vmBake(g, [mag, g.userData.dot, R]);
+}
+
+// ===== first-person combat knife: a USMC fighting knife of the classic K-BAR pattern, held in a forward grip =====
+/* Clip-point blade (straight spine that dips in a concave clip to the tip, a belly that sweeps up to meet it), Parkerized flats,
+   a bright sharpened bevel and a fuller; straight oval steel crossguard; stacked-leather handle with its turned rings; steel
+   pommel cap with the peened tang nut. Held edge down, tip raised and angled in towards the centre of the screen, in a closed
+   gloved fist with the thumb along the spine side, rather than pointed straight out ahead. */
+const KNIFE_POSE = { pos: [-0.05, 0.03, 0.0], rot: [0.38, 0.5, -0.6] }; /* the grip: hand position, then pitch (tip up), yaw (tip in), roll (edge turned in) */
+function vmKnife(g, K) {
+  const h = new THREE.Group(); g.add(h); h.position.set(...KNIFE_POSE.pos); h.rotation.set(...KNIFE_POSE.rot);
+  const L = 0.178, N = 28, park = K.gm(0x34373a, { roughness: 0.62, metalness: 0.8, clearcoat: 0, bumpScale: 0.0015, side: THREE.DoubleSide }), edge = K.gm(0xb4babe, { roughness: 0.2, metalness: 1, clearcoat: 0.3, bumpScale: 0.0006, side: THREE.DoubleSide });
+  /* blade profile along u = 0 (guard) .. 1 (tip): spine height, edge height, half thickness */
+  const spine = u => u < 0.6 ? 0.0115 : (t => 0.0115 - 0.0125 * (2 * t - t * t))((u - 0.6) / 0.4);
+  const edgeY = u => u < 0.48 ? -0.0205 : (t => -0.0205 + 0.0195 * t * t)((u - 0.48) / 0.52);
+  const half = u => 0.0021 * (1 - 0.65 * Math.max(0, (u - 0.55) / 0.45)) + 0.0002;
+  const grindK = u => Math.min(1, Math.max(0, (u - 0.04) / 0.08)); /* the sharpened bevel starts just ahead of the unsharpened ricasso */
+  const flats = [], bev = [], tri = (arr, a, b, c) => arr.push(...a, ...b, ...c), quad = (arr, a, b, c, d) => { tri(arr, a, b, c); tri(arr, a, c, d); };
+  for (let i = 0; i < N; i++) {
+    const u0 = i / N, u1 = (i + 1) / N, z0 = -u0 * L, z1 = -u1 * L;
+    const at = (u, z) => { const s = spine(u), e = edgeY(u), t = half(u), gy = e + (s - e) * (0.42 * grindK(u)) + 0.0006 * (1 - grindK(u)); return { s, e: grindK(u) > 0 ? e : e + 0.0006, t, gy, z }; };
+    const a = at(u0, z0), b = at(u1, z1);
+    for (const sd of [1, -1]) { /* each side: the flat from spine to grind line, then the bevel down to the edge */
+      const w = (p, y, x) => [x * sd, y, p.z];
+      const F = sd > 0 ? (p, q, r, s) => quad(flats, p, q, r, s) : (p, q, r, s) => quad(flats, p, s, r, q), Bv = sd > 0 ? (p, q, r, s) => quad(bev, p, q, r, s) : (p, q, r, s) => quad(bev, p, s, r, q);
+      F(w(a, a.s, a.t), w(a, a.gy, a.t), w(b, b.gy, b.t), w(b, b.s, b.t));
+      Bv(w(a, a.gy, a.t), w(a, a.e, 0.00025), w(b, b.e, 0.00025), w(b, b.gy, b.t));
+    }
+    quad(flats, [-a.t, a.s, z0], [a.t, a.s, z0], [b.t, b.s, z1], [-b.t, b.s, z1]); /* the spine */
+    quad(bev, [0.00025, a.e, z0], [-0.00025, a.e, z0], [-0.00025, b.e, z1], [0.00025, b.e, z1]);
+  }
+  const mk = (arr, m) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); geo.computeVertexNormals(); const uv = new Float32Array(arr.length / 3 * 2); for (let i = 0; i < uv.length / 2; i++) { uv[i * 2] = arr[i * 3 + 2] * 8; uv[i * 2 + 1] = arr[i * 3 + 1] * 8; } geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); const me = new THREE.Mesh(geo, m); h.add(me); return me; };
+  mk(flats, park); mk(bev, edge);
+  /* fuller: a shallow groove under the spine on each flat, shown as a darker, rougher channel with a bright lower lip */
+  const groove = K.gm(0x1d1f21, { roughness: 0.8, metalness: 0.7, clearcoat: 0 });
+  for (const sd of [1, -1]) { const f = new THREE.Mesh(RB(0.0008, 0.0042, 0.098, 0.0004), groove); f.position.set(sd * 0.0022, 0.0045, -0.066); h.add(f); const lip = new THREE.Mesh(RB(0.0006, 0.0007, 0.096, 0.0003), edge); lip.position.set(sd * 0.0022, 0.0019, -0.066); h.add(lip); }
+  /* crossguard: straight oval bar, a little longer below (edge side) than above, with a steel washer behind it */
+  const guard = K.gm(0x2c2f31, { roughness: 0.5, metalness: 0.85, clearcoat: 0.1 });
+  const gd = new THREE.Mesh(RB(0.0105, 0.064, 0.0062, 0.0045), guard); gd.position.set(0, -0.004, 0.0035); h.add(gd);
+  const wsh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.003, 18).rotateX(Math.PI / 2), guard); wsh.scale.set(0.0118, 0.0152, 1); wsh.position.set(0, -0.004, 0.0081); h.add(wsh);
+  /* handle: stacked leather washers, oval in section, with the turned grip rings; texture gives each washer its own shade */
+  const lt = (() => { const c = document.createElement('canvas'); c.width = 16; c.height = 256; const x = c.getContext('2d'), r = mulberry(41); for (let y = 0; y < 256;) { const hgt = 5 + (r() * 3 | 0), l = 30 + r() * 16, s = 45 + r() * 15; x.fillStyle = `hsl(${24 + r() * 8},${s}%,${l}%)`; x.fillRect(0, y, 16, hgt); x.fillStyle = 'rgba(20,10,4,0.55)'; x.fillRect(0, y, 16, 1); y += hgt; } for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${r() < 0.5 ? '0,0,0' : '255,230,200'},${r() * 0.12})`; x.fillRect(r() * 16, r() * 256, 1, 1 + r() * 2); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const leather = new THREE.MeshPhysicalMaterial({ map: lt, bumpMap: lt, bumpScale: 0.0012, roughness: 0.55, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.45 });
+  const HL = 0.112, prof = []; for (let i = 0; i <= 56; i++) { const v = i / 56, ring = Math.pow(Math.abs(Math.sin(v * Math.PI * 7.5)), 0.6), swell = Math.sin(Math.min(1, v * 1.05) * Math.PI); prof.push(new THREE.Vector2(0.0118 + 0.0016 * swell + 0.0011 * ring, v * HL)); }
+  prof.unshift(new THREE.Vector2(0.004, 0)); prof.push(new THREE.Vector2(0.004, HL));
+  const hd = new THREE.Mesh(new THREE.LatheGeometry(prof, 22).rotateX(Math.PI / 2), leather); hd.scale.set(0.86, 1.06, 1); hd.position.set(0, -0.004, 0.0096); h.add(hd);
+  /* pommel: oval steel cap, domed, with the tang nut */
+  const pm = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), guard); pm.scale.set(0.0118, 0.0155, 0.011); pm.position.set(0, -0.004, 0.0096 + HL + 0.002); h.add(pm);
+  const pc = new THREE.Mesh(new THREE.CylinderGeometry(0.0118, 0.0118, 0.006, 18).rotateX(Math.PI / 2), guard); pc.scale.set(1, 1.31, 1); pc.position.set(0, -0.004, 0.0096 + HL - 0.001); h.add(pc);
+  const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.004, 6).rotateX(Math.PI / 2), K.steel); nut.position.set(0, -0.004, 0.0096 + HL + 0.0125); h.add(nut);
+  /* gloved fist: palm on the outside of the handle, four curled fingers wrapping under it, thumb laid over the top towards the guard */
+  const gl = K.glove, cy = -0.004, hz = 0.0096;
+  const palm = new THREE.Mesh(unitSph, gl); palm.scale.set(0.022, 0.029, 0.05); palm.position.set(0.017, cy - 0.002, hz + 0.05); h.add(palm);
+  for (let i = 0; i < 4; i++) { const r = 0.0099 - i * 0.0004, f = new THREE.Mesh(new THREE.TorusGeometry(0.0225, r, 8, 16, Math.PI * 1.28), gl); f.rotation.set(Math.PI, 0, -0.15); f.scale.set(0.9, 1, 1); f.position.set(0.001, cy, hz + 0.014 + i * 0.0196); h.add(f); const tip = new THREE.Mesh(unitSph, gl); tip.scale.setScalar(r); const a = -0.15 - Math.PI * 1.28; tip.position.set(0.001 + Math.cos(a) * 0.0225 * 0.9, cy - Math.sin(a) * 0.0225, hz + 0.014 + i * 0.0196); h.add(tip); }
+  K.limb(h, [0.017, cy + 0.016, hz + 0.05], [0.0045, cy + 0.0175, hz + 0.008], 0.0085, gl);
+  for (const [x, y, z] of [[0.01, cy - 0.022, hz + 0.03], [0.02, cy - 0.006, hz + 0.09]]) { const k = new THREE.Mesh(unitSph, gl); k.scale.set(0.012, 0.012, 0.014); k.position.set(x, y, z); h.add(k); }
+  /* forearm from the lower right of the screen to the wrist behind the fist */
+  h.updateMatrix(); const wrist = new THREE.Vector3(0.018, cy - 0.006, hz + 0.1).applyMatrix4(h.matrix);
+  K.limb(g, [0.16, -0.24, 0.32], wrist.toArray(), 0.04, K.sleeve); const cuff = new THREE.Mesh(unitSph, gl); cuff.scale.set(0.034, 0.03, 0.03); cuff.position.copy(wrist); g.add(cuff);
+  vmBake(h); g.userData.ads = [0.06, -0.09, -0.32]; g.userData.knife = h;
 }
 
 // ===== first-person sidearm: M17 (coyote-tan polymer frame, black nitrided slide) =====
@@ -4017,18 +4075,22 @@ const CONVOY_GAP = 14, CONVOY_BOOST = 1.4; // metres the team 4x4 keeps behind t
 // the team's own 4x4 drives itself: it trails the player's vehicle, keeps a gap, and rolls to a stop when the player gets out
 function teamDrive(v, dt) {
   const riders = G.team.some(c => c.riding === v); if (!riders && !v.ai) return null; v.ai = riders;
-  const lead = P.veh && P.veh !== v ? P.veh : null, R = TM;
-  if (lead && G.team.some(c => !c.static && c.state === 'alive' && !c.riding)) { v.lagT = 0; return { t: 0, s: 0, hb: true }; } // still boarding: nobody gets left behind
+  const w = G.wreck, cv = w && G.phase === 'secure' && w.cv && w.cv.off ? w.cv : null; // the player detoured: the truck makes for the stand-off off the wreck on its own
+  const lead = !cv && P.veh && P.veh !== v ? P.veh : null, R = TM;
+  if ((lead || (cv && !cv.parked)) && G.team.some(c => !c.static && c.state === 'alive' && !c.riding)) { v.lagT = 0; return { t: 0, s: 0, hb: true }; } // still boarding: nobody gets left behind
  R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
-  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -CONVOY_GAP); } else tgt = T2.copy(P.pos);
+  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -CONVOY_GAP); } else if (cv) tgt = T2.set(cv.x, 0, cv.z); else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
   // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
-  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
+  if (cv) { // at the stand-off it pulls up and the men get out. If it has not made it in two minutes, and the player is nowhere near, it is put there
+    if (dist < 8) { if (Math.abs(v.vel.dot(fwd)) < 1) cv.parked = true; return { t: v.vel.dot(fwd) > 0.5 ? -0.6 : 0, s: 0, hb: true }; }
+    if (G.t - cv.t0 > 120 && v.pos.distanceTo(P.pos) > 200 && Math.hypot(cv.x - P.pos.x, cv.z - P.pos.z) > 200) { v.tpN = (v.tpN || 0) + 1; const bx = cv.x + (cv.x - w.pos.x) * 0.2, bz = cv.z + (cv.z - w.pos.z) * 0.2; v.pos.set(bx, heightAt(bx, bz) + 0.8, bz); v.quat.setFromAxisAngle(UP, yawTo(w.pos.x - bx, w.pos.z - bz)); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; cv.t0 = G.t; return { t: 0, s: 0, hb: true }; } }
+  else if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
   if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; v.tpN = (v.tpN || 0) + 1; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
   // following: close the gap quickly (the further back, the faster it may go) and, when well behind, push harder than a player can
   // (CONVOY_BOOST) so the two 4x4s stay together; it never noses past the player's vehicle
-  const want = lead ? clamp((dist - 6) * 0.8, 0, Math.min(32, lead.vel.length() + 4 + dist * 0.12)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, lead && dist > CONVOY_GAP + 8 ? CONVOY_BOOST : 1);
-  if (lead && (v.pos.x - lead.pos.x) * T4.x + (v.pos.z - lead.pos.z) * T4.z > -CONVOY_GAP * 0.5) t = Math.min(t, spd > 1 ? -0.5 : 0); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
+  const want = lead ? clamp((dist - 6) * 0.8, 0, Math.min(32, lead.vel.length() + 4 + dist * 0.12)) : cv ? clamp((dist - 4) * 0.5, 0, 16) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, lead && dist > CONVOY_GAP + 8 ? CONVOY_BOOST : 1);
+  if (lead && (v.pos.x - lead.pos.x) * T4.x + (v.pos.z - lead.pos.z) * T4.z > -CONVOY_GAP * 0.5) t = Math.min(t, spd > 1 ? -0.5 : 0); if (dist < 16 && !lead && !cv) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
   if (!v.chk) v.chk = { t: 0, x: v.pos.x, z: v.pos.z }; v.chk.t += dt; v.stuck = 0; if (v.chk.t > 1.5) { if (t > 0.15 && Math.hypot(v.pos.x - v.chk.x, v.pos.z - v.chk.z) < 1.2) v.stuck = 9; v.chk.t = 0; v.chk.x = v.pos.x; v.chk.z = v.pos.z; } if (v.stuck > 1.2) { v.backT = 1.8; v.stuck = 0; v.stuckN = (v.stuckN || 0) + 1; v.backS = (ang > 0 ? -1 : 1) * (v.stuckN % 2 ? 1 : -1); v.detT = 3.5; v.detS = -v.backS; }
@@ -4043,7 +4105,7 @@ function teamDrive(v, dt) {
     for (const da of order) { if (v.navHold > 0 && v.navDa && da === 0) continue; if (clear(ang + da)) { pick = da; break; } }
     if (pick === null) { s = pref; t = Math.min(t, 0.3); } else if (pick !== 0) { s = clamp((ang + pick) * 1.6, -1, 1); t = Math.min(t, Math.abs(pick) < 0.7 ? 0.65 : 0.4); if (pick !== v.navDa) { v.navDa = pick; v.navS = Math.sign(pick); v.navHold = 1.4; } } else v.navDa = 0; }
   if (spd < -0.5) s = -s;
-  return { t, s, hb: !lead && spd < 1 && dist < 16 };
+  return { t, s, hb: !lead && !cv && spd < 1 && dist < 16 };
 }
 // ---- the emitter's beam: a white-blue core inside a cobalt sheath and a wide violet-blue halo. Each layer is soft at its edges,
 // carries charge bands that run toward the target, and widens with distance so it still reads as a beam a kilometre out.
@@ -4842,6 +4904,19 @@ const FORM = { lead: [-2.5, 3.5], a1: [3, 2.5], a2: [-5, 6], a3: [5.5, 6.5], tec
 const SLOT = { lead: [0.3, 3, 24], a1: [-0.3, 3, 22], a2: [0.7, 5, 22], a3: [-0.7, 5, 22], tech: [0, 8, 28] };
 // boarding the team's own 4x4: where each man waits beside it [metres right, metres back, in the truck's frame], how close he must be
 // to the truck (BOARD_R) or to his own spot beside it (1.5 m) to climb in, and how long the truck waits for stragglers after the player drives off before they are counted aboard (BOARD_T)
+// after the crash the player is expected to head for the wreck (or first to a vehicle). If he has not got DETOUR_STEP metres closer to
+// the wreck (or half that closer to a vehicle while on foot) for DETOUR_T seconds,
+// or has gone DETOUR_AWAY metres further out than his closest, the team stops following: it drives to STANDOFF metres off the hull, on
+// its own side of the wreck, and holds there until he arrives. HOLD_ARC spreads the men along that line (radians either side).
+const STANDOFF = 33, DETOUR_T = 30, DETOUR_STEP = 15, DETOUR_AWAY = 60, HOLD_ARC = { lead: 0, a1: 0.12, a2: -0.12, a3: 0.24, tech: -0.24 };
+function watchApproach(w, dt) {
+  const d = Math.hypot(P.pos.x - w.pos.x, P.pos.z - w.pos.z), dV = P.veh ? 0 : Math.min(...G.vehicles.map(v => Math.hypot(P.pos.x - v.pos.x, P.pos.z - v.pos.z)));
+  const cv = w.cv || (w.cv = { ref: d, refV: dV, best: d, slowT: 0, off: false }); if (cv.off || w.visited) return;
+  cv.best = Math.min(cv.best, d); if (d < cv.ref - DETOUR_STEP || dV < cv.refV - DETOUR_STEP * 0.5) { cv.ref = d; cv.refV = dV; cv.slowT = 0; } else { cv.slowT += dt; cv.refV = Math.min(cv.refV, dV + DETOUR_STEP * 0.5); }
+  if (d < wreckEdge(w, 0) + STANDOFF + 60 || (cv.slowT < DETOUR_T && d < cv.best + DETOUR_AWAY)) return;
+  const tv = G.vehicles[2], a = Math.atan2(tv.pos.z - w.pos.z, tv.pos.x - w.pos.x), r = wreckEdge(w, a) + STANDOFF; cv.off = true; cv.t0 = G.t; cv.a = a; cv.x = w.pos.x + Math.cos(a) * r; cv.z = w.pos.z + Math.sin(a) * r;
+  radio('lead', 'Six, Bravo is moving up without you. We will hold thirty three meters off the wreck and wait for you there.', { pri: 2 });
+}
 const TRUCK_WAIT = { lead: [-2.3, -0.6], a1: [2.3, -0.6], a2: [-2.3, 1.6], a3: [2.3, 1.6], tech: [0.6, 4.2] }, BOARD_R = 3.5, BOARD_T = 20;
 function buildTeam() {
   const F = LM.fob; G.team = [];
@@ -4852,12 +4927,13 @@ function placeTeam() { const v = G.team[5]; T1.set(0, 0, -0.6).applyAxisAngle(UP
 function nearestHostile(p, range) { let best = null, bd = range; for (const a of G.aliens) { if (a.state !== 'alive' || !a.hostile || a.hidden || a.captured) continue; const d = a.pos.distanceTo(p); if (d < bd) { bd = d; best = a; } } return best; }
 function updateTeam(dt) {
   const w = G.wreck, ph = G.phase, fw = fwdOf(P.yaw, T1).clone(), rt = rightOf(P.yaw, T2).clone();
+  if (w && ph === 'secure') watchApproach(w, dt); const cv = w && ph === 'secure' && w.cv && w.cv.off ? w.cv : null;
   for (const c of G.team) {
     if (c.state !== 'alive') { updateChar(c, dt); continue; }
     if (c.role === 'weapons') { const tr = G.vehicles[1]; if (tr && !c.riding) { c.pos.set(tr.pos.x + 2.6, 0, tr.pos.z + 1); c.pos.y = heightAt(c.pos.x, c.pos.z); if (G.craft && G.craft.state !== 'wrecked') faceChar(c, G.craft.pos.x, G.craft.pos.z, dt, 2); } updateChar(c, dt); continue; }
     if (c.static) { updateChar(c, dt); continue; }
     const tv = G.vehicles[2];
-    if (c.riding) { const rv = c.riding; c.hidden = true; c.pos.copy(rv.pos); if (!P.veh && rv.vel.length() < 1.5 && rv.pos.distanceTo(P.pos) < 36) { c.riding = null; c.hidden = false; const o = FORM[c.role]; T3.set(o[0] * 0.5, 0, 1.2 + Math.abs(o[1]) * 0.4).applyQuaternion(rv.quat); c.pos.x += T3.x; c.pos.z += T3.z; c.pos.y = heightAt(c.pos.x, c.pos.z); fxDust(c.pos, 3, 0.5, 2, 1); if (rv === tv && (!tv.saidOut || G.t - tv.saidOut > 20)) { tv.saidOut = G.t; radio('a1', 'Bravo element dismounting on your six.'); } } updateChar(c, dt); continue; }
+    if (c.riding) { const rv = c.riding; c.hidden = true; c.pos.copy(rv.pos); if (rv.vel.length() < 1.5 && (cv ? cv.parked && rv === tv : !P.veh && rv.pos.distanceTo(P.pos) < 36)) { c.riding = null; c.hidden = false; const o = FORM[c.role]; T3.set(o[0] * 0.5, 0, 1.2 + Math.abs(o[1]) * 0.4).applyQuaternion(rv.quat); c.pos.x += T3.x; c.pos.z += T3.z; c.pos.y = heightAt(c.pos.x, c.pos.z); fxDust(c.pos, 3, 0.5, 2, 1); if (rv === tv && (!tv.saidOut || G.t - tv.saidOut > 20)) { tv.saidOut = G.t; radio('a1', 'Bravo element dismounting on your six.'); } } updateChar(c, dt); continue; }
     const dP = c.pos.distanceTo(P.pos), o = FORM[c.role]; let tx, tz, speed = 4.2, crouch = 0, stop = 0.8;
     const tgt = nearestHostile(c.pos, 95); c.cool -= dt;
     const down = !!w || ph === 'secure' || ph === 'recover' || ph === 'extract'; // once the craft is on the ground the team stops travelling on foot: they hold for the player and move by truck
@@ -4871,6 +4947,11 @@ function updateTeam(dt) {
       crouch = Math.max(crouch, 1);
     } else {
       tx = P.pos.x + rt.x * o[0] - fw.x * o[1]; tz = P.pos.z + rt.z * o[0] - fw.z * o[1]; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 1.2;
+      if (cv) { // the player went off somewhere else: the team makes its own way to the stand-off and holds there for him
+        if (cv.parked) { const a = cv.a + HOLD_ARC[c.role], r = wreckEdge(w, a) + STANDOFF + (c.role === 'tech' ? 3 : 0); tx = w.pos.x + Math.cos(a) * r; tz = w.pos.z + Math.sin(a) * r; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 8 ? 5 : d > 3 ? 3 : 1.6; stop = 1; crouch = 1; }
+        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z), dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z); speed = dS > 5 ? 7.4 : 4; stop = 0.6;
+          if (dT < BOARD_R || dS < 1.5 || G.t - cv.t0 > BOARD_T) { c.riding = tv; c.hidden = true; } } }
+      else {
       if (down && !P.veh) { // player on foot after the crash: the team gathers at its own 4x4 and waits for him to take a vehicle; if he walks off, they mount up and bring the truck after him
         const dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z), pT = Math.hypot(tv.pos.x - P.pos.x, tv.pos.z - P.pos.z);
         if (pT > 42 && dT < BOARD_R) { c.riding = tv; c.hidden = true; if (!tv.saidUp || G.t - tv.saidUp > 40) { tv.saidUp = G.t; radio('lead', 'Hold up, Six. We are bringing the truck to you.', { pri: 2 }); } }
@@ -4881,6 +4962,7 @@ function updateTeam(dt) {
         const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z);
         if (pv === tv || dT < BOARD_R || dS < 1.5 || G.t - (pv.enterT || 0) > BOARD_T) { c.riding = tv; c.hidden = true; if (pv !== tv && G.team.every(m => m.static || m.state !== 'alive' || m.riding) && (!tv.saidIn || G.t - tv.saidIn > 30)) { tv.saidIn = G.t; radio('lead', 'Bravo is mounted. We are behind you, Six. Lead the way.', { pri: 2 }); } }
         else { speed = dS > 5 ? 7.4 : 4; stop = 0.6; } }
+      }
       if (dP > 240 && !P.veh && !down) { T3.copy(P.pos).addScaledVector(fw, -45).addScaledVector(rt, o[0] * 2); c.pos.set(T3.x, heightAt(T3.x, T3.z), T3.z); if (!G.catchT || G.t - G.catchT > 60) { G.catchT = G.t; radio('a1', 'Bravo element dismounting on your six.'); } }
     }
     const arrived = moveChar(c, tx, tz, tgt && c.inCover ? 6.5 : speed, dt, stop);
@@ -5408,13 +5490,18 @@ addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => { if (G.paused || !G.started) return; cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
 // on-screen ◀ ▶ arrows beside the weapon name: click or tap to step through the weapons
 for (const [id, d] of [['wprev', -1], ['wnext', 1]]) $(id).addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (G.paused || !G.started || P.veh || P.dead) return; cycleWeapon(d); });
+// touch look: a drag adds to G.touchLook, and each frame hands it on to the view over a short time (TOUCH_LOOK.hip from the hip,
+// TOUCH_LOOK.ads when aimed) so uneven touch events turn into an even turn; nothing is lost, it just arrives smoothly. While
+// aimed, the same aim slow-down on targets as the controller. A drag that starts on FIRE or AIM steers the view too.
+const TOUCH_LOOK = { k: 2.4, hip: 0.012, ads: 0.045 };
+function touchLookStep(dt) { const L = G.touchLook; if (!L || (!L.x && !L.y)) return; const f = 1 - Math.exp(-dt / lerp(TOUCH_LOOK.hip, TOUCH_LOOK.ads, P.ads || 0)), x = L.x * f, y = L.y * f, af = aimFriction(); L.x -= x; L.y -= y; if (Math.abs(L.x) < 0.01 && Math.abs(L.y) < 0.01) L.x = L.y = 0; mouse.dx += x * af; mouse.dy += y * af; }
 function setupTouch() {
-  G.touch = true; $('touch').style.display = 'block'; document.body.classList.add('touch'); const tray = $('tray'); $('wpn').addEventListener('touchstart', e => { if (e.target.closest('.wcyc')) return; e.preventDefault(); e.stopPropagation(); cycleWeapon(1); }, { passive: false }); let mv = null, lk = null; G.touchMove = { x: 0, y: 0 }; const stick = $('stick'), knob = $('knob');
-  const start = e => { for (const t of e.changedTouches) { if (t.target.dataset && t.target.dataset.act) continue; if (t.clientX < innerWidth * 0.4 && !mv) { mv = { id: t.identifier, x: t.clientX, y: t.clientY }; stick.style.display = 'block'; stick.style.left = t.clientX - 50 + 'px'; stick.style.top = t.clientY - 50 + 'px'; } else if (!lk) lk = { id: t.identifier, x: t.clientX, y: t.clientY }; } e.preventDefault(); };
-  const move = e => { for (const t of e.changedTouches) { if (mv && t.identifier === mv.id) { const dx = clamp((t.clientX - mv.x) / 50, -1, 1), dy = clamp((t.clientY - mv.y) / 50, -1, 1); G.touchMove.x = dx; G.touchMove.y = dy; knob.style.transform = `translate(${dx * 30}px,${dy * 30}px)`; } else if (lk && t.identifier === lk.id) { mouse.dx += (t.clientX - lk.x) * 2.4; mouse.dy += (t.clientY - lk.y) * 2.4; lk.x = t.clientX; lk.y = t.clientY; } } e.preventDefault(); };
+  G.touch = true; $('touch').style.display = 'block'; document.body.classList.add('touch'); const tray = $('tray'); $('wpn').addEventListener('touchstart', e => { if (e.target.closest('.wcyc')) return; e.preventDefault(); e.stopPropagation(); cycleWeapon(1); }, { passive: false }); let mv = null, lk = null; G.touchMove = { x: 0, y: 0 }; G.touchLook = { x: 0, y: 0 }; const stick = $('stick'), knob = $('knob');
+  const start = e => { for (const t of e.changedTouches) { if (t.target.dataset && t.target.dataset.act) continue; if (t.clientX < innerWidth * 0.4 && !mv) { mv = { id: t.identifier, x: t.clientX, y: t.clientY }; stick.style.display = 'block'; stick.style.left = t.clientX - 50 + 'px'; stick.style.top = t.clientY - 50 + 'px'; } else if (!lk || lk.btn) lk = { id: t.identifier, x: t.clientX, y: t.clientY }; } /* a finger on the view takes the aim over from one dragging off FIRE / AIM */ e.preventDefault(); };
+  const move = e => { let used = false; for (const t of e.changedTouches) { if (mv && t.identifier === mv.id) { used = true; const dx = clamp((t.clientX - mv.x) / 50, -1, 1), dy = clamp((t.clientY - mv.y) / 50, -1, 1); G.touchMove.x = dx; G.touchMove.y = dy; knob.style.transform = `translate(${dx * 30}px,${dy * 30}px)`; } else if (lk && t.identifier === lk.id) { used = true; const k = TOUCH_LOOK.k * (G.settings.touchSens || 1); G.touchLook.x += (t.clientX - lk.x) * k; G.touchLook.y += (t.clientY - lk.y) * k; lk.x = t.clientX; lk.y = t.clientY; } } if (used && e.cancelable) e.preventDefault(); };
   const end = e => { for (const t of e.changedTouches) { if (mv && t.identifier === mv.id) { mv = null; G.touchMove.x = G.touchMove.y = 0; stick.style.display = 'none'; } if (lk && t.identifier === lk.id) lk = null; } };
-  canvas.addEventListener('touchstart', start, { passive: false }); canvas.addEventListener('touchmove', move, { passive: false }); canvas.addEventListener('touchend', end); canvas.addEventListener('touchcancel', end);
-  document.querySelectorAll('#touch [data-act]').forEach(b => { const a = b.dataset.act; b.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); if (a === 'more') { tray.classList.toggle('open'); return; } if (b.parentElement === tray) tray.classList.remove('open'); if (a === 'fire') { mouse.l = true; mouse.lp = true; } else if (a === 'ads') mouse.r = !mouse.r; else if (a === 'menu') openMenu(); else { pressed[a] = true; keys[a] = true; } }, { passive: false }); b.addEventListener('touchend', e => { e.preventDefault(); if (a === 'fire') mouse.l = false; else keys[a] = false; }); });
+  canvas.addEventListener('touchstart', start, { passive: false }); document.addEventListener('touchmove', move, { passive: false }); document.addEventListener('touchend', end); document.addEventListener('touchcancel', end); /* on the document, so a drag that starts on FIRE or AIM still steers */
+  document.querySelectorAll('#touch [data-act]').forEach(b => { const a = b.dataset.act; b.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); if (a === 'more') { tray.classList.toggle('open'); return; } if (b.parentElement === tray) tray.classList.remove('open'); if ((a === 'fire' || a === 'ads') && !lk) { const t = e.changedTouches[0]; lk = { id: t.identifier, x: t.clientX, y: t.clientY, btn: true }; } if (a === 'fire') { mouse.l = true; mouse.lp = true; } else if (a === 'ads') mouse.r = !mouse.r; else if (a === 'menu') openMenu(); else { pressed[a] = true; keys[a] = true; } }, { passive: false }); b.addEventListener('touchend', e => { e.preventDefault(); if (a === 'fire') mouse.l = false; else keys[a] = false; }); });
 }
 // ---------- settings / menus ----------
 const PRESETS = { low: { scale: 0.7, shadows: false, bloom: false, dens: 0.35, sm: 1024 }, medium: { scale: 0.85, shadows: true, bloom: true, dens: 0.65, sm: 1024 }, high: { scale: 1, shadows: true, bloom: true, dens: 1, sm: 2048 }, ultra: { scale: 1, shadows: true, bloom: true, dens: 1.4, sm: 4096 } };
@@ -5430,7 +5517,7 @@ function applySettings(fromPreset) {
 }
 const SET_UI = [['Graphics'], ['preset', 'Quality preset', ['low', 'medium', 'high', 'ultra']], ['shadows', 'Shadows', 'bool'], ['bloom', 'Bloom on alien lights', 'bool'], ['dof', 'Depth blur (aim / psionic)', 'bool'], ['grain', 'Film grain', 'bool'], ['shimmer', 'Heat shimmer', 'bool'], ['scale', 'Render scale', [0.5, 0.7, 0.85, 1, 1.25]], ['drs', 'Dynamic resolution (lowers render scale to hold frame rate)', 'bool'], ['fov', 'Field of view', [65, 75, 85, 95]],
 ['Audio'], ['vol', 'Master volume', [0, 0.25, 0.5, 0.8, 1]], ['samples', 'Recorded gun, explosion and engine samples', 'bool'], ['voices', 'Radio voices (generated voice pack)', 'bool'], ['tts', 'Device speech fallback when a line has no clip', 'bool'],
-['Controls'], ['sens', 'Mouse sensitivity', [0.5, 0.75, 1, 1.5, 2]], ['adsSens', 'Aimed sensitivity (all inputs)', [0.6, 0.8, 1, 1.2, 1.5]], ['adsMode', 'Aim with right mouse button', ['hold', 'toggle']], ['padSens', 'Controller look speed', [0.6, 0.8, 1, 1.25, 1.5]], ['aimAssist', 'Aim slow-down on targets (controller and touch)', 'bool'],
+['Controls'], ['sens', 'Mouse sensitivity', [0.5, 0.75, 1, 1.5, 2]], ['adsSens', 'Aimed sensitivity (all inputs)', [0.6, 0.8, 1, 1.2, 1.5]], ['adsMode', 'Aim with right mouse button', ['hold', 'toggle']], ['padSens', 'Controller look speed', [0.6, 0.8, 1, 1.25, 1.5]], ['aimAssist', 'Aim slow-down on targets (controller and touch)', 'bool'], ['touchSens', 'Touch look speed', [0.6, 0.8, 1, 1.25, 1.5]],
 ['Accessibility'], ['bob', 'Head bob', [0, 0.5, 1]], ['shake', 'Screen shake', [0, 0.5, 1]], ['flashSafe', 'Reduce flashes / whiteouts', 'bool'], ['horror', 'Horror events & psionic distortion', 'bool']];
 function renderSettings() {
   $('tab-settings').innerHTML = SET_UI.map(r => r.length === 1 ? `<h3>${r[0]}</h3>` : `<div class="srow"><span>${r[1]}</span><span class="opts">${(r[2] === 'bool' ? [true, false] : r[2]).map(v => `<button class="${G.settings[r[0]] === v ? 'sel' : ''}" data-k="${r[0]}" data-v='${JSON.stringify(v)}'>${v === true ? 'On' : v === false ? 'Off' : v}</button>`).join('')}</span></div>`).join('') + '<p class="note">Scatter density (rocks, plants) follows the preset chosen at launch; other settings apply immediately.</p>';
@@ -5537,7 +5624,7 @@ function frame(now) {
 function soundZone() { const p = P.pos; if (P.under) return 'room'; if (G.wreck && inWreck(p, 0.7)) return 'room'; if (G.viewerTent && Math.hypot(p.x - G.viewerTent.position.x, p.z - G.viewerTent.position.z) < 5) return 'room'; if (Math.hypot(p.x - LM.gas.x - 14, p.z - LM.gas.z) < 9 || [[0, 0], [30, 14], [-26, 20]].some(o => Math.hypot(p.x - LM.bunkers.x - o[0], p.z - LM.bunkers.z - o[1]) < 10)) return 'room'; return polyDist(p.x, p.z, CANYON).d < 42 ? 'canyon' : 'open'; }
 function step(dt) {
   if (pressed.interact) { const it = findInteract(); if (it) { it.fn(); lastAct = G.t; } }
-  updateShock(dt); updateOutbuildings(dt); updateBunkerDoor(dt); updatePlayer(dt); updateVehicles(dt); updateWeapons(dt); updateDowning(dt); updateCraft(dt); updateDebris(dt); updateProjectiles(dt);
+  touchLookStep(dt); updateShock(dt); updateOutbuildings(dt); updateBunkerDoor(dt); updatePlayer(dt); updateVehicles(dt); updateWeapons(dt); updateDowning(dt); updateCraft(dt); updateDebris(dt); updateProjectiles(dt);
   updateTeam(dt); updateAliens(dt); updatePsi(dt); updateRad(dt); updateMission(dt); updateHorror(dt); updateRadio();
   updateEnv(dt); updateStructures(dt); updateTumble(dt, P.pos); updateNear(P.pos); updateFx(dt); updateSand(dt);
   windU.value = G.t; windStr.value = 0.3 + env.wind * 2.5; updateVegLight();
