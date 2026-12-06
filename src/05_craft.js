@@ -58,7 +58,7 @@ class Craft {
   dispose() { scene.remove(this.g); freeLight(this.light); freeGPU(this.g); for (const d of this.drones) { scene.remove(d.g); freeGPU(d.g); } }
 }
 /* every craft, its wreck, hatch, breach decals and drones are built fresh per mission: hand their buffers and shader programs back to the GPU when it goes, or each mission leaves a few hundred behind. A shared geometry or material that is still in use elsewhere is simply uploaded again on its next draw. */
-function freeGPU(root) { const ms = new Set(); root.traverse(o => { if (o.geometry && o.geometry !== unitCyl) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) ms.add(m); }); for (const m of ms) m.dispose(); }
+function freeGPU(root) { const ms = new Set(); root.traverse(o => { if (o.geometry && o.geometry !== unitCyl) o.geometry.dispose(); if (o.material) for (const m of [].concat(o.material)) ms.add(m); }); for (const m of ms) if (m !== terrainMat) m.dispose(); }
 function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
@@ -341,11 +341,12 @@ function scorchMap() { // soot with a cracked, glowing centre; the alpha map kee
 function settleWreck(c) {
   c.state = 'wrecked'; c.vel.set(0, 0, 0); const S = c.S;
   // align toward ground plane, tilted and half-buried
-  const n = normalAt(c.pos.x, c.pos.z, T1), up = T2.set(0, 1, 0).applyQuaternion(c.quat); if (up.dot(n) < 0) up.negate(); TQ.setFromUnitVectors(up, T3.copy(n).add(v3(rand(-0.25, 0.25), 0, rand(-0.25, 0.25))).normalize()); c.quat.premultiply(TQ); c.g.quaternion.copy(c.quat);
+  const gd = c.R * 0.5, n = T1.set(heightAt(c.pos.x - gd, c.pos.z) - heightAt(c.pos.x + gd, c.pos.z), 2 * gd, heightAt(c.pos.x, c.pos.z - gd) - heightAt(c.pos.x, c.pos.z + gd)).normalize(), up = T2.set(0, 1, 0).applyQuaternion(c.quat); /* the lie of the ground under the whole hull, not the slope of one crater wall */ if (up.dot(n) < 0) up.negate(); const jit = WRECK_TILT[c.species] ?? 0.14; TQ.setFromUnitVectors(up, T3.copy(n).add(v3(rand(-jit, jit), 0, rand(-jit, jit))).normalize()); c.quat.premultiply(TQ); if (c.inDir) { TQ.setFromAxisAngle(T3.crossVectors(T2.set(0, 1, 0), c.inDir).normalize(), rand(0.04, 0.1)); c.quat.premultiply(TQ); } c.g.quaternion.copy(c.quat); /* nose (the leading side) dug in */
   deformTerrain(c.pos.x, c.pos.z, c.R * 1.3, 0.7, 0.5, 0.5); c.pos.y = heightAt(c.pos.x, c.pos.z) + c.R * 0.12; c.g.position.copy(c.pos);
-  crumpleWreck(c);
+  crumpleWreck(c); const seat = seatWreck(c);
   if (c.trail) c.trail.dead = true; if (c.smokeT) c.smokeT.dead = true;
   const w = G.wreck = { pos: c.pos.clone(), R: c.R, species: c.species, craft: c, hatch: false, alive: 1, t: 0, lightOn: c.species === 'nordic' ? 1 : 0, power: 0 };
+  w.foot = seat.foot; w.grid = seat.grid; w.seat = { sunk: seat.sunk, heaps: seat.heaps, circles: seat.foot.length, ms: seat.ms };
   w.smoke = addEmitter({ type: 'smoke', pos: c.pos.clone().setY(c.pos.y + 2), rate: c.species === 'reptilian' ? 5 : c.species === 'grey' ? 1.6 : 2.5, size: c.species === 'reptilian' ? 3 : 1.6, t: 1e5, long: 1.6, rise: 1.3 });
   LP.site.forEach(freeLight); w.fireL = takeLight(LP.site, c.species === 'reptilian' ? 0xff7a30 : S.light, 0, 110, T4.copy(c.pos).setY(c.pos.y + 3)); // pooled, no shadow pass: a shadowed point light re-rendered the site six times a frame
   if (c.species === 'reptilian') { for (let i = 0; i < 2; i++) addEmitter({ type: 'fire', pos: c.pos.clone().add(v3(rand(-7, 7), 1, rand(-7, 7))), rate: 9, size: 0.9, t: rand(200, 320) }); w.fl = 110; }
@@ -354,7 +355,7 @@ function settleWreck(c) {
   else { w.fl = 60; addEmitter({ type: 'glow', pos: c.pos.clone(), rate: 2.5, size: 5, col: [0.6, 0.55, 0.4], t: 1e5 }); }
   addEmitter({ type: 'dust', pos: c.pos.clone(), rate: 3, size: 4, t: 40 });
   // fiery site: ring of fires on the hull, burning furrow, embers, glowing fused ground, secondary smoke
-  const fc = FIRECOL[c.species], props = w.props = [], decals = w.decals = [], nf = c.species === 'reptilian' ? 7 : 4;
+  const fc = FIRECOL[c.species], props = w.props = seat.berm ? [seat.berm] : [], decals = w.decals = [], nf = c.species === 'reptilian' ? 7 : 4;
   crashScar(c, w); wreckDamage(c, w);
   for (let i = 0; i < nf; i++) { const a = rand(TAU), d = rand(0.3, 1.25) * c.R, fp = c.pos.clone().add(v3(Math.cos(a) * d, 0, Math.sin(a) * d)); fp.y = heightAt(fp.x, fp.z) + (d < c.R * 0.8 ? rand(0.5, 2) : 0.2); addEmitter({ type: 'fire', pos: fp, rate: rand(7, 12), size: rand(0.8, 1.6), t: rand(70, 200), col: i % 3 === 2 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: fp.clone(), rate: 0.9, size: 1.2, t: 420, long: 1 }); }
   addEmitter({ type: 'embers', pos: c.pos.clone().setY(c.pos.y + 1), rate: 2, size: c.R * 0.6, t: 160, col: fc.map(v => v * 0.6) }); addEmitter({ type: 'smoke', pos: c.pos.clone().add(v3(rand(-6, 6), 1, rand(-6, 6))), rate: 1.8, size: 2.2, t: 400, long: 1.1 });

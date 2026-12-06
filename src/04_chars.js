@@ -743,7 +743,7 @@ function updateDropMags(dt) {
 function collideDynamic(p, r) {
   let hit = null; const test = (x, z, rad, y1) => { const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), m = rad + r; if (d < m && d > 1e-4 && p.y < y1) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); hit = { y1 }; } };
   for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, v.type === 'sled' ? 1.1 : 1.7, v.pos.y + v.K.bodyH);
-  if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); }
+  if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); if (p.y < top && wreckGridPush(p, r)) hit = { y1: top }; }
   for (const d of G.debris) if (d.rest && d.r > 0.9 && !d.gone) test(d.p.x, d.p.z, d.r * 0.6, d.p.y + d.r * 0.7);
   return hit;
 }
