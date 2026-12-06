@@ -45,6 +45,11 @@ function buildTeam() {
 }
 function placeTeam() { const v = G.team[5]; T1.set(0, 0, -0.6).applyAxisAngle(UP, G.viewerTent.rotation.y); v.pos.set(G.viewerTent.position.x + T1.x, G.viewerTent.position.y, G.viewerTent.position.z + T1.z); v.yaw = G.viewerTent.rotation.y; }
 function nearestHostile(p, range) { let best = null, bd = range; for (const a of G.aliens) { if (a.state !== 'alive' || !a.hostile || a.hidden || a.captured) continue; const d = a.pos.distanceTo(p); if (d < bd) { bd = d; best = a; } } return best; }
+// Team movement speeds in m/s, from how soldiers in kit move: an easy walk around camp, a slow crouched walk at the wreck, a brisk
+// walk between spots there, a jog, the run they use to keep up with a player on foot (who jogs at 4.4), and a short sprint to catch
+// up or get to a vehicle. Close to the player they match his pace instead of switching tiers, so they don't surge and stall beside him.
+const TEAM_PACE = { walk: 1.5, tactical: 1.2, brisk: 1.8, jog: 3.4, run: 4.8, sprint: 6.6 };
+const teamPace = (d, far, near) => d > far ? TEAM_PACE.sprint : d > near ? TEAM_PACE.run : Math.max(TEAM_PACE.walk, Math.min(Math.hypot(P.vel.x, P.vel.z) * 1.05, TEAM_PACE.run));
 function updateTeam(dt) {
   const w = G.wreck, ph = G.phase, fw = fwdOf(P.yaw, T1).clone(), rt = rightOf(P.yaw, T2).clone();
   if (w && ph === 'secure') watchApproach(w, dt); const cv = w && ph === 'secure' && w.cv && w.cv.off ? w.cv : null;
@@ -54,38 +59,38 @@ function updateTeam(dt) {
     if (c.static) { updateChar(c, dt); continue; }
     const tv = G.vehicles[2];
     if (c.riding) { const rv = c.riding; c.hidden = true; c.pos.copy(rv.pos); if (rv.vel.length() < 1.5 && (cv ? cv.parked && rv === tv : !P.veh && rv.pos.distanceTo(P.pos) < 36)) { c.riding = null; c.hidden = false; const o = FORM[c.role]; T3.set(o[0] * 0.5, 0, 1.2 + Math.abs(o[1]) * 0.4).applyQuaternion(rv.quat); c.pos.x += T3.x; c.pos.z += T3.z; c.pos.y = heightAt(c.pos.x, c.pos.z); fxDust(c.pos, 3, 0.5, 2, 1); if (rv === tv && (!tv.saidOut || G.t - tv.saidOut > 20)) { tv.saidOut = G.t; radio('a1', 'Bravo element dismounting on your six.'); } } updateChar(c, dt); continue; }
-    const dP = c.pos.distanceTo(P.pos), o = FORM[c.role]; let tx, tz, speed = 4.2, crouch = 0, stop = 0.8;
+    const dP = c.pos.distanceTo(P.pos), o = FORM[c.role]; let tx, tz, speed = TEAM_PACE.run, crouch = 0, stop = 0.8;
     const tgt = nearestHostile(c.pos, 95); c.cool -= dt;
     const down = !!w || ph === 'secure' || ph === 'recover' || ph === 'extract'; // once the craft is on the ground the team stops travelling on foot: they hold for the player and move by truck
     if ((ph === 'secure' || ph === 'recover') && w && !P.veh && P.pos.distanceTo(w.pos) < 85 && c.pos.distanceTo(w.pos) < 135) {
       // the player leads the approach: the team fans out on the player's side of the wreck and never closes on it ahead of him.
       // Each man's slot is an angle off the player's bearing from the wreck and a stand-off behind the player's own distance to it.
       const pa = Math.atan2(P.pos.z - w.pos.z, P.pos.x - w.pos.x), pW = Math.hypot(P.pos.x - w.pos.x, P.pos.z - w.pos.z), sl = SLOT[c.role], a = pa + sl[0], rad = Math.max(sl[2], pW + sl[1]);
-      tx = w.pos.x + Math.cos(a) * rad; tz = w.pos.z + Math.sin(a) * rad; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = dS > 8 ? 5.8 : dS > 3 ? 3 : 1.6; stop = 1;
+      tx = w.pos.x + Math.cos(a) * rad; tz = w.pos.z + Math.sin(a) * rad; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = dS > 8 ? TEAM_PACE.run : dS > 3 ? TEAM_PACE.brisk : TEAM_PACE.tactical; stop = 1;
       if (tgt) { let cover = null, cd = 16; const okC = (x, z) => Math.hypot(x - w.pos.x, z - w.pos.z) > pW - 2; for (const d of G.debris) if (d.rest && d.r > 0.7 && !d.key && okC(d.p.x, d.p.z)) { const dd = Math.hypot(d.p.x - c.pos.x, d.p.z - c.pos.z); if (dd < cd) { cd = dd; cover = d; } } for (const b of boulders) if (okC(b.x, b.z)) { const dd = Math.hypot(b.x - c.pos.x, b.z - c.pos.z); if (dd < cd) { cd = dd; cover = { p: T3.set(b.x, 0, b.z).clone(), r: b.r }; } } if (cover) { const dx = cover.p.x - tgt.pos.x, dz = cover.p.z - tgt.pos.z, L = Math.hypot(dx, dz) || 1; tx = cover.p.x + dx / L * (cover.r + 1); tz = cover.p.z + dz / L * (cover.r + 1); c.inCover = true; } }
       if (ph === 'recover' && c.role === 'tech') { let it = null, bd = 1e9; for (const d of G.debris) if (d.tagged && !d.collected) { const dd = d.p.distanceTo(c.pos); if (dd < bd) { bd = dd; it = d; } } if (it) { tx = it.p.x; tz = it.p.z; stop = 1.4; if (bd < 1.8) { c.workT = (c.workT || 0) + dt; crouch = 1; if (c.workT > 3) { c.workT = 0; it.collected = true; it.gone = true; G.stats.collected = (G.stats.collected || 0) + 1; radio('tech', pick(['Item bagged and logged.', 'Bagged. It is lighter than it should be.', 'Sealed and logged.'])); } } } else if (G.bodyBag) { tx = G.bodyBag.position.x + 2; tz = G.bodyBag.position.z + 1; } }
       crouch = Math.max(crouch, 1);
     } else {
-      tx = P.pos.x + rt.x * o[0] - fw.x * o[1]; tz = P.pos.z + rt.z * o[0] - fw.z * o[1]; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 1.2;
+      tx = P.pos.x + rt.x * o[0] - fw.x * o[1]; tz = P.pos.z + rt.z * o[0] - fw.z * o[1]; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = teamPace(d, 14, 5); stop = 1.2;
       if (cv) { // the player went off somewhere else: the team makes its own way to the stand-off and holds there for him
-        if (cv.parked) { const a = cv.a + HOLD_ARC[c.role], r = wreckEdge(w, a) + STANDOFF + (c.role === 'tech' ? 3 : 0); tx = w.pos.x + Math.cos(a) * r; tz = w.pos.z + Math.sin(a) * r; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 8 ? 5 : d > 3 ? 3 : 1.6; stop = 1; crouch = 1; }
-        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z), dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z); speed = dS > 5 ? 7.4 : 4; stop = 0.6;
+        if (cv.parked) { const a = cv.a + HOLD_ARC[c.role], r = wreckEdge(w, a) + STANDOFF + (c.role === 'tech' ? 3 : 0); tx = w.pos.x + Math.cos(a) * r; tz = w.pos.z + Math.sin(a) * r; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 8 ? TEAM_PACE.run : d > 3 ? TEAM_PACE.brisk : TEAM_PACE.tactical; stop = 1; crouch = 1; }
+        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z), dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z); speed = dS > 5 ? TEAM_PACE.sprint : TEAM_PACE.jog; stop = 0.6;
           if (dT < BOARD_R || dS < 1.5 || G.t - cv.t0 > BOARD_T) { c.riding = tv; c.hidden = true; } } }
       else {
       if (down && !P.veh) { // player on foot after the crash: the team gathers at its own 4x4 and waits for him to take a vehicle; if he walks off, they mount up and bring the truck after him
         const dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z), pT = Math.hypot(tv.pos.x - P.pos.x, tv.pos.z - P.pos.z);
         if (pT > 42 && dT < BOARD_R) { c.riding = tv; c.hidden = true; if (!tv.saidUp || G.t - tv.saidUp > 40) { tv.saidUp = G.t; radio('lead', 'Hold up, Six. We are bringing the truck to you.', { pri: 2 }); } }
-        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 0.6;
+        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = teamPace(d, 14, 5); stop = 0.6;
           if (pT <= 42 && d < 2 && pT < 30 && (!tv.saidWait || G.t - tv.saidWait > 90) && G.team.every(m => m.static || m.state !== 'alive' || m.riding || Math.hypot(tv.pos.x - m.pos.x, tv.pos.z - m.pos.z) < 7)) { tv.saidWait = G.t; radio('lead', 'Bravo is on our truck, Six. Take the other four by four and lead. We will follow you in.', { pri: 1 }); } } }
       if (P.veh) { // the player has taken a vehicle: the team runs to its own 4x4 and climbs in; it follows him once they are all aboard
         const pv = P.veh, dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z);
         const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z);
         if (pv === tv || dT < BOARD_R || dS < 1.5 || G.t - (pv.enterT || 0) > BOARD_T) { c.riding = tv; c.hidden = true; if (pv !== tv && G.team.every(m => m.static || m.state !== 'alive' || m.riding) && (!tv.saidIn || G.t - tv.saidIn > 30)) { tv.saidIn = G.t; radio('lead', 'Bravo is mounted. We are behind you, Six. Lead the way.', { pri: 2 }); } }
-        else { speed = dS > 5 ? 7.4 : 4; stop = 0.6; } }
+        else { speed = dS > 5 ? TEAM_PACE.sprint : TEAM_PACE.jog; stop = 0.6; } }
       }
       if (dP > 240 && !P.veh && !down) { T3.copy(P.pos).addScaledVector(fw, -45).addScaledVector(rt, o[0] * 2); c.pos.set(T3.x, heightAt(T3.x, T3.z), T3.z); if (!G.catchT || G.t - G.catchT > 60) { G.catchT = G.t; radio('a1', 'Bravo element dismounting on your six.'); } }
     }
-    const arrived = moveChar(c, tx, tz, tgt && c.inCover ? 6.5 : speed, dt, stop);
+    const arrived = moveChar(c, tx, tz, tgt && c.inCover ? TEAM_PACE.sprint : speed, dt, stop);
     if (dP < 1.3 && !P.veh) { const dx = c.pos.x - P.pos.x, dz = c.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; c.pos.x += dx / L * dt * 3; c.pos.z += dz / L * dt * 3; }
     c.crouch = lerp(c.crouch, arrived ? crouch : 0, dt * 5); c.pose = 'stand';
     if (tgt && terrainLOS(c.eye.clone(), tgt.pts[1])) {
