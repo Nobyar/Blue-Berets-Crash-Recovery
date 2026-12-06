@@ -25,6 +25,8 @@ args = sys.argv[1:]; FORCE = '--force' in args
 ONLY = set(args[args.index('--only') + 1].split(',')) if '--only' in args else None
 TIER = set(args[args.index('--tier') + 1].split(',')) if '--tier' in args else None
 CAT = set(args[args.index('--cat') + 1].split(',')) if '--cat' in args else None
+# --shard i/n renders every n-th line only, so n runs (each with THREADS cores and its own VO_META) can share a machine
+SHARD = tuple(map(int, args[args.index('--shard') + 1].split('/'))) if '--shard' in args else None
 TAKES = int(os.environ.get("TAKES", 5))
 # Pocket TTS is unreliable on very short input (a lone digit or word comes out as something else), so digits and the one-word
 # coordinate fragments are read by Kokoro, as are the few lines Pocket never gets right in TAKES tries (meta engine 'kokoro')
@@ -129,7 +131,7 @@ def save_mp3(p, y, sr, rate=None, kbps='64k'):
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', w, '-ac', '1', '-ar', str(rate or sr), '-c:a', 'libmp3lame', '-b:a', kbps, p], check=True)
 
 def engines(kokoro=False):
-    P = os.path.join(MODELS, 'sherpa-onnx-pocket-tts-2026-01-26'); W = os.path.join(MODELS, 'sherpa-onnx-whisper-small.en'); n = os.cpu_count() or 2
+    P = os.path.join(MODELS, 'sherpa-onnx-pocket-tts-2026-01-26'); W = os.path.join(MODELS, 'sherpa-onnx-whisper-small.en'); n = int(os.environ.get('THREADS', os.cpu_count() or 2))
     pocket = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(pocket=sherpa_onnx.OfflineTtsPocketModelConfig(
         lm_flow=f'{P}/lm_flow.onnx', lm_main=f'{P}/lm_main.onnx', encoder=f'{P}/encoder.onnx', decoder=f'{P}/decoder.onnx', text_conditioner=f'{P}/text_conditioner.onnx',
         vocab_json=f'{P}/vocab.json', token_scores_json=f'{P}/token_scores.json'), num_threads=n)))
@@ -157,21 +159,24 @@ CARRIER = ('Okay.', 'Over.')
 def say_line(pocket, text, ref, rsr):
     # Pocket TTS swallows or garbles the first word it says ("Pulse away" comes out "...away", "Hatch" as "Match") and often
     # clips the last one, so every line is said between a throwaway "Okay." and "Over." and cut at the pauses round them.
-    # None when either pause cannot be found.
+    # Returns every plausible cut (each pause in the first and last 1.2 s); the caller keeps the one Whisper hears best.
     y, sr = say(pocket, f'{CARRIER[0]} {text} {CARRIER[1]}', ref, rsr)
     fr = int(sr * 0.01); n = len(y) // fr
-    if n < 40: return None, sr
-    e = np.array([np.sqrt(np.mean(y[i * fr:(i + 1) * fr] ** 2)) for i in range(n)]); quiet = 20 * np.log10(e / (e.max() + 1e-9) + 1e-9) < -28
-    s0 = s1 = None; run = 0
-    for i in range(15, min(n - 20, 110)):
+    if n < 40: return [], sr
+    e = np.array([np.sqrt(np.mean(y[i * fr:(i + 1) * fr] ** 2)) for i in range(n)]); db = 20 * np.log10(e / (e.max() + 1e-9) + 1e-9); quiet = db < max(-28, np.percentile(db, 10) + 8)
+    starts, ends = [], []; run = 0
+    for i in range(15, min(n - 20, 120)):
         run = run + 1 if quiet[i] else 0
-        if run >= 4 and not quiet[i + 1]: s0 = i - 1; break
+        if run >= 4 and not quiet[i + 1]: starts.append(i - 1)
     run = 0
-    for i in range(n - 12, max(n - 110, (s0 or 0) + 10), -1):
+    for i in range(n - 12, max(n - 120, 20), -1):
         run = run + 1 if quiet[i] else 0
-        if run >= 4 and not quiet[i - 1]: s1 = i + 1; break
-    if s0 is None or s1 is None or s1 - s0 < 15: return None, sr
-    return y[s0 * fr:s1 * fr], sr
+        if run >= 4 and not quiet[i - 1]: ends.append(i + 1)
+    # a breathy or run-on read may never fall silent between the carrier and the line: then try the quietest moment instead
+    sm = np.convolve(e, np.ones(5) / 5, 'same')
+    starts.append(20 + int(np.argmin(sm[20:min(n - 20, 110)]))); ends.append(max(n - 110, 30) + int(np.argmin(sm[max(n - 110, 30):n - 12])))
+    starts = list(dict.fromkeys(starts))[:3]; ends = list(dict.fromkeys(ends))[:3]
+    return [y[s0 * fr:s1 * fr] for s0 in starts for s1 in ends if s1 - s0 >= 15], sr
 
 def build_refs(only=None):
     pocket, asr, kok = engines(kokoro=True); os.makedirs(REFS, exist_ok=True)
@@ -221,25 +226,27 @@ def main():
         if ONLY and role not in ONLY: continue
         if TIER and tr not in TIER: continue
         if CAT and cat(L) not in CAT: continue
+        if SHARD and int(V.vhash(key), 36) % SHARD[1] != SHARD[0]: continue
         if not FORCE and meta.get(key, {}).get('tier') and os.path.exists(os.path.join(OUT, 'vo', key + '.mp3')): continue
         sp = V.spoken(text); digit = L.get('cat') == 'digit'
         if not re.search(r'[A-Za-z]', sp): continue
-        ref, rsr = refs[f'{role}_{tr}']
+        ref, rsr = refs.get(f'{role}_{tr}') or refs[f'{role}_calm']   # Oracle dropping to a whisper: her calm voice, whispered by the chain
         best = None; eng = 'pocket'
         if not digit and text not in KOKORO_ONLY:
             for k in range(TAKES):
-                y, sr = say_line(pocket, pocket_text(sp if k % 2 == 0 else joined(sp)), ref, rsr)
-                if y is None: continue
-                y = V.trim(y, sr)
-                if len(y) < sr * 0.12: continue
-                heard = hear(asr, y, sr); e = V.wer(text, heard)
-                # a take that runs far longer than the words need has repeated or invented something
-                exp = 0.35 + len(sp) * 0.068; long = len(y) / sr > exp * 1.7 + 0.6
-                # and a take whose cut left a bit of the carrier ("...stay on it. Over.") is no good however few words that is
-                hw = V.wnorm(heard); left = bool(hw) and (hw[-1] in ('over', 'ober', 'power') or hw[0] in ('okay', 'ok')) and V.wnorm(text)[-1] != hw[-1]
-                sc = e + (0.5 if long else 0) + (0.6 if left else 0)
-                if best is None or sc < best[0]: best = (sc, y, sr, e, heard)
-                if sc <= 0.08: break
+                cuts, sr = say_line(pocket, pocket_text(sp if k % 2 == 0 else joined(sp)), ref, rsr)
+                for y in cuts:
+                    y = V.trim(y, sr)
+                    if len(y) < sr * 0.12: continue
+                    heard = hear(asr, y, sr); e = V.wer(text, heard)
+                    # a take that runs far longer than the words need has repeated or invented something
+                    exp = 0.35 + len(sp) * 0.068; long = len(y) / sr > exp * 1.7 + 0.6
+                    # and a take whose cut left a bit of the carrier ("...stay on it. Over.") is no good however few words that is
+                    hw = V.wnorm(heard); left = bool(hw) and (hw[-1] in ('over', 'ober', 'power') or hw[0] in ('okay', 'ok')) and V.wnorm(text)[-1] != hw[-1]
+                    sc = e + (0.5 if long else 0) + (0.6 if left else 0)
+                    if best is None or sc < best[0]: best = (sc, y, sr, e, heard)
+                    if sc <= 0.08: break
+                if best and best[0] <= 0.08: break
         if best is None or best[0] > 0.2:
             # Kokoro: the line's own voice, plainly read, but every word right
             sid, speed = KOKORO[role]
