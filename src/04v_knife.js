@@ -1,9 +1,10 @@
 // ===== first-person combat knife: a USMC fighting knife of the classic K-BAR pattern, held in a forward grip =====
 /* Clip-point blade (straight spine that dips in a concave clip to the tip, a belly that sweeps up to meet it), Parkerized flats,
    a bright sharpened bevel and a fuller; straight oval steel crossguard; stacked-leather handle with its turned rings; steel
-   pommel cap with the peened tang nut. Held edge down, tip raised and angled in towards the centre of the screen, in a closed
-   gloved fist with the thumb along the spine side, rather than pointed straight out ahead. */
-const KNIFE_POSE = { pos: [-0.05, 0.03, 0.0], rot: [0.38, 0.5, -0.6] }; /* the grip: hand position, then pitch (tip up), yaw (tip in), roll (edge turned in) */
+   pommel cap with the peened tang nut. Held low on the right in a relaxed
+   ready stance: blade near upright with the tip leaning a little forward and in towards the centre of the screen, edge to the front,
+   the flat turned slightly towards the player, in a closed gloved fist (fingers round the edge side, palm and thumb closed over the spine). */
+const KNIFE_POSE = { pos: [-0.01, 0.025, 0.0], rot: [0.85, 0.25, -0.35] }; /* the grip: hand position, then pitch (tip up), yaw (tip in), roll (flat towards the player) */
 function vmKnife(g, K) {
   const h = new THREE.Group(); g.add(h); h.position.set(...KNIFE_POSE.pos); h.rotation.set(...KNIFE_POSE.rot);
   const L = 0.178, N = 28, park = K.gm(0x34373a, { roughness: 0.62, metalness: 0.8, clearcoat: 0, bumpScale: 0.0015, side: THREE.DoubleSide }), edge = K.gm(0xb4babe, { roughness: 0.2, metalness: 1, clearcoat: 0.3, bumpScale: 0.0006, side: THREE.DoubleSide });
@@ -45,11 +46,12 @@ function vmKnife(g, K) {
   const pm = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), guard); pm.scale.set(0.0118, 0.0155, 0.011); pm.position.set(0, -0.004, 0.0096 + HL + 0.002); h.add(pm);
   const pc = new THREE.Mesh(new THREE.CylinderGeometry(0.0118, 0.0118, 0.006, 18).rotateX(Math.PI / 2), guard); pc.scale.set(1, 1.31, 1); pc.position.set(0, -0.004, 0.0096 + HL - 0.001); h.add(pc);
   const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.004, 6).rotateX(Math.PI / 2), K.steel); nut.position.set(0, -0.004, 0.0096 + HL + 0.0125); h.add(nut);
-  /* gloved fist: palm on the outside of the handle, four curled fingers wrapping under it, thumb laid over the top towards the guard */
-  const gl = K.glove, cy = -0.004, hz = 0.0096;
+  /* gloved fist: back of the hand on the outside of the handle, four curled fingers wrapping under it with rounded tips, thumb across the front over the first two */
+  const gl = K.glove, cy = -0.004, hz = 0.0096, FIST_ARC = Math.PI * 1.18; /* fingers wrap under the edge side and up the far (left) flank, where the palm and thumb close over them */
   const palm = new THREE.Mesh(unitSph, gl); palm.scale.set(0.022, 0.029, 0.05); palm.position.set(0.017, cy - 0.002, hz + 0.05); h.add(palm);
-  for (let i = 0; i < 4; i++) { const r = 0.0099 - i * 0.0004, f = new THREE.Mesh(new THREE.TorusGeometry(0.0225, r, 8, 16, Math.PI * 1.28), gl); f.rotation.set(Math.PI, 0, -0.15); f.scale.set(0.9, 1, 1); f.position.set(0.001, cy, hz + 0.014 + i * 0.0196); h.add(f); const tip = new THREE.Mesh(unitSph, gl); tip.scale.setScalar(r); const a = -0.15 - Math.PI * 1.28; tip.position.set(0.001 + Math.cos(a) * 0.0225 * 0.9, cy - Math.sin(a) * 0.0225, hz + 0.014 + i * 0.0196); h.add(tip); }
-  K.limb(h, [0.017, cy + 0.016, hz + 0.05], [0.0045, cy + 0.0175, hz + 0.008], 0.0085, gl);
+  for (let i = 0; i < 4; i++) { const r = 0.0099 - i * 0.0004, f = new THREE.Mesh(new THREE.TorusGeometry(0.0225, r, 8, 16, FIST_ARC), gl); f.rotation.set(Math.PI, 0, -0.15); f.scale.set(0.9, 1, 1); f.position.set(0.001, cy, hz + 0.014 + i * 0.0196); h.add(f); const a = -0.15 - FIST_ARC; for (const b of [-0.15, a]) { const tip = new THREE.Mesh(unitSph, gl); tip.scale.setScalar(r); tip.position.set(0.001 + Math.cos(b) * 0.0225 * 0.9, cy - Math.sin(b) * 0.0225, hz + 0.014 + i * 0.0196); h.add(tip); } }
+  K.limb(h, [0.016, cy + 0.017, hz + 0.05], [0.006, cy + 0.02, hz + 0.024], 0.0095, gl); K.limb(h, [0.006, cy + 0.02, hz + 0.024], [-0.011, cy + 0.008, hz + 0.02], 0.0085, gl); const tt = new THREE.Mesh(unitSph, gl); tt.scale.set(0.0085, 0.0085, 0.0095); tt.position.set(-0.011, cy + 0.008, hz + 0.02); h.add(tt);
+  const heel = new THREE.Mesh(unitSph, gl); heel.scale.set(0.02, 0.0125, 0.047); heel.position.set(0.001, cy + 0.0115, hz + 0.062); h.add(heel); /* the palm closes over the spine side behind the thumb, so no bare handle shows between the fingertips and the back of the hand */
   for (const [x, y, z] of [[0.01, cy - 0.022, hz + 0.03], [0.02, cy - 0.006, hz + 0.09]]) { const k = new THREE.Mesh(unitSph, gl); k.scale.set(0.012, 0.012, 0.014); k.position.set(x, y, z); h.add(k); }
   /* forearm from the lower right of the screen to the wrist behind the fist */
   h.updateMatrix(); const wrist = new THREE.Vector3(0.018, cy - 0.006, hz + 0.1).applyMatrix4(h.matrix);
