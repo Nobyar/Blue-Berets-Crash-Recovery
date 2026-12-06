@@ -81,28 +81,68 @@ function craftArrive(c, quiet) {
 // where the craft is first seen: this fraction of the way from the base to its working area. It drifts out to the area once engaged.
 const SPOT_FRAC = 0.55;
 const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
+/* Evasion, shared by every species. While the beam is on it a craft counts how long it has been held (c.heat; it cools at half
+   that rate once free). Past its species' own tolerance it breaks the lock and relocates to another part of the sky, picked as
+   seen from the player: a new bearing and a new height, so the player has to turn, find it and lock on again. How it gets there
+   is the species' own (see each branch of craftFly). SKY_R is how far from the centre of the working area it may roam: the leash
+   (was AREA.r * 1.5 = 172 m). The fall still steers the crash into FALL_BAND. */
+const SKY_R = 260;
+/* a spot in the sky that looks far from where the craft is now, from where the player stands: turn = [min, max] change of bearing
+   (radians), dist = [min, max] metres from the player along the ground, alt = [min, max] metres above the ground. Kept within SKY_R. */
+function skySpot(c, turn, dist, alt, out = v3()) {
+  const px = P.pos.x, pz = P.pos.z, b0 = Math.atan2(c.pos.z - pz, c.pos.x - px), e = camera.position; let bs = -1;
+  T3.subVectors(c.pos, e).normalize();
+  for (let i = 0; i < 14; i++) { const b = b0 + rand(turn[0], turn[1]) * (Math.random() < 0.5 ? -1 : 1), d = rand(dist[0], dist[1]); let x = px + Math.cos(b) * d, z = pz + Math.sin(b) * d; const o = Math.hypot(x - AREA.x, z - AREA.z); if (o > SKY_R) { x = AREA.x + (x - AREA.x) * SKY_R / o; z = AREA.z + (z - AREA.z) * SKY_R / o; }
+    const y = heightAt(x, z) + rand(alt[0], alt[1]), sc = Math.acos(clamp(T4.set(x - e.x, y - e.y, z - e.z).normalize().dot(T3), -1, 1)); if (sc > bs) { bs = sc; out.set(x, y, z); } }
+  return out;
+}
+/* it has broken away: count it, cool it, let it shake off `shed` points of disruption, and have Actual call the new bearing soon */
+function craftMoved(c, shed = 0) { c.moves = (c.moves || 0) + 1; c.heat = 0; c.dis = Math.max(0, c.dis - shed); if (typeof guide !== 'undefined') { guide.t = Math.min(guide.t, 2.5); guide.lostT = 0; } }
+/* Each species' evasion tuning (null: that species does not relocate yet) */
+/* Grey: after `heat` s under the beam the saucer jumps to a new station `dist` m from the player and `turn` rad round from where it
+   was, in two straight legs at a right angle, each a blur at `jump` m/s, then hangs dead still again; it sheds `shed` points of disruption. */
+const EV_GREY = { heat: 2.2, turn: [0.7, 1.6], dist: [180, 520], jump: 900, shed: 7 };
+
+/* Insectoid: the twitchiest. After `heat` s under the beam it scatters: `darts` short zigzag darts of `dartT` s each at `sp` m/s,
+   swinging `zig` m either side, that together carry it to a spot `dist` m from the player and `turn` rad round; it sheds `shed` points. */
+const EV_INSECT = { heat: 1.4, turn: [0.6, 1.4], dist: [200, 480], darts: [4, 6], dartT: [0.3, 0.5], sp: [170, 230], zig: 70, shed: 7 };
+
+/* Reptilian: after `heat` s under the beam the tic-tac blinks out on the spot (no matter how close it is) and, `gone` s later, pops
+   back `turn` rad round on the player's flank or behind, `dist` m out, already running a fast pass; it sheds `shed` points. */
+const EV_REPT = { heat: 2.6, gone: [0.9, 1.6], turn: [1.2, 2.6], dist: [220, 520], shed: 7 };
+
+/* Nordic: the most patient. After `heat` s under the beam the boomerang banks into one long, smooth arc round the player at `sp`
+   m/s, `turn` rad round to a spot `dist` m out, climbing up to `climb` m over the top of its usual height; it sheds `shed` points. */
+const EV_NORDIC = { heat: 2.0, turn: [1.0, 2.0], dist: [300, 600], climb: 60, sp: 125, shed: 15 };
+
 function craftFly(c, dt) {
-  const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
+  const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt; c.heat = hot ? (c.heat || 0) + dt : Math.max(0, (c.heat || 0) - dt * 0.5);
   const pickPt = (minD, maxD) => { for (let i = 0; i < 8; i++) { const a = rand(TAU), d = rand(minD, maxD), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d; if (Math.hypot(x - AREA.x, z - AREA.z) < AREA.r) return ai.tgt.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); } return ai.tgt.set(AREA.x + rand(-0.7, 0.7) * AREA.r, heightAt(AREA.x, AREA.z) + rand(S.alt[0], S.alt[1]), AREA.z + rand(-0.7, 0.7) * AREA.r); };
   if (c.flyby) { c.pos.addScaledVector(c.vel, dt); c.t += dt; if (c.t > 30) { c.dispose(); G.flyby = null; } return; }
   if (c.species === 'grey') { // hover, then impossible right-angle jumps
+    if (!ai.moving && c.heat > EV_GREY.heat) { /* held too long: relocate in two right-angle legs (see EV_GREY) */
+      const to = skySpot(c, EV_GREY.turn, EV_GREY.dist, S.alt), corner = c.pos.clone(), leg = (Math.random() * 3) | 0; if (leg === 0) corner.x = to.x; else if (leg === 1) corner.z = to.z; else corner.y = to.y;
+      ai.legs = [to.clone()]; ai.from = c.pos.clone(); ai.tgt.copy(corner); ai.moving = true; ai.mt = 0; ai.dur = clamp(ai.from.distanceTo(corner) / EV_GREY.jump, 0.2, 0.7); craftMoved(c, EV_GREY.shed); }
     if (ai.moving) { // glide to the next station: hard acceleration, soft arrival, no snapping
-      ai.mt += dt / ai.dur; const k = Math.min(1, ai.mt), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; T1.copy(c.pos); c.pos.lerpVectors(ai.from, ai.tgt, e); c.vel.subVectors(c.pos, T1).multiplyScalar(1 / Math.max(dt, 1e-3)); if (k >= 1) { ai.moving = false; ai.t = hot ? rand(0.5, 1.3) : rand(1.6, 4.2); c.vel.set(0, 0, 0); } }
+      ai.mt += dt / ai.dur; const k = Math.min(1, ai.mt), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; T1.copy(c.pos); c.pos.lerpVectors(ai.from, ai.tgt, e); c.vel.subVectors(c.pos, T1).multiplyScalar(1 / Math.max(dt, 1e-3)); if (k >= 1) { if (ai.legs && ai.legs.length) { ai.from = c.pos.clone(); ai.tgt.copy(ai.legs.shift()); ai.mt = 0; ai.dur = clamp(ai.from.distanceTo(ai.tgt) / EV_GREY.jump, 0.2, 0.7); } else { ai.moving = false; ai.t = hot ? rand(0.5, 1.3) : rand(1.6, 4.2); c.vel.set(0, 0, 0); } } }
     else if (ai.t <= 0) { const axis = (Math.random() * 3) | 0, d = rand(0.3, 0.9) * AREA.r * (Math.random() < 0.5 ? -1 : 1); ai.tgt.copy(c.pos); if (axis === 0) ai.tgt.x += d; else if (axis === 1) ai.tgt.z += d; else ai.tgt.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]); if (Math.hypot(ai.tgt.x - AREA.x, ai.tgt.z - AREA.z) > AREA.r) { ai.tgt.x = lerp(ai.tgt.x, AREA.x, 0.6); ai.tgt.z = c.pos.z; if (axis === 1) { ai.tgt.x = c.pos.x; ai.tgt.z = lerp(c.pos.z + d, AREA.z, 0.6); } } ai.tgt.y = Math.max(ai.tgt.y, heightAt(ai.tgt.x, ai.tgt.z) + S.alt[0]); ai.moving = true; ai.mt = 0; ai.from = c.pos.clone(); ai.dur = clamp(c.pos.distanceTo(ai.tgt) / 150, 1.1, 3.2); }
     else c.vel.set(0, 0, 0);
     c.g.rotation.y += dt * 1.6; { const lean = clamp(c.vel.length() / 400, 0, 0.3), ya = Math.atan2(c.vel.x, c.vel.z) - c.g.rotation.y; c.g.rotation.x = lerp(c.g.rotation.x, Math.sin(c.t * 0.7) * 0.04 + Math.cos(ya) * lean + (c.dis > 40 ? Math.sin(c.t * 9) * 0.002 * c.dis : 0), Math.min(1, dt * 4)); c.g.rotation.z = lerp(c.g.rotation.z, Math.cos(c.t * 0.9) * 0.04 - Math.sin(ya) * lean, Math.min(1, dt * 4)); }
   } else if (c.species === 'insectoid') { // erratic darting
-    if (ai.t <= 0) { ai.t = hot ? rand(0.6, 1.2) : rand(1.1, 2.4); pickPt(0.2 * AREA.r, 0.8 * AREA.r); ai.sp = rand(40, 80); }
-    const d = T1.subVectors(ai.tgt, c.pos); if (d.length() > 5) d.normalize().multiplyScalar(ai.sp); else d.set(0, 0, 0); c.vel.lerp(d, Math.min(1, dt * 2.2)); c.pos.addScaledVector(c.vel, dt); c.pos.y += Math.sin(c.t * 2.6) * 3.5 * dt;
+    if (c.heat > EV_INSECT.heat && !ai.sc) { ai.sc = Math.round(rand(EV_INSECT.darts[0], EV_INSECT.darts[1])); ai.fin = skySpot(c, EV_INSECT.turn, EV_INSECT.dist, S.alt, ai.fin || v3()); ai.t = 0; craftMoved(c, EV_INSECT.shed); }
+    if (ai.t <= 0) { if (ai.sc) { /* scattering: each dart covers its share of the way to the new spot, swung off to alternate sides */ const n = ai.sc--, fx = ai.fin.x - c.pos.x, fz = ai.fin.z - c.pos.z, fl = Math.hypot(fx, fz) || 1; ai.zz = -(ai.zz || 1); ai.tgt.lerpVectors(c.pos, ai.fin, 1 / n); if (n > 1) { ai.tgt.x += -fz / fl * EV_INSECT.zig * ai.zz; ai.tgt.z += fx / fl * EV_INSECT.zig * ai.zz; ai.tgt.y += rand(-25, 25); } ai.tgt.y = Math.max(ai.tgt.y, heightAt(ai.tgt.x, ai.tgt.z) + S.alt[0]); ai.t = rand(EV_INSECT.dartT[0], EV_INSECT.dartT[1]); ai.sp = rand(EV_INSECT.sp[0], EV_INSECT.sp[1]); }
+      else { ai.t = hot ? rand(0.6, 1.2) : rand(1.1, 2.4); pickPt(0.2 * AREA.r, 0.8 * AREA.r); ai.sp = rand(40, 80); } }
+    const d = T1.subVectors(ai.tgt, c.pos); if (d.length() > 5) d.normalize().multiplyScalar(ai.sp); else d.set(0, 0, 0); c.vel.lerp(d, Math.min(1, dt * (ai.sp > 90 ? 9 : 2.2))); c.pos.addScaledVector(c.vel, dt); c.pos.y += Math.sin(c.t * 2.6) * 3.5 * dt;
     c.g.rotation.y += dt * 2.2; c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 2.3) * 0.12, Math.min(1, dt * 3)); c.g.rotation.x = lerp(c.g.rotation.x, Math.cos(c.t * 1.9) * 0.1, Math.min(1, dt * 3));
   } else if (c.species === 'reptilian') { // tic tac: fast level passes, then it is simply somewhere else
     const tp = P.pos, col = S.col, pop = (g) => { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 260); fxSparks(c.pos, 26, 34, col, 0.5); for (let i = 0; i < 14; i++) PA.emit(c.pos.x + rand(-6, 6), c.pos.y + rand(-2, 2), c.pos.z + rand(-6, 6), 0, 0, 0, rand(0.25, 0.5), g ? 5 : 1, g ? 0.5 : 6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxNoise(0.35, g ? 1400 : 180, 0.5 * a, 'bandpass', dd / 343, 1.2, g ? 160 : 1500); sfxTone(g ? 90 : 38, g ? 34 : 96, 0.3, 0.5 * a, 'sine', dd / 343); };
     ai.blinkT = (ai.blinkT ?? rand(8, 13)) - dt;
     if (c.gone) { c.goneT -= dt; if (c.goneT > 0) return; // reappear a little further out or a little closer in, on a new bearing
-      const d0 = Math.hypot(c.pos.x - tp.x, c.pos.z - tp.z), a = Math.atan2(c.pos.z - tp.z, c.pos.x - tp.x) + rand(0.4, 1.3) * (Math.random() < 0.5 ? -1 : 1); let d = clamp(d0 + rand(80, 220) * (Math.random() < 0.5 ? -1 : 1), 160, 520), x = tp.x + Math.cos(a) * d, z = tp.z + Math.sin(a) * d; const da = Math.hypot(x - AREA.x, z - AREA.z); if (da > AREA.r * 1.3) { x = lerp(x, AREA.x, 0.5); z = lerp(z, AREA.z, 0.5); }
+      const d0 = Math.hypot(c.pos.x - tp.x, c.pos.z - tp.z), a = Math.atan2(c.pos.z - tp.z, c.pos.x - tp.x) + rand(0.4, 1.3) * (Math.random() < 0.5 ? -1 : 1); let d = clamp(d0 + rand(80, 220) * (Math.random() < 0.5 ? -1 : 1), 160, 520), x = tp.x + Math.cos(a) * d, z = tp.z + Math.sin(a) * d; const da = Math.hypot(x - AREA.x, z - AREA.z); if (da > AREA.r * 1.3) { x = lerp(x, AREA.x, 0.5); z = lerp(z, AREA.z, 0.5); } if (ai.re) { x = ai.re.x; z = ai.re.z; ai.re = null; }
       c.pos.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); const tx = -(z - tp.z), tz = x - tp.x, tl = Math.hypot(tx, tz) || 1, sg = Math.random() < 0.5 ? -1 : 1; c.vel.set(tx / tl * 70 * sg, 0, tz / tl * 70 * sg); c.g.rotation.y = yawTo(c.vel.x, c.vel.z); c.g.rotation.z = 0;
       c.gone = false; c.g.visible = true; c.g.position.copy(c.pos); pop(true); ai.blinkT = hot ? rand(5, 8) : rand(9, 15); ai.away = true; ai.t = rand(3, 5); pickPt(0.5 * AREA.r, 1.3 * AREA.r); if (typeof guide !== 'undefined') { guide.t = Math.min(guide.t, 2.5); guide.lostT = 0; } return; }
     const dP = Math.hypot(tp.x - c.pos.x, tp.z - c.pos.z);
+    if (c.heat > EV_REPT.heat) { /* held too long: blink out now and come back on the flank (see EV_REPT) */ pop(false); ai.re = skySpot(c, EV_REPT.turn, EV_REPT.dist, S.alt, ai.re || v3()); craftMoved(c, EV_REPT.shed); c.gone = true; c.goneT = rand(EV_REPT.gone[0], EV_REPT.gone[1]); c.g.visible = false; c.vel.set(0, 0, 0); return; }
     if (ai.blinkT <= 0 && dP > 160) { pop(false); c.gone = true; c.goneT = rand(0.7, 1.5); c.g.visible = false; c.vel.set(0, 0, 0); return; }
     if (ai.t <= 0 || !ai.run) { ai.run = true; ai.t = rand(9, 13); ai.away = false; }
     if (!ai.away && dP < 90) { ai.away = true; ai.t = rand(4, 6); pickPt(0.8 * AREA.r, 1.6 * AREA.r); } if (ai.away && ai.t <= 0) ai.away = false;
@@ -115,12 +155,15 @@ function craftFly(c, dt) {
   } else { // nordic: graceful, evades by distance
     ai.ph = (ai.ph || rand(6)) + dt * 0.12; let tx = AREA.x + Math.sin(ai.ph * 1.3) * AREA.r * 1.3, tz = AREA.z + Math.cos(ai.ph) * AREA.r * 1.3;
     if (hot || c.dis > 15) { const dx = c.pos.x - P.pos.x, dz = c.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; tx = c.pos.x + dx / L * 120 + Math.sin(c.t * 0.5) * 70; tz = c.pos.z + dz / L * 120 + Math.cos(c.t * 0.5) * 70; const dA = Math.hypot(tx - AREA.x, tz - AREA.z); if (dA > AREA.r * 1.15) { tx = lerp(tx, AREA.x, 0.5) + dz / L * 120; tz = lerp(tz, AREA.z, 0.5) - dx / L * 120; } }
-    const ty = heightAt(tx, tz) + lerp(S.alt[0], S.alt[1], 0.5 + 0.5 * Math.sin(c.t * 0.21)) + (hot ? 60 : 0), d = T1.set(tx, ty, tz).sub(c.pos); if (d.length() > 1) d.normalize().multiplyScalar(hot ? 72 : 48); c.vel.lerp(d, Math.min(1, dt * 0.7)); c.pos.addScaledVector(c.vel, dt);
+    if (!ai.sw && c.heat > EV_NORDIC.heat) { /* held too long: bank into a long arc round the player (see EV_NORDIC) */ const to = skySpot(c, EV_NORDIC.turn, EV_NORDIC.dist, [S.alt[1] * 0.8, S.alt[1] + EV_NORDIC.climb]), cx = P.pos.x, cz = P.pos.z, b0 = Math.atan2(c.pos.z - cz, c.pos.x - cx), b1 = b0 + angDiff(Math.atan2(to.z - cz, to.x - cx), b0), r0 = Math.hypot(c.pos.x - cx, c.pos.z - cz), r1 = Math.hypot(to.x - cx, to.z - cz);
+      ai.sw = { b0, b1, r0, r1, cx, cz, y0: c.pos.y, y1: to.y, u: 0, T: Math.max(3, (Math.abs(b1 - b0) * (r0 + r1) / 2 + Math.abs(r1 - r0)) / EV_NORDIC.sp) }; craftMoved(c, EV_NORDIC.shed); }
+    const sw = ai.sw; let swy = 0; if (sw) { sw.u += dt / sw.T; const u = Math.min(1, sw.u + 0.08), e = u * u * (3 - 2 * u), b = lerp(sw.b0, sw.b1, e), r = lerp(sw.r0, sw.r1, e); tx = sw.cx + Math.cos(b) * r; tz = sw.cz + Math.sin(b) * r; const o = Math.hypot(tx - AREA.x, tz - AREA.z); if (o > SKY_R) { tx = AREA.x + (tx - AREA.x) * SKY_R / o; tz = AREA.z + (tz - AREA.z) * SKY_R / o; } swy = lerp(sw.y0, sw.y1, e); if (sw.u >= 1) ai.sw = null; }
+    const ty = sw ? swy : heightAt(tx, tz) + lerp(S.alt[0], S.alt[1], 0.5 + 0.5 * Math.sin(c.t * 0.21)) + (hot ? 60 : 0), d = T1.set(tx, ty, tz).sub(c.pos); if (d.length() > 1) d.normalize().multiplyScalar(sw ? EV_NORDIC.sp : hot ? 72 : 48); c.vel.lerp(d, Math.min(1, dt * (sw ? 1.6 : 0.7))); c.pos.addScaledVector(c.vel, dt);
     c.g.rotation.y = lerp(c.g.rotation.y, c.g.rotation.y + angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y), dt * 2); c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 0.5) * 0.1 + clamp(angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y) * 1.2, -0.45, 0.45), Math.min(1, dt * 2));
   }
   // the leash: whatever it is doing, the craft is held to its working area, so it comes down where the mission expects it. Past
   // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
-  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
+  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = SKY_R; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
   if (Math.hypot(c.vel.x, c.vel.z) > 5) c.lastHead = Math.atan2(c.vel.z, c.vel.x);   /* the line it was last moving on, for the fall */
 }
