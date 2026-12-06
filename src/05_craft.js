@@ -80,13 +80,44 @@ function craftArrive(c, quiet) {
 // where the craft is first seen: this fraction of the way from the base to its working area. It drifts out to the area once engaged.
 const SPOT_FRAC = 0.55;
 const AREA = (() => { const F = LM.fob, dx = LM.lake.x - F.x, dz = LM.lake.z - F.z, L = Math.hypot(dx, dz), d = SITES.d; return { x: F.x + dx / L * d, z: F.z + dz / L * d, r: 115 }; })();
+/* Evasion, shared by every species. While the beam is on it a craft counts how long it has been held (c.heat; it cools at half
+   that rate once free). Past its species' own tolerance it breaks the lock and relocates to another part of the sky, picked as
+   seen from the player: a new bearing and a new height, so the player has to turn, find it and lock on again. How it gets there
+   is the species' own (see each branch of craftFly). SKY_R is how far from the centre of the working area it may roam: the leash
+   (was AREA.r * 1.5 = 172 m). The fall still steers the crash into FALL_BAND. */
+const SKY_R = 260;
+/* a spot in the sky that looks far from where the craft is now, from where the player stands: turn = [min, max] change of bearing
+   (radians), dist = [min, max] metres from the player along the ground, alt = [min, max] metres above the ground. Kept within SKY_R. */
+function skySpot(c, turn, dist, alt, out = v3()) {
+  const px = P.pos.x, pz = P.pos.z, b0 = Math.atan2(c.pos.z - pz, c.pos.x - px), e = camera.position; let bs = -1;
+  T3.subVectors(c.pos, e).normalize();
+  for (let i = 0; i < 14; i++) { const b = b0 + rand(turn[0], turn[1]) * (Math.random() < 0.5 ? -1 : 1), d = rand(dist[0], dist[1]); let x = px + Math.cos(b) * d, z = pz + Math.sin(b) * d; const o = Math.hypot(x - AREA.x, z - AREA.z); if (o > SKY_R) { x = AREA.x + (x - AREA.x) * SKY_R / o; z = AREA.z + (z - AREA.z) * SKY_R / o; }
+    const y = heightAt(x, z) + rand(alt[0], alt[1]), sc = Math.acos(clamp(T4.set(x - e.x, y - e.y, z - e.z).normalize().dot(T3), -1, 1)); if (sc > bs) { bs = sc; out.set(x, y, z); } }
+  return out;
+}
+/* it has broken away: count it, cool it, let it shake off `shed` points of disruption, and have Actual call the new bearing soon */
+function craftMoved(c, shed = 0) { c.moves = (c.moves || 0) + 1; c.heat = 0; c.dis = Math.max(0, c.dis - shed); if (typeof guide !== 'undefined') { guide.t = Math.min(guide.t, 2.5); guide.lostT = 0; } }
+/* Each species' evasion tuning (null: that species does not relocate yet) */
+/* Grey: after `heat` s under the beam the saucer jumps to a new station `dist` m from the player and `turn` rad round from where it
+   was, in two straight legs at a right angle, each a blur at `jump` m/s, then hangs dead still again; it sheds `shed` points of disruption. */
+const EV_GREY = { heat: 2.2, turn: [0.7, 1.6], dist: [180, 520], jump: 900, shed: 7 };
+
+const EV_INSECT = null;
+
+const EV_REPT = null;
+
+const EV_NORDIC = null;
+
 function craftFly(c, dt) {
-  const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt;
+  const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt; c.heat = hot ? (c.heat || 0) + dt : Math.max(0, (c.heat || 0) - dt * 0.5);
   const pickPt = (minD, maxD) => { for (let i = 0; i < 8; i++) { const a = rand(TAU), d = rand(minD, maxD), x = c.pos.x + Math.cos(a) * d, z = c.pos.z + Math.sin(a) * d; if (Math.hypot(x - AREA.x, z - AREA.z) < AREA.r) return ai.tgt.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); } return ai.tgt.set(AREA.x + rand(-0.7, 0.7) * AREA.r, heightAt(AREA.x, AREA.z) + rand(S.alt[0], S.alt[1]), AREA.z + rand(-0.7, 0.7) * AREA.r); };
   if (c.flyby) { c.pos.addScaledVector(c.vel, dt); c.t += dt; if (c.t > 30) { c.dispose(); G.flyby = null; } return; }
   if (c.species === 'grey') { // hover, then impossible right-angle jumps
+    if (!ai.moving && c.heat > EV_GREY.heat) { /* held too long: relocate in two right-angle legs (see EV_GREY) */
+      const to = skySpot(c, EV_GREY.turn, EV_GREY.dist, S.alt), corner = c.pos.clone(), leg = (Math.random() * 3) | 0; if (leg === 0) corner.x = to.x; else if (leg === 1) corner.z = to.z; else corner.y = to.y;
+      ai.legs = [to.clone()]; ai.from = c.pos.clone(); ai.tgt.copy(corner); ai.moving = true; ai.mt = 0; ai.dur = clamp(ai.from.distanceTo(corner) / EV_GREY.jump, 0.2, 0.7); craftMoved(c, EV_GREY.shed); }
     if (ai.moving) { // glide to the next station: hard acceleration, soft arrival, no snapping
-      ai.mt += dt / ai.dur; const k = Math.min(1, ai.mt), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; T1.copy(c.pos); c.pos.lerpVectors(ai.from, ai.tgt, e); c.vel.subVectors(c.pos, T1).multiplyScalar(1 / Math.max(dt, 1e-3)); if (k >= 1) { ai.moving = false; ai.t = hot ? rand(0.5, 1.3) : rand(1.6, 4.2); c.vel.set(0, 0, 0); } }
+      ai.mt += dt / ai.dur; const k = Math.min(1, ai.mt), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; T1.copy(c.pos); c.pos.lerpVectors(ai.from, ai.tgt, e); c.vel.subVectors(c.pos, T1).multiplyScalar(1 / Math.max(dt, 1e-3)); if (k >= 1) { if (ai.legs && ai.legs.length) { ai.from = c.pos.clone(); ai.tgt.copy(ai.legs.shift()); ai.mt = 0; ai.dur = clamp(ai.from.distanceTo(ai.tgt) / EV_GREY.jump, 0.2, 0.7); } else { ai.moving = false; ai.t = hot ? rand(0.5, 1.3) : rand(1.6, 4.2); c.vel.set(0, 0, 0); } } }
     else if (ai.t <= 0) { const axis = (Math.random() * 3) | 0, d = rand(0.3, 0.9) * AREA.r * (Math.random() < 0.5 ? -1 : 1); ai.tgt.copy(c.pos); if (axis === 0) ai.tgt.x += d; else if (axis === 1) ai.tgt.z += d; else ai.tgt.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]); if (Math.hypot(ai.tgt.x - AREA.x, ai.tgt.z - AREA.z) > AREA.r) { ai.tgt.x = lerp(ai.tgt.x, AREA.x, 0.6); ai.tgt.z = c.pos.z; if (axis === 1) { ai.tgt.x = c.pos.x; ai.tgt.z = lerp(c.pos.z + d, AREA.z, 0.6); } } ai.tgt.y = Math.max(ai.tgt.y, heightAt(ai.tgt.x, ai.tgt.z) + S.alt[0]); ai.moving = true; ai.mt = 0; ai.from = c.pos.clone(); ai.dur = clamp(c.pos.distanceTo(ai.tgt) / 150, 1.1, 3.2); }
     else c.vel.set(0, 0, 0);
     c.g.rotation.y += dt * 1.6; { const lean = clamp(c.vel.length() / 400, 0, 0.3), ya = Math.atan2(c.vel.x, c.vel.z) - c.g.rotation.y; c.g.rotation.x = lerp(c.g.rotation.x, Math.sin(c.t * 0.7) * 0.04 + Math.cos(ya) * lean + (c.dis > 40 ? Math.sin(c.t * 9) * 0.002 * c.dis : 0), Math.min(1, dt * 4)); c.g.rotation.z = lerp(c.g.rotation.z, Math.cos(c.t * 0.9) * 0.04 - Math.sin(ya) * lean, Math.min(1, dt * 4)); }
@@ -119,7 +150,7 @@ function craftFly(c, dt) {
   }
   // the leash: whatever it is doing, the craft is held to its working area, so it comes down where the mission expects it. Past
   // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
-  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
+  if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = SKY_R; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
   if (Math.hypot(c.vel.x, c.vel.z) > 5) c.lastHead = Math.atan2(c.vel.z, c.vel.x);   /* the line it was last moving on, for the fall */
 }
