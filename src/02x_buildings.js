@@ -66,4 +66,4 @@ function buildOutbuildings() {
   if (kind === 'ice') for (let i = 0; i < 14; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), s = sr(0.6, 2.2); bx(s, s * 0.6, s * 0.8, mat(0xbfe0f6, { roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.85 }), p.x, y + s * 0.2, p.z, sr(TAU)); if (s > 1.4) addCollider(p.x, p.z, s / 2, s * 0.4, 0, y - 1, y + s); }
   if (kind === 'jungle' || kind === 'tundra') for (let i = 0; i < 12; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), len = sr(3, 7); const lg = cyl(0.22, 0.3, len, K.wood, p.x, y + 0.22, p.z, world, 7); lg.rotation.z = Math.PI / 2; lg.rotation.y = sr(TAU); addCollider(p.x, p.z, len / 2, 0.3, -lg.rotation.y, y - 1, y + 0.6); }
 }
-function updateOutbuildings(dt) { if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }
+function updateOutbuildings(dt) { updateTents(dt); if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }
