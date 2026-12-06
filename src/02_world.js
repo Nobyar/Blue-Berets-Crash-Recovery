@@ -209,6 +209,19 @@ function scatter(geo, material, count, accept, sMin, sMax, opts = {}) {
 }
 /* ground-texture rocks: small stones only (min, max scale in m); no boulders, so nothing a vehicle would visibly drive through */
 const ROCK_S = [0.08, 0.45];
+/* big boulders: a rare handful per map, re-rolled every deployment (Math.random), each a solid collider that stops a truck that hits it. n = boulders per map, s = scale range (m), keep-out distances (m): route = either side of the straight FOB-to-crash-site line, area = from the crash area centre, trail = from any dirt track, gap = between boulders */
+const BOULDER = { n: 8, s: [2.4, 3.8], route: 160, area: 320, trail: 50, gap: 350 };
+function placeBoulders(rockM, col) {
+  const F = LM.fob, ax = AREA.x - F.x, az = AREA.z - F.z, aL2 = ax * ax + az * az, im = new THREE.InstancedMesh(rockGeo(17), rockM, BOULDER.n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = v3(), sv = v3(), c = new THREE.Color(), R = (a, b) => a + Math.random() * (b - a); let n = 0, tries = 0;
+  while (n < BOULDER.n && tries++ < 4000) {
+    const x = R(-EDGE + 60, EDGE - 60), z = R(-EDGE + 60, EDGE - 60), b = biomeAt(x, z); if (b === 2 || b === 4 || b === 6 || inPad(x, z, 1.4)) continue;
+    const t = clamp(((x - F.x) * ax + (z - F.z) * az) / aL2, 0, 1); if (Math.hypot(x - F.x - ax * t, z - F.z - az * t) < BOULDER.route || Math.hypot(x - AREA.x, z - AREA.z) < BOULDER.area || trailNear(x, z).d < BOULDER.trail || boulders.some(o => Math.hypot(o.x - x, o.z - z) < BOULDER.gap)) continue;
+    const sc = R(...BOULDER.s); p.set(x, heightAt(x, z) - 0.3 * sc, z); q.setFromEuler(new THREE.Euler(R(-0.25, 0.25), R(0, TAU), R(-0.25, 0.25))); sv.set(sc, sc * R(0.8, 1.05), sc);
+    im.setMatrixAt(n, M.compose(p, q, sv)); const v = R(0.8, 1.05); im.setColorAt(n, c.setRGB(col[0] * v, col[1] * v, col[2] * v));
+    addCollider(x, z, sc * 0.7, sc * 0.7, 0, p.y - 1, p.y + sc * 0.9); boulders.push({ x, z, r: sc }); n++;
+  }
+  im.count = n; im.castShadow = im.receiveShadow = true; im.frustumCulled = false; world.add(im); return im;
+}
 function buildScatter(dens) {
   const id = G.mapId, dn = Math.min(dens, 1.15), rockM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: groundTex, bumpMap: groundBump, bumpScale: 4 });
   const vegM = leafMat(), grassM = vegM, mossM = new THREE.MeshStandardMaterial({ color: 0xa9b08a, roughness: 1, map: groundTex, bumpMap: groundBump, bumpScale: 2 });
@@ -254,6 +267,7 @@ function buildScatter(dens) {
     scatter(new THREE.CapsuleGeometry(0.05, 0.6, 2, 5).rotateZ(1.57), mat(0xd8d2c0), 160 * dens | 0, (b) => b === 0, 0.6, 1.6, { tilt: 1, pow: 1 });
     nearSets.push(new NearScatter(tuftGeo(7, [0.5, 0.5, 0.26], 0.3), vegM, 1.1, 0.7, 27 * dn, b => b === 0 || b === 5, 0.8, 1.5, 83, false, true)); // tundra turf
   }
+  placeBoulders(rockM, { desert: [0.6, 0.42, 0.32], antarctic: [0.3, 0.3, 0.35], jungle: [0.34, 0.38, 0.28] }[id] || [0.5, 0.5, 0.52]);
   scatter(new THREE.TorusGeometry(0.38, 0.13, 6, 10).rotateX(1.57), mat(0x1c1c1c), 60, (b) => b === 0 || b === 4, 0.9, 1.1, { pow: 1, near: [LM.gas.x, LM.gas.z, 500] });
   terrainMat.map = MAP.snowTex ? snowTex : groundTex; terrainU.uSnow.value = MAP.snowTex ? 1 : 0; terrainMat.roughness = MAP.rough; terrainMat.bumpScale = MAP.snowTex ? 0.5 : 1.2; terrainMat.needsUpdate = true;
 }
