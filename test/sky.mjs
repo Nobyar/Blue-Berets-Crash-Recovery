@@ -12,8 +12,8 @@ export default async function (p, errs) {
     for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; if (d[i] + d[i + 1] + d[i + 2] > 450) bright++; if (d[i + 1] - (d[i] + d[i + 2]) / 2 > 12) grn++; }
     return { r: +(r / n).toFixed(1), g: +(g / n).toFixed(1), b: +(b / n).toFixed(1), greenPx: +(grn / n * 100).toFixed(2) + '%', brightPx: +(bright / n * 100).toFixed(3) + '%' }; }, buf.toString('base64'));
   for (const m of (process.env.MAPS || 'desert,antarctic,jungle,tundra').split(',')) {
-    if (m !== 'desert') { await run(`BB.deploy('grey','medium','${m}')`); await p.waitForFunction(`BB.G.builtMap==='${m}' && BB.G.started`, null, { timeout: 120000 }).catch(() => errs.push('deploy timeout ' + m)); await p.waitForTimeout(1200); }
-    await run(`(()=>{BB.debugCmd('ts:0');BB.debugCmd('tod:${tod}');BB.G.weather='clear';BB.G.god=true;const e=BB.env;e.mix=0;e.fog=0.00005;BB.teleport(BB.LM.fob.x+20,BB.LM.fob.z+20);})()`);
+    if (await run(`BB.G.builtMap`) !== m) { await run(`BB.deploy('grey','medium','${m}')`); await p.waitForFunction(`BB.G.builtMap==='${m}' && BB.G.started`, null, { timeout: 120000 }).catch(() => errs.push('deploy timeout ' + m)); await p.waitForTimeout(1200); }
+    await run(`(()=>{BB.debugCmd('ts:0');BB.debugCmd('tod:${tod}');BB.G.weather='clear';BB.G.god=true;const e=BB.env;e.mix=0;e.fog=0.00005;const F=BB.LM.fob,A=BB.AREA,L=Math.hypot(A.x-F.x,A.z-F.z);BB.teleport(F.x+(A.x-F.x)/L*160,F.z+(A.z-F.z)/L*160);})()`);
     const shots = [['up', 0.6, 0.9], ['south', Math.PI, 0.45], ['horizon', 2.2, 0.12]];
     for (const [nm, yaw, pitch] of shots) {
       await run(`(()=>{clearInterval(window.__hold);window.__hold=setInterval(()=>{const P=BB.P;P.yaw=${yaw};P.pitch=${pitch};P.rp=P.ry=P.drift=0;BB.G.weather='clear';BB.env.mix=0;},5);})()`);
