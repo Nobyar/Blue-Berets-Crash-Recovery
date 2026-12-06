@@ -79,12 +79,12 @@ function buildTent(x, z, ry, col, seed = 1) {
   for (const sx of [-1, 1]) { addCollider(x + cs * sx * hw, z - sn * sx * hw, 0.15, L / 2, ry, y, y + he); const c = sx * (hw + door) / 2; addCollider(x + cs * c + sn * L / 2, z - sn * c + cs * L / 2, (hw - door) / 2, 0.12, ry, y, y + he); } // side walls and the front either side of the door
   return g;
 }
-// the psionic asset's tent: camo net on poles, sandbag skirt, mast, generator and cable run; inside a plank floor, desk with live screens, radio, cot, map and sketch board, lantern
+// the psionic asset's tent: camo net on poles, mast, generator and cable run; inside a plank floor, desk with live screens, radio, cot, map and sketch board, lantern
 function furnishPsiTent(vt, ST) {
   const tx = tentTex(), { L, hw, he, hr } = TENT, V = (a, b, c) => new THREE.Vector3(a, b, c), r = mulberry(4242);
-  const pole = tentMat('pole'), rope = tentMat('rope'), steel = tentMat('steel'), bag = mat(0x8a7f62, { roughness: 1, map: groundTex }), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }), ply = mat(0x8c7652, { roughness: 0.9 }),
+  const pole = tentMat('pole'), rope = tentMat('rope'), steel = tentMat('steel'), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }), ply = mat(0x8c7652, { roughness: 0.9 }),
     floor = tentMat('floor', () => new THREE.MeshStandardMaterial({ color: 0x9a8262, map: tx.planks, roughness: 0.9 })), paper = (t) => tentMat('p' + t.uuid, () => new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide })), cork = mat(0x7a5a3a, { roughness: 1 }), olive = mat(0x4f5636, { roughness: 0.8, metalness: 0.25 });
-  for (const sx of [-1, 1]) for (let k = 0; k < 7; k++) bx(0.7, 0.26, 0.42, bag, sx * 3.25, 0.13 + (k % 2) * 0.24, -2.7 + k * 0.9 - (k % 2) * 0.45, sr(-0.1, 0.1), vt); // sandbag skirt (keeps the world's random sequence)
+  for (let k = 0; k < 14; k++) sr(); // the old sandbag skirt's draws: keeps the world's random sequence (and so the map layout) unchanged
   slab(hw * 2 + 0.1, 0.04, L - 0.1, floor, 0, 0.02, 0, 0, 0, 0, vt); slab(1.6, 0.012, 1.2, mat(0x5a2a22, { roughness: 1 }), 0, 0.045, -0.9, 0, 0.1, 0, vt);      // plank floor and a rug under the chair
   // camo net draped over the tent on four poles
   { const nx = 22, nz = 24, X = hw + 1.4, Z = L / 2 + 1.2, pos = [], uv = [], idx = [];
