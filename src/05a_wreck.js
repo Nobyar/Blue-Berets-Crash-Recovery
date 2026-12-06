@@ -257,3 +257,74 @@ function crashScar(c, w) {
 }
 // a slab of turned earth: a rough, lumpy plate, thicker in the middle and broken at the edges
 function slabGeo() { const geo = new THREE.BoxGeometry(1, 0.3, 0.8, 5, 1, 4), pa = geo.attributes.position; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), e = Math.max(Math.abs(x) / 0.5, Math.abs(z) / 0.4), h = hash2(Math.round(x * 40), Math.round(z * 40)); pa.setXYZ(i, x * (0.85 + 0.3 * h), y * (1.3 - 0.9 * e * e) + (y > 0 ? 0.06 * h : 0), z * (0.8 + 0.35 * hash2(Math.round(z * 31), 7))); } return mergeVertices(geo.deleteAttribute('uv').deleteAttribute('normal')).toNonIndexed(); }
+
+// ---- how the wreck meets the ground. Settling only tilted the hull to the slope and set its centre a fixed height up, so a long
+// or tilted hull could stand clear of the ground: on the Nordic boomerang a soldier could walk under a wing, with the camera
+// inside it. Now: the underside is sampled with rays from below, the hull is pushed down until much of it is buried, spoil is
+// heaped against the hull wherever the underside still stands clear, and the footprint is worked out from the hull's real
+// outline (the heaps included), so nothing can be walked or seen under. ----
+const WRECK_SINK = 0.4;        /* this share of the underside (by area) ends up below ground */
+const WRECK_DIG = 0.3;         /* ...by this much, metres */
+const WRECK_SINK_MAX = 0.16;   /* never sunk deeper than this fraction of R below where it came to rest */
+const WRECK_TILT = { grey: 0.14, insectoid: 0.14, reptilian: 0.12, nordic: 0.06 };   /* random lean off the slope, radians */
+const BERM_MAX = 2.6;          /* tallest spoil heap, metres */
+function wreckSolid(c) { const out = []; c.g.updateMatrixWorld(true); c.g.traverse(o => { if (o.isMesh && o.visible && !o.material.transparent && o.material.blending !== THREE.AdditiveBlending) out.push(o); }); return out; }
+// the underside on a grid: for each cell under the hull, the height of the hull's lowest surface there. Drawn from below into a
+// small depth target, one pixel per cell (casting rays at every cell took up to a second on the detailed hulls)
+let _udRT = null, _udMat = null;
+function wreckUnderside(c, step) {
+  const solid = wreckSolid(c), b = new THREE.Box3(); for (const m of solid) b.expandByObject(m);
+  const x0 = b.min.x - step, z0 = b.min.z - step, nx = Math.ceil((b.max.x - x0) / step) + 2, nz = Math.ceil((b.max.z - z0) / step) + 2, U = new Float32Array(nx * nz).fill(NaN);
+  const near = 0.5, far = b.max.y - b.min.y + 3, cam = new THREE.OrthographicCamera(x0 - step / 2, x0 + (nx - 0.5) * step, z0 + (nz - 0.5) * step, z0 - step / 2, near, far);
+  cam.up.set(0, 0, 1); cam.position.set(0, b.min.y - 2, 0); cam.lookAt(0, b.min.y + 10, 0); cam.updateMatrixWorld(true); cam.updateProjectionMatrix();
+  /* looking up with +Z as the image's up: image x runs along world +x; check the image's y against world z once, so a flip can't slip in */
+  const t = new THREE.Vector3(0, 0, z0 + (nz - 0.5) * step).setY(b.min.y).project(cam), flipY = t.y < 0;
+  if (!_udRT || _udRT.width !== nx || _udRT.height !== nz) { if (_udRT) _udRT.dispose(); _udRT = new THREE.WebGLRenderTarget(nx, nz, { depthBuffer: true }); }
+  _udMat = _udMat || new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  const sc = new THREE.Scene(), par = c.g.parent, hid = []; sc.overrideMaterial = _udMat; c.g.traverse(o => { if (o.isMesh && o.visible && !solid.includes(o)) { o.visible = false; hid.push(o); } }); sc.add(c.g);
+  const prevRT = renderer.getRenderTarget(), cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(_udRT); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(sc, cam); const px = new Uint8Array(nx * nz * 4); renderer.readRenderTargetPixels(_udRT, 0, 0, nx, nz, px);
+  renderer.setRenderTarget(prevRT); renderer.setClearColor(cc, ca); renderer.shadowMap.autoUpdate = sh; par.add(c.g); for (const o of hid) o.visible = true; c.g.updateMatrixWorld(true);
+  const k = 255 / 256 / 255; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const o = ((flipY ? nz - 1 - j : j) * nx + i) * 4, d = k * (px[o] / 16777216 + px[o + 1] / 65536 + px[o + 2] / 256 + px[o + 3]); if (d < 0.999) U[j * nx + i] = cam.position.y + near + d * (far - near); }
+  return { U, x0, z0, nx, nz, step };
+}
+function seatWreck(c) {
+  const t0 = performance.now(), g = wreckUnderside(c, 1), { U, x0, z0, nx, nz, step } = g, X = i => x0 + i * step, Z = j => z0 + j * step;
+  // 1. sink: lower the hull until WRECK_SINK of the underside is WRECK_DIG under the ground
+  const cl = []; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const u = U[j * nx + i]; if (u === u) cl.push(u - heightAt(X(i), Z(j))); }
+  cl.sort((a, b) => a - b); const dy = cl.length ? clamp(cl[Math.floor(cl.length * WRECK_SINK)] + WRECK_DIG, 0, c.R * WRECK_SINK_MAX) : 0;
+  c.pos.y -= dy; c.g.position.copy(c.pos); c.g.updateMatrixWorld(true); for (let k = 0; k < U.length; k++) U[k] -= dy;
+  // 2. spoil: a heap of earth against the hull at every edge cell that still stands clear of the ground, its crown tucked up
+  // under the skin, so the gap is closed from outside. Heaps are drawn with the ground's own material and colour.
+  const cov = new Uint8Array(nx * nz); for (let k = 0; k < U.length; k++) if (U[k] === U[k]) cov[k] = 1;
+  const edge = (i, j) => cov[j * nx + i] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !cov[(j + b) * nx + i + a]);
+  const heaps = []; for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) { if (!edge(i, j)) continue; const x = X(i), z = Z(j), gap = U[j * nx + i] - heightAt(x, z); if (gap < 0.12) continue; if (heaps.some(h => Math.hypot(h.x - x, h.z - z) < Math.max(1.2, h.rr * 0.3) && h.hh >= Math.min(gap + 0.35, BERM_MAX) - 0.2)) continue;
+    const hh = Math.min(gap + 0.35, BERM_MAX), rr = 1.6 + hh * 2.4, dx = x - c.pos.x, dz = z - c.pos.z, L = Math.hypot(dx, dz) || 1; heaps.push({ x: x - dx / L * rr * 0.15, z: z - dz / L * rr * 0.15, hh, rr }); }
+  let berm = null;
+  if (heaps.length) { const parts = [], gc = new THREE.Color(), RN = 6, SG = 18;
+    for (const h of heaps) { const pos = [], col = [], tn = [], uv = [], idx = [], sd = rand(100);
+      for (let a = 0; a <= RN; a++) for (let b = 0; b < SG; b++) { const d = a / RN, an = b / SG * TAU, wob = 1 + 0.3 * (vnoise(Math.cos(an) * 1.6 + sd, Math.sin(an) * 1.6 - sd) - 0.5), x = h.x + Math.cos(an) * d * h.rr * wob, z = h.z + Math.sin(an) * d * h.rr * wob, k = 1 - d * d;
+        pos.push(x, heightAt(x, z) - 0.05 + h.hh * k * k * (0.9 + 0.2 * vnoise(x * 1.3 + sd, z * 1.3)), z); groundCol(x, z, gc).multiplyScalar(0.8 + 0.15 * d); col.push(gc.r, gc.g, gc.b); tn.push(vnoise(x / 270 + 3.1, z / 270 - 7.7), vnoise(x / 62 - 1.3, z / 62 + 4.2), vnoise(x / 23 + 9.4, z / 23 + 0.6)); uv.push((x + HALF) / 7, (z + HALF) / 7); }
+      for (let a = 0; a < RN; a++) for (let b = 0; b < SG; b++) { const p0 = a * SG + b, p1 = a * SG + (b + 1) % SG, q0 = p0 + SG, q1 = p1 + SG; idx.push(p0, p1, q0, p1, q1, q0); }
+      const ge = new THREE.BufferGeometry(); ge.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); ge.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); ge.setAttribute('tn', new THREE.Float32BufferAttribute(tn, 3)); ge.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); ge.setIndex(idx); ge.computeVertexNormals(); parts.push(ge); }
+    const geo = mergeGeometries(parts, false); parts.forEach(p => p.dispose()); berm = new THREE.Mesh(geo, terrainMat); berm.castShadow = berm.receiveShadow = true; scene.add(berm);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (!cov[j * nx + i] && heaps.some(h => Math.hypot(X(i) - h.x, Z(j) - h.z) < h.rr * 0.45)) cov[j * nx + i] = 2; }
+  // 3. footprint: circles inscribed in the covered cells (hull and heaps), biggest first, until the outline is filled
+  const D = new Float32Array(nx * nz), near = new Int32Array(nx * nz).fill(-1); for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { if (!cov[j * nx + i]) continue; let d = 1e9; for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) if (!cov[b * nx + a]) { const e = (a - i) * (a - i) + (b - j) * (b - j); if (e < d) { d = e; near[j * nx + i] = b * nx + a; } } D[j * nx + i] = Math.sqrt(d) * step - step * 0.5; }
+  const done = new Uint8Array(nx * nz), foot = []; let left = cov.reduce((s, v) => s + (v ? 1 : 0), 0); const all = left;
+  while (left > all * 0.015 && foot.length < 40) { let bi = -1, bd = 0; for (let k = 0; k < D.length; k++) if (cov[k] && !done[k] && D[k] > bd) { bd = D[k]; bi = k; } if (bi < 0 || bd < step * 0.5) break;
+    const ci = bi % nx, cj = (bi / nx) | 0, r = bd + step * 0.35, x = X(ci), z = Z(cj); foot.push({ x, z, r, y: c.pos.y });
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (cov[k] && !done[k] && Math.hypot(X(i) - x, Z(j) - z) <= r + step * 0.5) { done[k] = 1; left--; } } }
+  return { foot, berm, grid: { cov, near, x0, z0, nx, nz, step }, sunk: +dy.toFixed(2), heaps: heaps.length, ms: Math.round(performance.now() - t0) };
+}
+// what the circles miss at the ragged edge of the outline: a point standing on a covered cell is put back on the nearest open one
+function wreckGridPush(p, r) {
+  const w = G.wreck, gr = w && w.grid; if (!gr) return false; const { cov, near, x0, z0, nx, nz, step } = gr; let moved = false;
+  const at = (i, j) => i < 0 || j < 0 || i >= nx || j >= nz ? -1 : (cov[j * nx + i] && near[j * nx + i] >= 0 ? j * nx + i : -1);
+  for (let it = 0; it < 3; it++) { const i = Math.round((p.x - x0) / step), j = Math.round((p.z - z0) / step), k = at(i, j);
+    if (k >= 0) { const ni = near[k] % nx, nj = (near[k] / nx) | 0, tx = x0 + ni * step, tz = z0 + nj * step, dx = tx - p.x, dz = tz - p.z, L = Math.hypot(dx, dz) || 1, go = Math.max(0, L - step * 0.5) + 0.05; p.x += dx / L * go; p.z += dz / L * go; moved = true; continue; } // standing on the hull's plan: back out to the nearest open cell
+    let push = false; const need = r + step * 0.75; /* hull can reach this far past a covered cell's centre */
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { if ((a || b) && at(i + a, j + b) >= 0) { const cx = x0 + (i + a) * step, cz = z0 + (j + b) * step, dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz) || 1e-3; if (d < need) { p.x += dx / d * (need - d); p.z += dz / d * (need - d); push = moved = true; } } }
+    if (!push) return moved; }
+  return moved;
+}
