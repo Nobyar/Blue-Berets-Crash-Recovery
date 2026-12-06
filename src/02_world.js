@@ -98,6 +98,27 @@ function deformTerrain(x, z, rad, depth, scorch = 0.45, rim = 0.3) {
 
 // ---------- sky ----------
 const sunDir = v3(0, 1, 0), moonDir = v3(0.35, 0.72, -0.6).normalize(), mwN = v3(0.45, 0.25, 0.86).normalize();
+/* aurora (Antarctic only: MAP.aurora): curtains sampled on stacked height layers between the aurora's lower edge (AUR_LO) and top, so folds, rays and the green-to-red height colouring come out in perspective. AUR_STEPS = layers per pixel. */
+const AUR_STEPS = 22, AUR_LO = 1.0, AUR_HI = 4.4;
+const AUR_GLSL = `
+  float an2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h3(vec3(i,0.)),h3(vec3(i+vec2(1,0),0.)),f.x),mix(h3(vec3(i+vec2(0,1),0.)),h3(vec3(i+vec2(1,1),0.)),f.x),f.y); }
+  float aurF(vec2 q,float t){ vec2 w=q*0.2;
+    w+=(vec2(an2(w*1.6+vec2(t*0.011,0.)),an2(w*1.6+vec2(5.2,-t*0.009)))-0.5)*1.5;
+    w+=(vec2(an2(w*4.7+vec2(0.,t*0.035)),an2(w*4.7+vec2(t*0.03,3.1)))-0.5)*0.26;
+    float y=w.y*2.1+sin(w.x*1.2+t*0.017)*0.4; float id=floor(y+0.5),dy=y-id;
+    float sheet=exp(-dy*dy*120.0)+0.3*exp(-dy*dy*12.0);
+    float amp=smoothstep(0.3,0.85,an2(vec2(id*3.7+0.5,w.x*0.55-t*0.022)))*(0.55+0.45*sin(t*0.07+id*2.1+w.x*0.8));
+    float rays=0.15+0.85*pow(an2(vec2(w.x*34.0+t*0.5*(mod(id,2.0)*2.0-1.0),id*11.0)),1.6)*(0.6+0.4*an2(vec2(w.x*9.0-t*0.2,id)));
+    return sheet*max(amp,0.0)*rays; }
+  vec3 aurora(vec3 d,float t){ if(d.y<0.02) return vec3(0.); vec3 acc=vec3(0.); float j=h3(vec3(gl_FragCoord.xy,1.0));
+    for(int i=0;i<${AUR_STEPS};i++){ float f=(float(i)+j)/float(${AUR_STEPS}); float hh=mix(${AUR_LO.toFixed(2)},${AUR_HI.toFixed(2)},f);
+      vec2 q=d.xz*(hh/d.y); float a=aurF(q,t); if(a<0.002) continue;
+      float prof=smoothstep(0.0,0.02,f)*exp(-f*2.3);
+      vec3 col=mix(vec3(0.16,1.0,0.42),vec3(0.75,0.12,0.42),smoothstep(0.35,0.9,f)); col=mix(vec3(0.9,0.25,0.6),col,smoothstep(0.0,0.06,f)*0.7+0.3);
+      acc+=col*a*prof; }
+    acc*=3.3/float(${AUR_STEPS}); float fade=smoothstep(0.02,0.16,d.y);
+    return acc*fade; }
+`;
 const skyU = { sunDir: { value: sunDir }, zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, mwN: { value: mwN }, fogCol: { value: new THREE.Color() }, fogMix: { value: 0 }, moonDir: { value: moonDir }, aur: { value: 0 }, uT: { value: 0 }, cloud: { value: 0.5 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
@@ -105,31 +126,48 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
   fragmentShader: `varying vec3 vD; uniform vec3 sunDir,zenith,horizon,sunCol,mwN,fogCol,moonDir; uniform float night,fogMix,aur,uT,cloud;
   float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
   float n3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }${AUR_GLSL}
   void main(){ vec3 d=normalize(vD); float h=max(d.y,0.0);
     vec3 c=mix(horizon,zenith,pow(h,0.42));
     float sd=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.99985,0.99995,sd)*40.0+pow(sd,300.0)*1.2+pow(sd,10.0)*0.22);
-    float md=max(dot(d,moonDir),0.0); c+=night*vec3(0.8,0.85,1.0)*(smoothstep(0.9998,0.99992,md)*5.0+pow(md,400.0)*0.15);
-    float b=dot(d,mwN); float band=exp(-b*b*22.0); float n=n3(d*5.0)*0.6+n3(d*14.0)*0.4; float dustLane=smoothstep(0.35,0.75,n3(d*9.0+3.0))*exp(-b*b*160.0);
-    c+=night*band*(vec3(0.055,0.06,0.085)*(0.3+1.4*n*n)-vec3(0.03)*dustLane)*smoothstep(0.0,0.25,d.y);
+    float md=max(dot(d,moonDir),0.0); vec3 mt=(d-moonDir*md)*650.0; float mare=0.8+0.3*n3(mt*1.7)-0.32*smoothstep(0.45,0.7,n3(mt*0.55+5.0)); c+=night*vec3(0.8,0.85,1.0)*(smoothstep(0.9998,0.99992,md)*5.0*mare+pow(md,400.0)*0.15+pow(md,30.0)*0.018);
+    float b=dot(d,mwN); vec3 gc=normalize(cross(mwN,vec3(0.0,1.0,0.0))); float lc=dot(normalize(d-mwN*b),gc); float core=exp(-(1.0-lc)*3.2); float band=exp(-b*b*(26.0-15.0*core))*(0.4+1.2*core); float n=n3(d*4.0)*0.5+n3(d*9.5)*0.3+n3(d*24.0)*0.2; float clump=smoothstep(0.32,0.78,n); float rift=smoothstep(0.45,0.68,n3(d*6.0+3.0)*0.65+n3(d*16.0+1.0)*0.35)*exp(-(b+0.015)*(b+0.015)*260.0)*(0.55+0.6*core); vec3 mwc=mix(vec3(0.045,0.055,0.085),vec3(0.075,0.064,0.05),core);
+    c+=night*band*mwc*(0.3+1.5*clump*clump)*(1.0-0.85*clamp(rift,0.0,1.0))*smoothstep(0.0,0.3,d.y); c+=night*(1.0-fogMix)*(vec3(0.005,0.008,0.004)*exp(-pow((d.y-0.1)/0.09,2.0))+vec3(0.004,0.003,0.001)*exp(-d.y*12.0));
     if(d.y>0.01&&cloud>0.0){ vec2 q=d.xz/(d.y+0.16)*1.25+vec2(uT*0.003,uT*0.001); float cl=n3(vec3(q,1.0))*0.5+n3(vec3(q*2.3,4.0))*0.3+n3(vec3(q*5.3,7.0))*0.2; cl=smoothstep(0.62-cloud*0.22,0.86-cloud*0.14,cl)*smoothstep(0.01,0.16,d.y); vec3 lit=mix(horizon*1.15,vec3(dot(horizon+zenith,vec3(0.4))),0.45)+sunCol*(pow(sd,5.0)*0.9+0.08)*(1.0-night); c=mix(c,lit,cl*(0.75-0.6*night)); }
-    if(aur>0.0&&night>0.01){ float a=atan(d.x,d.z); float bnd=sin(a*3.0+n3(vec3(a*2.0,uT*0.03,0.0))*5.0+uT*0.04); float curt=smoothstep(0.45,1.0,bnd*0.5+0.5); float hg=smoothstep(0.1,0.28,d.y)*smoothstep(0.9,0.35,d.y); float rays=0.55+0.45*n3(vec3(a*46.0,uT*0.25,d.y*3.0)); c+=aur*night*curt*hg*rays*mix(vec3(0.08,0.85,0.4),vec3(0.5,0.15,0.75),smoothstep(0.3,0.75,d.y))*0.22; }
+    if(aur>0.0&&night>0.01) c+=aur*night*aurora(d,uT);
     if(d.y<0.0) c=mix(horizon,fogCol,clamp(-d.y*6.0,0.0,1.0));
     c=mix(c,fogCol,fogMix*(1.0-0.5*h)); gl_FragColor=vec4(max(c,0.0),1.0); }`,
 }));
 sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+/* stars: own random stream (so terrain seeds don't shift); brightness from a steep magnitude curve, size and glow grow with it, colour from a star-type mix (blue-white to orange); the shader twinkles them (more near the horizon) and dims and reddens them low in the sky */
+const STARS_N = 14000, STAR_SIZE = 1.6;
 const starGeo = new THREE.BufferGeometry();
 {
-  const n = 9000, p = new Float32Array(n * 3), c = new Float32Array(n * 3), u = v3(), ax = v3().crossVectors(mwN, UP).normalize(), ay = v3().crossVectors(mwN, ax);
+  const rnd = mulberry(4242), r = (a = 1, b) => b === undefined ? rnd() * a : a + rnd() * (b - a);
+  const n = STARS_N, p = new Float32Array(n * 3), c = new Float32Array(n * 3), sz = new Float32Array(n), tw = new Float32Array(n), u = v3(), ax = v3().crossVectors(mwN, UP).normalize(), ay = v3().crossVectors(mwN, ax);
+  const TYPES = [[0.1, [0.72, 0.84, 1.2]], [0.45, [0.95, 0.97, 1.05]], [0.25, [1.05, 0.97, 0.82]], [0.15, [1.12, 0.82, 0.58]], [0.05, [1.15, 0.68, 0.48]]];
   for (let i = 0; i < n; i++) {
-    if (i < n * 0.55) u.set(sr(-1, 1), sr(-1, 1), sr(-1, 1)).normalize();
-    else { const a = sr(TAU), o = (sr() + sr() + sr() - 1.5) * 0.28; u.copy(ax).multiplyScalar(Math.cos(a)).addScaledVector(ay, Math.sin(a)).addScaledVector(mwN, o).normalize(); }
+    if (i < n * 0.5) u.set(r(-1, 1), r(-1, 1), r(-1, 1)).normalize();
+    else { const a = r(TAU), o = (r() + r() + r() - 1.5) * 0.22; u.copy(ax).multiplyScalar(Math.cos(a)).addScaledVector(ay, Math.sin(a)).addScaledVector(mwN, o).normalize(); }
     if (u.y < -0.05) u.y = -u.y; p.set([u.x * 8000, u.y * 8000, u.z * 8000], i * 3);
-    const b = Math.pow(sr(), 6) * 1.0 + 0.1, t = sr(); c.set([b * (0.8 + 0.3 * t), b * 0.9, b * (1.1 - 0.3 * t)], i * 3);
+    const m = Math.pow(r(), 16), b = 0.1 + 1.7 * m; let k = r(), t = TYPES[0][1]; for (const [w, col] of TYPES) { if (k < w) { t = col; break; } k -= w; }
+    c.set([b * t[0], b * t[1], b * t[2]], i * 3); sz[i] = STAR_SIZE * (1 + 2.6 * Math.pow(m, 0.75)); tw[i] = r();
   }
-  starGeo.setAttribute('position', new THREE.BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  /* the old star field drew 49050 numbers from the shared sr() stream; draw them still, so everything seeded after it (map layouts) stays the same */
+  for (let i = 0; i < 49050; i++) sr();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.BufferAttribute(c, 3)); starGeo.setAttribute('sz', new THREE.BufferAttribute(sz, 1)); starGeo.setAttribute('tw', new THREE.BufferAttribute(tw, 1));
 }
-const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.5, sizeAttenuation: false, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+const stars = new THREE.Points(starGeo, new THREE.ShaderMaterial({ uniforms: { op: { value: 1 }, uT: { value: 0 }, px: { value: 1 } }, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false,
+  vertexShader: `attribute float sz,tw; uniform float uT,px,op; varying vec3 vC;
+    void main(){ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); vec3 wd=normalize((modelMatrix*vec4(position,0.0)).xyz); float alt=max(wd.y,0.0);
+      float ext=smoothstep(-0.03,0.3,alt); float sc=(0.12+0.55*(1.0-smoothstep(0.0,0.45,alt)))*sin(uT*(5.0+tw*11.0)+tw*61.0)*sin(uT*(2.3+tw*4.0)+tw*17.0);
+      vC=color*mix(vec3(1.0,0.72,0.5),vec3(1.0),ext)*(0.15+0.85*ext)*(1.0+sc)*op; gl_PointSize=sz*px*(0.85+0.15*ext); }`,
+  fragmentShader: `varying vec3 vC; void main(){ vec2 q=gl_PointCoord-0.5; float r2=dot(q,q)*4.0; float a=exp(-r2*5.0)+0.12*exp(-r2*1.2); if(a<0.01) discard; gl_FragColor=vec4(vC*a,1.0); }`,
+}));
+/* the sky's Milky Way band turns with the star field (stars.rotation.y follows the clock); keep the shader's mwN in step, and feed the star shader its fade, time and pixel ratio */
+const mwN0 = mwN.clone();
+sky.onBeforeRender = () => { mwN.copy(mwN0).applyAxisAngle(UP, stars.rotation.y); };
+stars.onBeforeRender = (r) => { const U = stars.material.uniforms; U.op.value = stars.material.opacity; U.uT.value = G.t; U.px.value = r.getPixelRatio(); };
 stars.frustumCulled = false; stars.renderOrder = -9; scene.add(stars);
 const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 10, far: 700 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
@@ -162,7 +200,7 @@ function updateEnv(dt) {
   else { sun.color.setRGB(0.6, 0.7, 1); sun.intensity = 0.85 * night * dim; T1.copy(moonDir); if (T1.y < 0.25) { T1.y = 0.25; T1.normalize(); } } // moonlight strong enough to read the ground by, never raking flat
   sun.position.copy(camera.position).addScaledVector(T1, 300); sun.target.position.copy(camera.position);
   bounce.position.copy(camera.position).addScaledVector(T1, -100).setY(camera.position.y - 80); bounce.target.position.copy(camera.position); bounce.intensity = 0.35 * day * dim;
-  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3);
+  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3); if (MAP.aurora) hemi.color.lerp(cA.setRGB(0.25, 0.9, 0.5), 0.18 * MAP.aurora * night);
   env.ambient = lerp(0.2, 1, sstep(-0.3, 0.2, e)) * dim + 0.02; const ek = clamp(env.ambient * 0.85, 0.05, 1); for (const mm of metalMats) mm.envMapIntensity = ek * mm.userData.envK; skyU.cloud.value = MAP.cloud ?? 0.5; env.expo = lerp(1, 2.3, sstep(-0.05, -0.3, e));
   sky.position.copy(camera.position); stars.position.copy(camera.position);
 }
