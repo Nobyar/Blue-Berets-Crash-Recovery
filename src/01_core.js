@@ -28,7 +28,7 @@ const G = {
   t: 0, dt: 0, started: false, paused: true, tod: 17.55, timeScale: 40, weather: 'clear',
   phase: 'brief', craft: null, wreck: null, aliens: [], team: [], debris: [], grenades: [], bullets: [],
   vehicles: [], structures: [], god: false, touch: false, stats: {}, species: 'grey', lastPing: null,
-  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, adsSens: 1, adsMode: 'hold', padSens: 1, aimAssist: true, vol: 0.8 },
+  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, adsSens: 1, adsMode: 'hold', padSens: 1, aimAssist: true, touchSens: 1, vol: 0.8 },
 };
 
 // ---------- combat rule: nothing alien may fight back until its craft has crashed ----------
