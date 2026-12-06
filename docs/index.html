@@ -586,6 +586,27 @@ function deformTerrain(x, z, rad, depth, scorch = 0.45, rim = 0.3) {
 
 // ---------- sky ----------
 const sunDir = v3(0, 1, 0), moonDir = v3(0.35, 0.72, -0.6).normalize(), mwN = v3(0.45, 0.25, 0.86).normalize();
+/* aurora (Antarctic only: MAP.aurora): curtains sampled on stacked height layers between the aurora's lower edge (AUR_LO) and top, so folds, rays and the green-to-red height colouring come out in perspective. AUR_STEPS = layers per pixel. */
+const AUR_STEPS = 22, AUR_LO = 1.0, AUR_HI = 4.4;
+const AUR_GLSL = `
+  float an2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h3(vec3(i,0.)),h3(vec3(i+vec2(1,0),0.)),f.x),mix(h3(vec3(i+vec2(0,1),0.)),h3(vec3(i+vec2(1,1),0.)),f.x),f.y); }
+  float aurF(vec2 q,float t){ vec2 w=q*0.2;
+    w+=(vec2(an2(w*1.6+vec2(t*0.011,0.)),an2(w*1.6+vec2(5.2,-t*0.009)))-0.5)*1.5;
+    w+=(vec2(an2(w*4.7+vec2(0.,t*0.035)),an2(w*4.7+vec2(t*0.03,3.1)))-0.5)*0.26;
+    float y=w.y*2.1+sin(w.x*1.2+t*0.017)*0.4; float id=floor(y+0.5),dy=y-id;
+    float sheet=exp(-dy*dy*120.0)+0.3*exp(-dy*dy*12.0);
+    float amp=smoothstep(0.3,0.85,an2(vec2(id*3.7+0.5,w.x*0.55-t*0.022)))*(0.55+0.45*sin(t*0.07+id*2.1+w.x*0.8));
+    float rays=0.15+0.85*pow(an2(vec2(w.x*34.0+t*0.5*(mod(id,2.0)*2.0-1.0),id*11.0)),1.6)*(0.6+0.4*an2(vec2(w.x*9.0-t*0.2,id)));
+    return sheet*max(amp,0.0)*rays; }
+  vec3 aurora(vec3 d,float t){ if(d.y<0.02) return vec3(0.); vec3 acc=vec3(0.); float j=h3(vec3(gl_FragCoord.xy,1.0));
+    for(int i=0;i<${AUR_STEPS};i++){ float f=(float(i)+j)/float(${AUR_STEPS}); float hh=mix(${AUR_LO.toFixed(2)},${AUR_HI.toFixed(2)},f);
+      vec2 q=d.xz*(hh/d.y); float a=aurF(q,t); if(a<0.002) continue;
+      float prof=smoothstep(0.0,0.02,f)*exp(-f*2.3);
+      vec3 col=mix(vec3(0.16,1.0,0.42),vec3(0.75,0.12,0.42),smoothstep(0.35,0.9,f)); col=mix(vec3(0.9,0.25,0.6),col,smoothstep(0.0,0.06,f)*0.7+0.3);
+      acc+=col*a*prof; }
+    acc*=3.3/float(${AUR_STEPS}); float fade=smoothstep(0.02,0.16,d.y);
+    return acc*fade; }
+`;
 const skyU = { sunDir: { value: sunDir }, zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, mwN: { value: mwN }, fogCol: { value: new THREE.Color() }, fogMix: { value: 0 }, moonDir: { value: moonDir }, aur: { value: 0 }, uT: { value: 0 }, cloud: { value: 0.5 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
@@ -593,7 +614,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
   fragmentShader: `varying vec3 vD; uniform vec3 sunDir,zenith,horizon,sunCol,mwN,fogCol,moonDir; uniform float night,fogMix,aur,uT,cloud;
   float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
   float n3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }${AUR_GLSL}
   void main(){ vec3 d=normalize(vD); float h=max(d.y,0.0);
     vec3 c=mix(horizon,zenith,pow(h,0.42));
     float sd=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.99985,0.99995,sd)*40.0+pow(sd,300.0)*1.2+pow(sd,10.0)*0.22);
@@ -601,7 +622,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
     float b=dot(d,mwN); float band=exp(-b*b*22.0); float n=n3(d*5.0)*0.6+n3(d*14.0)*0.4; float dustLane=smoothstep(0.35,0.75,n3(d*9.0+3.0))*exp(-b*b*160.0);
     c+=night*band*(vec3(0.055,0.06,0.085)*(0.3+1.4*n*n)-vec3(0.03)*dustLane)*smoothstep(0.0,0.25,d.y);
     if(d.y>0.01&&cloud>0.0){ vec2 q=d.xz/(d.y+0.16)*1.25+vec2(uT*0.003,uT*0.001); float cl=n3(vec3(q,1.0))*0.5+n3(vec3(q*2.3,4.0))*0.3+n3(vec3(q*5.3,7.0))*0.2; cl=smoothstep(0.62-cloud*0.22,0.86-cloud*0.14,cl)*smoothstep(0.01,0.16,d.y); vec3 lit=mix(horizon*1.15,vec3(dot(horizon+zenith,vec3(0.4))),0.45)+sunCol*(pow(sd,5.0)*0.9+0.08)*(1.0-night); c=mix(c,lit,cl*(0.75-0.6*night)); }
-    if(aur>0.0&&night>0.01){ float a=atan(d.x,d.z); float bnd=sin(a*3.0+n3(vec3(a*2.0,uT*0.03,0.0))*5.0+uT*0.04); float curt=smoothstep(0.45,1.0,bnd*0.5+0.5); float hg=smoothstep(0.1,0.28,d.y)*smoothstep(0.9,0.35,d.y); float rays=0.55+0.45*n3(vec3(a*46.0,uT*0.25,d.y*3.0)); c+=aur*night*curt*hg*rays*mix(vec3(0.08,0.85,0.4),vec3(0.5,0.15,0.75),smoothstep(0.3,0.75,d.y))*0.22; }
+    if(aur>0.0&&night>0.01) c+=aur*night*aurora(d,uT);
     if(d.y<0.0) c=mix(horizon,fogCol,clamp(-d.y*6.0,0.0,1.0));
     c=mix(c,fogCol,fogMix*(1.0-0.5*h)); gl_FragColor=vec4(max(c,0.0),1.0); }`,
 }));
@@ -650,7 +671,7 @@ function updateEnv(dt) {
   else { sun.color.setRGB(0.6, 0.7, 1); sun.intensity = 0.85 * night * dim; T1.copy(moonDir); if (T1.y < 0.25) { T1.y = 0.25; T1.normalize(); } } // moonlight strong enough to read the ground by, never raking flat
   sun.position.copy(camera.position).addScaledVector(T1, 300); sun.target.position.copy(camera.position);
   bounce.position.copy(camera.position).addScaledVector(T1, -100).setY(camera.position.y - 80); bounce.target.position.copy(camera.position); bounce.intensity = 0.35 * day * dim;
-  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3);
+  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3); if (MAP.aurora) hemi.color.lerp(cA.setRGB(0.25, 0.9, 0.5), 0.18 * MAP.aurora * night);
   env.ambient = lerp(0.2, 1, sstep(-0.3, 0.2, e)) * dim + 0.02; const ek = clamp(env.ambient * 0.85, 0.05, 1); for (const mm of metalMats) mm.envMapIntensity = ek * mm.userData.envK; skyU.cloud.value = MAP.cloud ?? 0.5; env.expo = lerp(1, 2.3, sstep(-0.05, -0.3, e));
   sky.position.copy(camera.position); stars.position.copy(camera.position);
 }
@@ -1095,8 +1116,8 @@ const BUNK = {
 // floor height for the player: the bunker floor and stair ramp when underground, the terrain everywhere else
 function groundFor(x, z, y) {
   const h = heightAt(x, z); if (!BK.on) { P.under = false; return h; } const lx = x - BK.x, lz = z - BK.z;
-  if (Math.abs(lx) < BK.sw + 0.12 && lz > BK.z1 - 0.25 && lz < BK.s1 + 0.3) { P.under = lz < BK.zE; return BK.fy + clamp((lz - BK.s0) / (BK.s1 - BK.s0), 0, 1) * (BK.top - BK.fy); }
-  if (y < BK.gmin - 0.8 && Math.abs(lx) < BK.hw + 0.4 && lz > BK.z0 - 0.4 && lz < BK.z1 + 0.4) { P.under = true; return BK.fy; }
+  if (Math.abs(lx) < BK.sw + 0.12 && lz > BK.hc - 0.25 && lz < BK.s1 + 0.3) { P.under = lz < BK.zE; return BK.fy + clamp((lz - BK.s0) / (BK.s1 - BK.s0), 0, 1) * (BK.top - BK.fy); }
+  if (y < BK.gmin - 0.8 && (Math.abs(lx) < BK.hw + 0.4 && lz > BK.z0 - 0.4 && lz < BK.z1 + 0.4 || BK.rects.some(q => Math.abs(lx) < q[0] + 0.4 && lz > q[1] - 0.4 && lz < q[2] + 0.4))) { P.under = true; return BK.fy; }
   P.under = false; return h;
 }
 function bunkerSpawn(med) { if (!BK.on) { const F = LM.fob; P.pos.set(F.x, heightAt(F.x, F.z), F.z + 6); return; } if (med) { P.pos.set(BK.x - 6.2, BK.fy, BK.z + 0.6); P.yaw = yawTo(1, -0.3); } else { P.pos.set(BK.x + 0.4, BK.fy, BK.z + 1.4); P.yaw = yawTo(0, -1); resetBunkerDoor(); } P.pitch = 0; P.under = true; P.onGround = true; P.vel.set(0, 0, 0); }
@@ -1203,14 +1224,14 @@ function bkScreen(kind, seed) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 function buildBunker() {
-  const F = LM.fob, cfg = BUNK[G.mapId] || BUNK.desert, cx = F.x - 14, cz = F.z + 4, HW = 9.5, HD = 3.5, H = 2.7, SW = 0.8, S0 = 4.3, seed = { desert: 3, antarctic: 5, jungle: 7, tundra: 11 }[G.mapId] || 3;
-  let gmin = 1e9; for (let x = -HW - 1; x <= HW + 1; x += 2) for (let z = -HD - 1; z <= HD + 9; z += 2) gmin = Math.min(gmin, heightAt(cx + x, cz + z));
-  const fy = gmin - 4.5; let S1 = S0 + 5.6, top = heightAt(cx, cz + S1 + 0.25); for (let k = 0; k < 4; k++) { S1 = S0 + (top - fy) * 1.28; top = heightAt(cx, cz + S1 + 0.25); } const rise = top - fy, cl = z => H + (z - HD) / (S1 - HD) * (rise + 2.45 - H); // stairwell ceiling line
-  let zE = HD; while (zE < S1 && cl(zE) < heightAt(cx, cz + zE) - fy - 0.05) zE += 0.1;
-  Object.assign(BK, { on: true, x: cx, z: cz, fy, top, gmin, hw: HW, z0: -HD, z1: HD, s0: S0, s1: S1, sw: SW, zE }); holeU.value.set(cx - SW - 0.06, cz + zE - 0.5, cx + SW + 0.06, cz + S1 + 0.12);
-  for (const [dx, dz] of [[-4, 4], [4, 4], [-4, 12], [4, 12], [0, 8]]) BIO[gi(clamp(Math.round((cx + dx + HALF) / CELL), 0, N), clamp(Math.round((cz + dz + HALF) / CELL), 0, N))] = 4; // keep ground dressing out of the entrance
+  const F = LM.fob, cfg = BUNK[G.mapId] || BUNK.desert, HL = 3.6, AD = 5.4, cx = F.x - 14, cz = F.z + 4 - HL - AD, HW = 9.5, HD = 3.5, H = 2.7, SW = 0.8, HWh = 1.05, AW = 3.9, AH = 3.6, ZA = HD + HL, HC = ZA + AD, S0 = HC + 0.8, seed = { desert: 3, antarctic: 5, jungle: 7, tundra: 11 }[G.mapId] || 3;
+  let gmin = 1e9; for (let x = -HW - 1; x <= HW + 1; x += 2) for (let z = -HD - 1; z <= HC + 9; z += 2) gmin = Math.min(gmin, heightAt(cx + x, cz + z));
+  const fy = gmin - 4.5; let S1 = S0 + 5.6, top = heightAt(cx, cz + S1 + 0.25); for (let k = 0; k < 4; k++) { S1 = S0 + (top - fy) * 1.28; top = heightAt(cx, cz + S1 + 0.25); } const rise = top - fy, cl = z => H + (z - HC) / (S1 - HC) * (rise + 2.45 - H); // stairwell ceiling line
+  let zE = HC; while (zE < S1 && cl(zE) < heightAt(cx, cz + zE) - fy - 0.05) zE += 0.1;
+  Object.assign(BK, { on: true, x: cx, z: cz, fy, top, gmin, hw: HW, z0: -HD, z1: HD, hc: HC, hall: { z0: HD, z1: ZA, hc: HC, hw: HWh, aw: AW, ah: AH }, rects: [[HWh, HD, ZA], [AW, ZA, HC]], s0: S0, s1: S1, sw: SW, zE }); holeU.value.set(cx - SW - 0.06, cz + zE - 0.5, cx + SW + 0.06, cz + S1 + 0.12);
+  for (const [dx, dz] of [[-4, 4], [4, 4], [-4, 12], [4, 12], [0, 8]]) BIO[gi(clamp(Math.round((cx + dx + HALF) / CELL), 0, N), clamp(Math.round((cz + HC - HD + dz + HALF) / CELL), 0, N))] = 4; // keep ground dressing out of the entrance
   const T = {}, tex = k => T[k] || (T[k] = k === 'tread' || k === 'riser' ? stairTex(k, cfg, seed, BK.flight) : bkTex(k, cfg, seed)), bins = {}, grp = new THREE.Group(); grp.position.set(cx, fy, cz); world.add(grp);
-  const sm = (S1 + HD) / 2, lamps = [{ p: [-1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [-7, 2.5, 0], i: 1.5, r: 2.7, c: [0.9, 1, 1.04] }, { p: [7, 2.5, -0.4], i: 0.95, r: 2.5, c: [1.06, 0.9, 0.7] }, { p: [0, cl(sm) - 0.3, sm], i: 0.8, r: 2.2, c: [1, 0.97, 0.9] }, { p: [0, rise + 1.6, S1 + 0.8], i: 1.5, r: 3, c: [0.92, 0.97, 1.06] }];
+  const sm = (S1 + HC) / 2, am = (ZA + HC) / 2, lamps = [{ p: [-1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [-7, 2.5, 0], i: 1.5, r: 2.7, c: [0.9, 1, 1.04] }, { p: [7, 2.5, -0.4], i: 0.95, r: 2.5, c: [1.06, 0.9, 0.7] }, { p: [0, cl(sm) - 0.3, sm], i: 0.8, r: 2.2, c: [1, 0.97, 0.9] }, { p: [0, rise + 1.6, S1 + 0.8], i: 1.5, r: 3, c: [0.92, 0.97, 1.06] }, { p: [0, 2.5, HD + HL / 2], i: 0.9, r: 2.2, c: [1, 0.97, 0.9] }, { p: [-1.9, AH - 0.1, am], i: 1.3, r: 3.2, c: [0.95, 1, 1.03] }, { p: [1.9, AH - 0.1, am], i: 1.3, r: 3.2, c: [0.95, 1, 1.03] }];
   const bake = g => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, n = g.attributes.normal, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); let r = 0.13, gg = 0.135, b = 0.15; for (const L of lamps) { const dx = L.p[0] - x, dy = L.p[1] - y, dz = L.p[2] - z, d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2) || 1, nl = Math.max(0.3, (n.getX(i) * dx + n.getY(i) * dy + n.getZ(i) * dz) / d), k = L.i * nl / (1 + d2 / (L.r * L.r)); r += k * L.c[0]; gg += k * L.c[1]; b += k * L.c[2]; } const ao = 0.72 + 0.28 * clamp(Math.min(y, H - y) / 0.5, 0, 1) * (y < rise + 3 ? 1 : 1); c[i * 3] = Math.min(1.3, r * ao); c[i * 3 + 1] = Math.min(1.3, gg * ao); c[i * 3 + 2] = Math.min(1.3, b * ao); } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
   const add = (k, g) => { (bins[k] = bins[k] || []).push(bake(g)); }, M = new THREE.Matrix4();
   // surface helpers: walls and slabs carry metre-true UVs so textures never stretch
@@ -1228,13 +1249,33 @@ function buildBunker() {
   for (const px of [-4.5, 4.5]) { for (const s of [-1, 1]) { wall(px + s * 0.1, -HD, px + s * 0.1, -0.6, 0, H, s, 0); wall(px + s * 0.1, 0.6, px + s * 0.1, HD, 0, H, s, 0); wall(px + s * 0.1, -0.6, px + s * 0.1, 0.6, 2.15, H, s, 0); } col(px, (-HD - 0.6) / 2, 0.12, (HD - 0.6) / 2); col(px, (HD + 0.6) / 2, 0.12, (HD - 0.6) / 2);
     for (const dz of [-0.62, 0.62]) box('metal', 0.26, 2.15, 0.08, px, 1.075, dz); box('metal', 0.26, 0.08, 1.32, px, 2.19, 0); } // door frames
   for (const dx of [-SW - 0.02, SW + 0.02]) box('metal', 0.08, 2.15, 0.3, dx, 1.075, HD); box('metal', 1.72, 0.08, 0.3, 0, 2.19, HD);
+  // ---- hallway and atrium: a short corridor out of the ops room into a taller kit hall, then the door to the stairs ----
+  { slab(-HWh, HD, HWh, ZA, 0, true, 'floor'); slab(-HWh, HD, HWh, ZA, H, false, 'ceil'); for (const s of [-1, 1]) wall(s * SW, HD, s * HWh, HD, 0, H, 0, 1); wall(-SW, HD, SW, HD, 2.15, H, 0, 1); for (const s of [-1, 1]) { wall(s * HWh, HD, s * HWh, ZA, 0, H, -s, 0); col(s * (HWh + 0.12), (HD + ZA) / 2, 0.12, HL / 2 + 0.1); }
+    slab(-AW, ZA, AW, HC, 0, true, 'floor'); slab(-AW, ZA, AW, HC, AH, false, 'ceil');
+    for (const s of [-1, 1]) { wall(s * AW, ZA, s * AW, HC, 0, AH, -s, 0); col(s * (AW + 0.12), am, 0.12, AD / 2 + 0.3);
+      wall(s * AW, ZA, s * HWh, ZA, 0, AH, 0, 1); col(s * (AW + HWh) / 2, ZA - 0.12, (AW - HWh) / 2, 0.12); wall(s * AW, HC, s * SW, HC, 0, AH, 0, -1); col(s * (AW + SW) / 2, HC + 0.12, (AW - SW) / 2, 0.12); }
+    wall(-HWh, ZA, HWh, ZA, H, AH, 0, 1); wall(-SW, HC, SW, HC, 2.15, AH, 0, -1);
+    for (const dx of [-SW - 0.02, SW + 0.02]) box('metal', 0.08, 2.15, 0.3, dx, 1.075, HC); box('metal', 1.72, 0.08, 0.3, 0, 2.19, HC); // stair door frame
+    for (const s of [-1, 1]) { box('metal', 0.1, H, 0.24, s * HWh, H / 2, ZA, 0, 0.02); } box('metal', HWh * 2 + 0.1, 0.12, 0.24, 0, H, ZA, 0, 0.02); // hall mouth frame
+    for (const x of [-2.15, 2.15]) for (const z of [ZA + 1.45, HC - 1.45]) { box('wall', 0.46, AH, 0.46, x, AH / 2, z, 0, 0.02); box('metal', 0.5, 0.14, 0.5, x, 0.07, z, 0, 0.01); col(x, z, 0.25, 0.25); } // concrete columns
+    for (const z of [ZA + 1.45, HC - 1.45]) box('wall', AW * 2, 0.34, 0.4, 0, AH - 0.17, z, 0, 0.02); // ceiling beams
+    // west wall: a row of kit lockers; east wall: a bench and a coat rail with wet-weather gear; by the stair door a boot scraper mat
+    for (let i = 0; i < 6; i++) { const z = ZA + 0.75 + i * 0.56; box('metal', 0.5, 1.95, 0.52, -AW + 0.27, 0.975, z, 0, 0.02); for (let l = 0; l < 4; l++) box('dark', 0.01, 0.012, 0.3, -AW + 0.525, 1.6 + l * 0.05, z); box('dark', 0.02, 0.1, 0.03, -AW + 0.53, 1.0, z + 0.15); } col(-AW + 0.27, ZA + 0.75 + 1.4, 0.27, 1.7);
+    box('wood', 0.42, 0.06, 2.6, AW - 0.28, 0.46, am, 0, 0.01); for (const dz of [-1.1, 1.1]) box('metal', 0.36, 0.44, 0.06, AW - 0.28, 0.22, am + dz, 0, 0.01); col(AW - 0.28, am, 0.24, 1.32, fy - 1, fy + 0.5);
+    rod('metal', 0.02, 2.8, AW - 0.12, 1.75, am, Math.PI / 2); for (let i = 0; i < 5; i++) { const z = am - 1.1 + i * 0.55; box(i % 2 ? 'fabric' : 'dark', 0.14, 0.85, 0.5, AW - 0.18, 1.3, z, 0, 0.06); }
+    box('dark', SW * 2 - 0.1, 0.02, 1.0, 0, 0.01, HC - 0.6, 0, 0.005); for (let i = 0; i < 9; i++) box('metal', SW * 2 - 0.2, 0.012, 0.025, 0, 0.026, HC - 1.0 + i * 0.1); // boot scraper grille
+    for (const x of [-AW + 0.05, AW - 0.05]) rod('metal', 0.045, AD, x * 0.97, AH - 0.25, am, Math.PI / 2); rod('metal', 0.035, HL, HWh - 0.15, H - 0.14, (HD + ZA) / 2, Math.PI / 2); // pipe runs
+    for (const p of lamps.slice(-2)) { box('dark', 1.3, 0.06, 0.24, p.p[0], AH - 0.04, p.p[2], Math.PI / 2); const t = glow(RB(0.16, 0.035, 1.2, 0.015)); t.material.color.setRGB(2.1, 2.1, 2.05); t.position.set(p.p[0], AH - 0.085, p.p[2]); }
+    { const t = glow(RB(0.16, 0.035, 1.0, 0.015)); t.material.color.setRGB(2.1, 2.05, 1.9); t.position.set(0, H - 0.05, HD + HL / 2); box('dark', 0.24, 0.05, 1.1, 0, H - 0.025, HD + HL / 2); }
+    const sg = label('EXIT', 0.7, 0.26, '#0c3a1c', '#8dffb0'); sg.material = new THREE.MeshBasicMaterial({ map: sg.material.map }); sg.material.color.setScalar(1.6); sg.position.set(0, 2.42, HC - 0.04); sg.rotation.y = Math.PI; grp.add(sg);
+    const kt = label('KIT CHECK', 1.4, 0.3, cfg.accent, '#f2ede0'); kt.material = new THREE.MeshBasicMaterial({ map: kt.material.map }); kt.position.set(-AW + 0.03, 2.35, am); kt.rotation.y = Math.PI / 2; grp.add(kt); }
   // ---- stairs up to the hood ----
-  const nst = Math.max(8, Math.round(rise / 0.19)), tr = (S1 - S0) / nst, rs = rise / nst, za = HD; BK.flight = { sw: SW, s0: S0, tr, nst, za, len: S1 - za };
+  const nst = Math.max(8, Math.round(rise / 0.19)), tr = (S1 - S0) / nst, rs = rise / nst, za = HC; BK.flight = { sw: SW, s0: S0, tr, nst, za, len: S1 - za };
   { const tuv = (g, y0) => { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + SW) / (2 * SW) + (y0 < 0 ? 0 : y0 * 7.31 % 1), y0 < 0 ? (p.getZ(i) - za) / (S1 - za) : (p.getY(i) - y0) / rs); return g; }; /* treads map onto one top-down picture of the flight; risers share one strip, slid sideways per step */
     const tread = (z0, z1, y) => { const g = new THREE.PlaneGeometry(SW * 2, z1 - z0, 4, Math.max(1, Math.ceil((z1 - z0) / 0.4))); g.rotateX(-Math.PI / 2); g.translate(0, y, (z0 + z1) / 2); add('tread', tuv(g, -1)); };
-    tread(HD, S0, 0.001); for (let i = 0; i < nst; i++) { tread(S0 + tr * i, S0 + tr * (i + 1), rs * (i + 1)); const g = new THREE.PlaneGeometry(SW * 2, rs, 4, 1); g.rotateY(Math.PI); g.translate(0, rs * (i + 0.5), S0 + tr * i); add('riser', tuv(g, rs * i)); box('dark', SW * 2 - 0.02, 0.014, 0.05, 0, rs * (i + 1) + 0.004, S0 + tr * i + 0.022, 0, 0.004); } } /* steel anti-slip nosing on every step */
-  for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(S1 - HD + 0.4, rise + 2.6, 14, 14); g.rotateY(-s * Math.PI / 2); g.translate(s * SW, (rise + 2.6) / 2, (S1 + HD + 0.4) / 2); { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) / (rise + 2.6) * cl(p.getZ(i))); } add('wall', wuv(g)); rod('metal', 0.022, Math.hypot(S1 - S0, rise), s * (SW - 0.07), rise / 2 + 0.95, (S0 + S1) / 2, Math.atan2(S1 - S0, rise)); addCollider(cx + s * (SW + 0.14), cz + (HD + S1) / 2 + 0.1, 0.14, (S1 - HD) / 2 + 0.2, 0, fy - 1, fy + rise + 3); }
-  { const L = Math.hypot(S1 + 0.3 - HD, cl(S1 + 0.3) - H), g = new THREE.PlaneGeometry(SW * 2, L, 4, 14); g.rotateX(Math.PI / 2 - Math.atan2(cl(S1 + 0.3) - H, S1 + 0.3 - HD)); g.translate(0, (H + cl(S1 + 0.3)) / 2, (HD + S1 + 0.3) / 2); add('ceil', wuv(g)); }
+    tread(HC, S0, 0.001); for (let i = 0; i < nst; i++) { tread(S0 + tr * i, S0 + tr * (i + 1), rs * (i + 1)); const g = new THREE.PlaneGeometry(SW * 2, rs, 4, 1); g.rotateY(Math.PI); g.translate(0, rs * (i + 0.5), S0 + tr * i); add('riser', tuv(g, rs * i)); box('dark', SW * 2 - 0.02, 0.014, 0.05, 0, rs * (i + 1) + 0.004, S0 + tr * i + 0.022, 0, 0.004); } } /* steel anti-slip nosing on every step */
+  for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(S1 - HC + 0.4, rise + 2.6, 14, 14); g.rotateY(-s * Math.PI / 2); g.translate(s * SW, (rise + 2.6) / 2, (S1 + HC + 0.4) / 2); { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) / (rise + 2.6) * cl(p.getZ(i))); } add('wall', wuv(g)); rod('metal', 0.022, Math.hypot(S1 - S0, rise), s * (SW - 0.07), rise / 2 + 0.95, (S0 + S1) / 2, Math.atan2(S1 - S0, rise)); addCollider(cx + s * (SW + 0.14), cz + (HC + S1) / 2 + 0.1, 0.14, (S1 - HC) / 2 + 0.2, 0, fy - 1, fy + rise + 3); }
+  { const L = Math.hypot(S1 + 0.3 - HC, cl(S1 + 0.3) - H), g = new THREE.PlaneGeometry(SW * 2, L, 4, 14); g.rotateX(Math.PI / 2 - Math.atan2(cl(S1 + 0.3) - H, S1 + 0.3 - HC)); g.translate(0, (H + cl(S1 + 0.3)) / 2, (HC + S1 + 0.3) / 2); add('ceil', wuv(g)); }
   // ---- lights, pipes, vents ----
   for (const L of lamps.slice(0, 4)) { box('dark', 1.3, 0.06, 0.24, L.p[0], H - 0.04, L.p[2]); const t = glow(RB(1.2, 0.035, 0.16, 0.015)); t.material.color.setRGB(2.1 * L.c[0], 2.1 * L.c[1], 2.0 * L.c[2]); t.position.set(L.p[0], H - 0.085, L.p[2]); }
   { const t = glow(RB(0.12, 0.3, 0.1, 0.03)); t.material.color.setRGB(2, 1.9, 1.6); t.position.set(SW - 0.06, cl(sm) - 0.6, sm); box('dark', 0.08, 0.36, 0.14, SW - 0.03, cl(sm) - 0.6, sm); }
@@ -1263,7 +1304,7 @@ function buildBunker() {
   for (const k in bins) { const m = new THREE.Mesh(mergeGeometries(bins[k]), new THREE.MeshBasicMaterial({ map: tex(k), vertexColors: true })); grp.add(m); }
   // ---- the head-house on the surface: one closed concrete block over the whole stairwell, entered through a blast door ----
   // (sun-lit, so it uses standard materials; every face is board-marked concrete or steel, nothing is left open to the sky)
-  const ZB = HD - 0.45, ZF = S1 + 0.45, W2 = SW + 0.42, yb = gmin - fy - 1.2, yr = rise + 2.55, zm = (ZB + ZF) / 2, hg = new THREE.Group(); hg.position.set(cx, fy, cz); world.add(hg);
+  const ZB = HC - 0.45, ZF = S1 + 0.45, W2 = SW + 0.42, yb = gmin - fy - 1.2, yr = rise + 2.55, zm = (ZB + ZF) / 2, hg = new THREE.Group(); hg.position.set(cx, fy, cz); world.add(hg);
   const wtx = tex('wall'), conc = new THREE.MeshStandardMaterial({ color: 0xc4c0b6, map: wtx, bumpMap: wtx, bumpScale: 0.6, roughness: 0.93 }), steel = mat(0x3d4441, { roughness: 0.5, metalness: 0.75, map: metalTex }), dark = mat(0x1c1f1e, { roughness: 0.6, metalness: 0.6 });
   const part = (w, h, d, m, x, y, z, rr = 0.03) => { const g = wuv(RB(w, h, d, rr)), ms = new THREE.Mesh(g, m); ms.position.set(x, y, z); ms.castShadow = ms.receiveShadow = true; hg.add(ms); return ms; };
   for (const s of [-1, 1]) part(0.34, yr - yb, ZF - ZB, conc, s * (SW + 0.25), (yr + yb) / 2, zm);                                    // side walls
@@ -1289,7 +1330,7 @@ function buildBunker() {
   const plate = label(cfg.name, 1.5, 0.26, '#1c1f1d', cfg.accent); plate.position.set(cx, top + 2.38, cz + ZF + 0.012); world.add(plate);
   if (G.mapId === 'desert') for (let i = 0; i < 14; i++) { const s = i % 2 ? 1 : -1, row = i / 2 | 0, z = zE + 0.3 + (row % 4) * 1.05, lvl = row > 3 ? 1 : 0; bx(0.52, 0.2, 0.95, mat(0x9c8a66, { map: groundTex }), cx + s * (SW + 0.75 - lvl * 0.12), heightAt(cx + s * 1.7, cz + z) + 0.1 + lvl * 0.2, cz + z + lvl * 0.4, sr(-0.08, 0.08)); }
   else if (G.mapId === 'antarctic') { for (const [dx, dz] of [[-2.4, 0], [2.4, 0], [-2.4, 5], [2.4, 5]]) { const x = cx + dx, z = cz + S1 + 1 - dz, y = heightAt(x, z); cyl(0.015, 0.02, 2.4, 0x8a7a50, x, y + 1.2, z); const f = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshStandardMaterial({ color: 0xff5a14, side: THREE.DoubleSide, roughness: 0.9 })); f.position.set(x + 0.26, y + 2.2, z); world.add(f); } /* (no snow drift over the head-house: it hung down into the stairwell and blocked the way out) */ }
-  else if (G.mapId === 'jungle') { const parts = [], r = mulberry(19); for (let i = 0; i < 16; i++) { const z = HD + r() * (S1 - HD), s = r() < 0.5 ? -1 : 1, y = rise + 2.85; put(parts, cardGeo(TILE.broad, 1.5 + r(), 1.3 + r() * 0.8, [0.1, 0.26, 0.09], 1, 0, [0.25, 0.45, 0.14]), v3(s * r() * 0.9, y, z), qDir(v3(s * (0.6 + r()), r() * 0.5 - 0.6, (r() - 0.5)).normalize(), r() * 6)); } const m = new THREE.Mesh(mergeGeometries(parts), leafMat()); m.position.set(cx, fy, cz); m.castShadow = true; world.add(m); }
+  else if (G.mapId === 'jungle') { const parts = [], r = mulberry(19); for (let i = 0; i < 16; i++) { const z = HC + r() * (S1 - HC), s = r() < 0.5 ? -1 : 1, y = rise + 2.85; put(parts, cardGeo(TILE.broad, 1.5 + r(), 1.3 + r() * 0.8, [0.1, 0.26, 0.09], 1, 0, [0.25, 0.45, 0.14]), v3(s * r() * 0.9, y, z), qDir(v3(s * (0.6 + r()), r() * 0.5 - 0.6, (r() - 0.5)).normalize(), r() * 6)); } const m = new THREE.Mesh(mergeGeometries(parts), leafMat()); m.position.set(cx, fy, cz); m.castShadow = true; world.add(m); }
   else { for (const s of [-1, 1]) { const x = cx + s * 2.6, z = cz + zE + 0.4, y = heightAt(x, z); cyl(0.16, 0.16, 1.5, mat(0x5a3a2a, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 0.75, z, world, 12); cyl(0.3, 0.22, 0.16, mat(0x4a2e22, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 1.56, z, world, 12); } const st = label('★', 0.5, 0.5, '#5a2a22', '#d8b040'); st.position.set(cx, top + 3.05, cz + S1 + 0.3); world.add(st); }
 }
 
@@ -2228,7 +2269,7 @@ function poseChar(c, out) {
   const hunch = c.kind === 'insectoid' ? 0.07 : c.kind === 'reptilian' ? 0.1 : c.kind === 'grey' ? 0.02 : 0, sinP = Math.sin(p), cosP = Math.cos(p);
   const idle = 1 - mv, sway = (-sinP * 0.016 * mv + Math.sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh, bob = (0.5 + 0.5 * Math.cos(2 * p)) * (0.014 + 0.02 * run) * Hh * mv, br = Math.sin(G.t * 1.3 + c.seed) * 0.004;
   let pelY = Hh * (0.525 - 0.2 * cr - hunch * 0.3 - 0.012 * run) - bob, lean = (0.025 + cr * 0.16 + amp * 0.035 + run * 0.09 + hunch) * Hh, pz = -0.04 * cr * Hh, kneel = c.pose === 'kneel', sit = c.pose === 'sit';
-  if (kneel) pelY = Hh * 0.3; if (sit) { pelY = Hh * 0.3; lean = 0.02; }
+  if (kneel) pelY = Hh * 0.3; if (sit) { pelY = Hh * 0.3; lean = c.straddle ? 0.09 * Hh : 0.02; }
   if (c.pose === 'cower') { pelY = Hh * 0.28; lean = Hh * 0.22; }
   if (c.pose === 'fused') { pelY = Hh * 0.36; lean = -0.05; }
   const fl = c.flinch * 0.12, tw = cosP * 0.032 * Hh * mv * (c.aim > 0.5 ? 0.3 : 1);
@@ -2237,6 +2278,7 @@ function poseChar(c, out) {
   set(3, -sx + sway * 0.6, ny, nz - tw); set(4, sx + sway * 0.6, ny, nz + tw); set(9, -hx + sway, pelY - 0.01, pz + tw * 0.5); set(10, hx + sway, pelY - 0.01, pz - tw * 0.5);
   const st = strideOf(c) * mv, lift = (0.05 + 0.11 * run) * Hh * mv;
   if (kneel || c.pose === 'cower') { set(13, -hx, 0.02, pz - 0.26 * Hh); set(14, hx, 0.02, pz - 0.26 * Hh); set(11, -hx, 0.03, pz + 0.12 * Hh); set(12, hx, 0.03, pz + 0.12 * Hh); }
+  else if (sit && c.straddle) { const kx = hx + 0.07 * Hh, fx = hx + 0.1 * Hh; set(11, -kx, pelY - 0.05 * Hh, pz + 0.22 * Hh); set(12, kx, pelY - 0.05 * Hh, pz + 0.22 * Hh); set(13, -fx, c.straddle, pz + 0.1 * Hh); set(14, fx, c.straddle, pz + 0.1 * Hh); } /* astride a snowmobile: knees forward and out, boots on the running boards */
   else if (sit || c.pose === 'fused') { set(13, -hx, 0.02, pz + 0.42 * Hh); set(14, hx, 0.02, pz + 0.42 * Hh); set(11, -hx, pelY + 0.02, pz + 0.25 * Hh); set(12, hx, pelY + 0.02, pz + 0.25 * Hh); }
   else {
     // planted stance half-cycle (foot slides back at body speed), arcing swing half-cycle
@@ -2854,7 +2896,7 @@ function updateDropMags(dt) {
 }
 function collideDynamic(p, r) {
   let hit = null; const test = (x, z, rad, y1) => { const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), m = rad + r; if (d < m && d > 1e-4 && p.y < y1) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); hit = { y1 }; } };
-  for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, 1.7, v.pos.y + 1.6);
+  for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, v.type === 'sled' ? 1.1 : 1.7, v.pos.y + v.K.bodyH);
   if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); }
   for (const d of G.debris) if (d.rest && d.r > 0.9 && !d.gone) test(d.p.x, d.p.z, d.r * 0.6, d.p.y + d.r * 0.7);
   return hit;
@@ -3277,7 +3319,7 @@ function poseHuman(c, out) {
   const dt = G.dt || 0.016, real = c.speedNow; c.spS = lerp(c.spS ?? real, real, 1 - Math.exp(-dt * 9)); c.accS = lerp(c.accS || 0, (real - (c.spP ?? real)) / Math.max(dt, 1e-3), 1 - Math.exp(-dt * 5)); c.spP = real;
   c.speedNow = c.spS; poseCharBase(c, out); c.speedNow = real;
   if (c.driving && c.pose === 'sit') { // hands at ten and two, turning with the wheel; elbows down and out
-    const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), st = (c.steer || 0) * 0.5; for (const [ha, el, sh, sd] of [[7, 5, 3, -1], [8, 6, 4, 1]]) { const q = out[ha]; q.copy(out[1]).addScaledVector(f, 0.24 * H).addScaledVector(r, sd * 0.085 * H * Math.cos(st) ).addScaledVector(UP, -0.1 * H + sd * Math.sin(st) * 0.07 * H);
+    const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), st = (c.steer || 0) * 0.5, bar = !!c.straddle; for (const [ha, el, sh, sd] of [[7, 5, 3, -1], [8, 6, 4, 1]]) { const q = out[ha]; if (bar) { q.copy(out[1]).addScaledVector(f, 0.27 * H + sd * Math.sin(st * 2.8) * 0.17 * H).addScaledVector(r, sd * 0.17 * H * Math.cos(st * 2.8)).addScaledVector(UP, -0.13 * H); } else q.copy(out[1]).addScaledVector(f, 0.24 * H).addScaledVector(r, sd * 0.085 * H * Math.cos(st) ).addScaledVector(UP, -0.1 * H + sd * Math.sin(st) * 0.07 * H); /* on handlebars the grips swing fore and aft as the bar turns */
       const L = 0.158 * H, dd = Math.min(out[sh].distanceTo(q), L * 1.98), off = Math.sqrt(Math.max(L * L - dd * dd / 4, 0)); _a.set(0, -0.8, 0).addScaledVector(r, sd * 0.6).normalize(); out[el].copy(out[sh]).add(q).multiplyScalar(0.5).addScaledVector(_a, off); } return; }
   if (c.pose !== 'stand' || c.state === 'ragdoll') return;
   const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), p = ((c.phase % TAU) + TAU) % TAU, mv = sstep(0.05, 0.7, c.spS), idle = 1 - mv, by = c.pos.y;
@@ -3923,6 +3965,8 @@ function breakStructure(s, impulse) {
   fxDust(T4.set(s.x, heightAt(s.x, s.z) + 1, s.z), 12, s.r, 3, 3); sfxNoise(0.5, 900, 0.5 / (1 + Math.hypot(s.x - P.pos.x, s.z - P.pos.z) / 40), 'bandpass', 0, 1.2, 200); sfxTone(220, 60, 0.4, 0.2 / (1 + Math.hypot(s.x - P.pos.x, s.z - P.pos.z) / 40), 'sawtooth');
 }
 // ---------- vehicles (raycast-wheel rigid body) ----------
+/* handling constants per vehicle; the 4x4s use these defaults, the snowmobile (05b_sled.js) its own SLED_K. len: suspension length; spring/damp: per contact, scaled by mass/1900; mu: tyre grip; side: lateral stiffness; fwdF/revF: drive per driven contact; vTop: speed where drive fades out; brake: braking per contact; roll: rolling resistance; drag/drag0: air drag; vMax: hard cap; steerHi/steerLo/steerV/steerRate: lock at a crawl, lock at speed, speed between them, how fast it turns in; bodyH: body top for corner contacts and collisions; hitR: collision circle; wheelR: wheel radius; upright: rider lean that rights the body */
+const VEH_K = { len: 0.72, spring: 54000, damp: 5600, mu: 1.05, side: 0.32, fwdF: 3100, revF: 2000, vTop: 30, brake: 6500, roll: 55, drag: 1.0, drag0: 25, vMax: 45, steerHi: 0.52, steerLo: 0.1, steerV: 24, steerRate: 7, bodyH: 1.6, hitR: 0.95, wheelR: 0.42, upright: 0 };
 let doeTex = null;
 function doeDecal() { // drawn once: roundel, atom device, DOE in heavy capitals, small department line. Our own device, not the official seal.
   if (!doeTex) { const c = document.createElement('canvas'); c.width = 600; c.height = 144; const g = c.getContext('2d'); g.clearRect(0, 0, 600, 144);
@@ -3934,7 +3978,7 @@ function doeDecal() { // drawn once: roundel, atom device, DOE in heavy capitals
 }
 class Vehicle {
   constructor(type, x, z, yaw) {
-    this.type = type; const big = type === 'pulse'; this.pos = v3(x, heightAt(x, z) + 0.7, z); this.quat = new THREE.Quaternion().setFromAxisAngle(UP, yaw); this.vel = v3(); this.angVel = v3(); this.mass = big ? 3400 : 1900; this.steer = 0; this.thr = 0; this.hb = false;
+    this.type = type; this.K = VEH_K; const big = type === 'pulse'; this.pos = v3(x, heightAt(x, z) + 0.7, z); this.quat = new THREE.Quaternion().setFromAxisAngle(UP, yaw); this.vel = v3(); this.angVel = v3(); this.mass = big ? 3400 : 1900; this.steer = 0; this.thr = 0; this.hb = false;
     const wb = big ? 1.9 : 1.45, tw = big ? 1.0 : 0.92; this.wheels = [[-tw, -wb], [tw, -wb], [-tw, wb], [tw, wb]].map(([wx, wz]) => ({ lp: v3(wx, 0, wz), comp: 0, front: wz < 0, spin: 0 }));
     this.I = v3(this.mass * (1.7 * 1.7 + wb * wb * 5) / 12, this.mass * (4 + wb * wb * 5) / 12, this.mass * (4 + 1.7 * 1.7) / 12 * 1.5);
     this.half = v3(tw + 0.1, 0, wb + 0.75); this.g = new THREE.Group(); scene.add(this.g); this.build(big);
@@ -4007,29 +4051,31 @@ class Vehicle {
   }
   step(dt, input) {
     if (!(dt > 1e-5)) return;
-    const m = this.mass, on = !!input; this.steer = lerp(this.steer, on ? input.s * lerp(0.52, 0.1, clamp(this.vel.length() / 24, 0, 1)) : 0, Math.min(1, dt * 7)); this.thr = on ? input.t : 0; this.hb = on ? input.hb : true;
+    const m = this.mass, K = this.K, on = !!input; this.steer = lerp(this.steer, on ? input.s * lerp(K.steerHi, K.steerLo, clamp(this.vel.length() / K.steerV, 0, 1)) : 0, Math.min(1, dt * K.steerRate)); this.thr = on ? input.t : 0; this.hb = on ? input.hb : true;
     const sub = 4, h = Math.min(dt, 0.04) / sub, R = TM, right = v3(), up = v3(), fw = v3(), A = v3(), n = v3(), vA = v3(), F = v3(), tq = v3(), wf = v3(), side = v3(), rel = v3();
     for (let s = 0; s < sub; s++) {
       R.makeRotationFromQuaternion(this.quat); R.extractBasis(right, up, fw); fw.negate(); F.set(0, -m * 9.81, 0); tq.set(0, 0, 0); let grounded = 0;
       const fwdSpeed = this.vel.dot(fw);
       for (const w of this.wheels) {
-        A.copy(w.lp).applyQuaternion(this.quat).add(this.pos); const gh = heightAt(A.x, A.z) + roughAt(A.x, A.z), d = A.y - gh, len = 0.72; w.pc = w.comp; w.comp = 0;
+        A.copy(w.lp).applyQuaternion(this.quat).add(this.pos); const gh = heightAt(A.x, A.z) + roughAt(A.x, A.z), d = A.y - gh, len = K.len; w.pc = w.comp; w.comp = 0;
         if (d < len && up.y > 0.15) {
           grounded++; normalAt(A.x, A.z, n); const comp = Math.min(len - d, 0.6); w.comp = comp; rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel));
-          const Fn = Math.max(0, 54000 * (m / 1900) * comp - 5600 * (m / 1900) * vA.dot(n));
+          const Fn = Math.max(0, K.spring * (m / 1900) * comp - K.damp * (m / 1900) * vA.dot(n));
           wf.copy(fw); if (w.front) wf.applyAxisAngle(up, this.steer); wf.addScaledVector(n, -wf.dot(n)).normalize(); side.crossVectors(wf, n).normalize();
-          const vl = vA.dot(wf), vs = vA.dot(side), mu = 1.05 * Fn; let fl = 0;
+          const vl = vA.dot(wf), vs = vA.dot(side), mu = K.mu * (w.muL || 1) * Fn, muS = K.mu * (w.muS || 1) * Fn; let fl = 0;
           if (this.hb && !w.front) fl = clamp(-vl * m * 0.25 / h * 0.2, -mu, mu);
-          else { if (this.thr * fwdSpeed >= -0.5 || Math.abs(fwdSpeed) < 2) fl = this.thr * (this.thr > 0 ? 3100 : 2000) * (m / 1900) * clamp(1.15 - Math.abs(fwdSpeed) / 30, 0, 1); else fl = clamp(-Math.sign(vl) * 6500 * (m / 1900), -mu, mu); fl -= vl * 55; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.08, -mu * 0.5, mu * 0.5); }
-          let fs = clamp(-vs * m * 0.25 / h * 0.32, -mu, mu); const mag = Math.hypot(fl, fs); if (mag > mu && mag > 0) { fl *= mu / mag; fs *= mu / mag; }
-          T2.copy(n).multiplyScalar(Fn).addScaledVector(wf, fl).addScaledVector(side, fs); F.add(T2); rel.addScaledVector(up, -d * 0.45); tq.add(T1.crossVectors(rel, T2)); w.spin += vl * h / 0.42;
+          else if (w.drive === false) { fl = -vl * K.roll * 0.4; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.02, -mu * 0.2, mu * 0.2); } /* skis: they glide, they do not drive or brake */
+          else { if (this.thr * fwdSpeed >= -0.5 || Math.abs(fwdSpeed) < 2) fl = this.thr * (this.thr > 0 ? K.fwdF : K.revF) * (m / 1900) * clamp(1.15 - Math.abs(fwdSpeed) / K.vTop, 0, 1); else fl = clamp(-Math.sign(vl) * K.brake * (m / 1900), -mu, mu); fl -= vl * K.roll; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.08, -mu * 0.5, mu * 0.5); }
+          let fs = clamp(-vs * m * 0.25 / h * K.side, -muS, muS); const mag = Math.hypot(fl / mu, fs / muS); if (mag > 1) { fl /= mag; fs /= mag; }
+          T2.copy(n).multiplyScalar(Fn).addScaledVector(wf, fl).addScaledVector(side, fs); F.add(T2); rel.addScaledVector(up, -d * 0.45); tq.add(T1.crossVectors(rel, T2)); w.spin += vl * h / K.wheelR;
         }
       }
       // body corner contacts keep it from sinking / allow rollover recovery
-      for (let i = 0; i < 8; i++) { A.set((i & 1 ? 1 : -1) * this.half.x, i & 2 ? 1.6 : 0.15, (i & 4 ? 1 : -1) * this.half.z).applyQuaternion(this.quat).add(this.pos); const pen = heightAt(A.x, A.z) - A.y; if (pen > 0) { rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel)); T2.set(0, Math.max(0, pen * 90000 - vA.y * 9000), 0); T2.x = -vA.x * 2500; T2.z = -vA.z * 2500; F.add(T2); tq.add(T1.crossVectors(rel, T2)); } }
-      F.addScaledVector(this.vel, -(this.vel.length() * 1.0 + 25));
+      for (let i = 0; i < 8; i++) { A.set((i & 1 ? 1 : -1) * this.half.x, i & 2 ? K.bodyH : 0.15, (i & 4 ? 1 : -1) * this.half.z).applyQuaternion(this.quat).add(this.pos); const pen = heightAt(A.x, A.z) - A.y; if (pen > 0) { rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel)); T2.set(0, Math.max(0, pen * 90000 - vA.y * 9000), 0); T2.x = -vA.x * 2500; T2.z = -vA.z * 2500; F.add(T2); tq.add(T1.crossVectors(rel, T2)); } }
+      if (K.upright && grounded >= 2) tq.addScaledVector(fw, right.y * K.upright * m * 9.81); /* the rider shifts his weight against the lean */
+      F.addScaledVector(this.vel, -(this.vel.length() * K.drag + K.drag0));
       this.vel.addScaledVector(F, h / m); TQ.copy(this.quat).invert(); T1.copy(tq).applyQuaternion(TQ); T1.set(T1.x / this.I.x, T1.y / this.I.y, T1.z / this.I.z).applyQuaternion(this.quat); this.angVel.addScaledVector(T1, h); this.angVel.multiplyScalar(Math.exp(-(grounded ? 1.6 : 0.3) * h)); if (grounded >= 3) { const rr = this.angVel.dot(fw); this.angVel.addScaledVector(fw, -rr * Math.min(1, 6 * h)); }
-      if (this.vel.length() > 45) this.vel.setLength(45); if (this.angVel.length() > 6) this.angVel.setLength(6);
+      if (this.vel.length() > K.vMax) this.vel.setLength(K.vMax); if (this.angVel.length() > 6) this.angVel.setLength(6);
       this.pos.addScaledVector(this.vel, h); const wl = this.angVel.length(); if (wl > 1e-5) { TQ.setFromAxisAngle(T1.copy(this.angVel).multiplyScalar(1 / wl), wl * h); this.quat.premultiply(TQ).normalize(); }
     }
     this.pos.x = clamp(this.pos.x, -EDGE, EDGE); this.pos.z = clamp(this.pos.z, -EDGE, EDGE); const gh2 = heightAt(this.pos.x, this.pos.z); if (this.pos.y < gh2 + 0.2) { this.pos.y = gh2 + 0.2; if (this.vel.y < 0) this.vel.y = 0; }
@@ -4037,7 +4083,7 @@ class Vehicle {
     if (this.jolt > 0.09 && sp > 5 && G.t - (this.joltT || 0) > 0.25) { this.joltT = G.t; const k = Math.min(1, this.jolt * 4) * (P.veh === this ? 1 : 0.4 / (1 + this.pos.distanceTo(P.pos) / 20)); sfxNoise(0.09, 140, 0.5 * k, 'lowpass', 0, 0.8, 60); sfxNoise(0.05, 900, 0.12 * k, 'bandpass', 0.01, 1.5); if (P.veh === this) P.shake = Math.min(1.2, P.shake + 0.12 * k); }
     // rocks, trunks and walls: three contact circles along the body, so the nose stops at the obstacle instead of the middle of the truck
     T3.set(0, 0, -1).applyQuaternion(this.quat).setY(0).normalize(); let hit = null, hitAt = 0;
-    for (const off of [-this.half.z + 0.5, 0, this.half.z - 0.5]) { T4.copy(this.pos).addScaledVector(T3, -off); const h = collideCircle(T4, 0.95, this.pos.y - 0.4, this.pos.y + 1.6); if (h) { hit = h; hitAt = off; break; } }
+    for (const off of [-this.half.z + 0.5, 0, this.half.z - 0.5]) { T4.copy(this.pos).addScaledVector(T3, -off); const h = collideCircle(T4, K.hitR, this.pos.y - 0.4, this.pos.y + K.bodyH); if (h) { hit = h; hitAt = off; break; } }
     if (hit) { if (hit.ref && !hit.ref.dead && sp > 3.5) { breakStructure(hit.ref, T1.copy(this.vel).multiplyScalar(0.6).setY(3)); this.vel.multiplyScalar(0.8); }
       else { const along = this.vel.dot(T3); this.pos.addScaledVector(T3, hitAt > 0 ? 0.12 : hitAt < 0 ? -0.12 : 0); this.vel.addScaledVector(T3, -along * 1.3); this.vel.multiplyScalar(0.55); this.angVel.y += (hitAt > 0 ? 1 : -1) * Math.sign(this.steer || 1) * 0.3;
         if (sp > 4) { const k = clamp(sp / 20, 0.2, 1.2); this.takeDamage(k * 0.22); if (P.veh === this) { P.shake += 0.5 * k; sfxNoise(0.25, 420, 0.6 * k, 'lowpass', 0, 0.7, 120); sfxNoise(0.12, 2600, 0.25 * k, 'bandpass', 0.02, 2); if (k > 0.5) sfxNoise(0.2, 5000, 0.2 * k, 'highpass', 0.05); } else if (this.pos.distanceTo(P.pos) < 80) sfxNoise(0.25, 420, 0.3 * k / (1 + this.pos.distanceTo(P.pos) / 30), 'lowpass'); } } }
@@ -4045,7 +4091,7 @@ class Vehicle {
     if (sp > 4) for (const c of chars) { if (c.state !== 'alive' || c.hidden) continue; const d = Math.hypot(c.pos.x - this.pos.x, c.pos.z - this.pos.z); if (d < 1.9 && Math.abs(c.pos.y - this.pos.y) < 2.5) { if (c.team === 'alien') damageChar(c, sp * 9, T1.copy(this.vel).normalize(), P.veh === this ? 'player' : 'team'); else { rightOf(yawTo(this.vel.x, this.vel.z), T1); const sd = Math.sign((c.pos.x - this.pos.x) * T1.x + (c.pos.z - this.pos.z) * T1.z) || 1; c.pos.x += T1.x * sd * 0.4; c.pos.z += T1.z * sd * 0.4; } } }
     // visuals
     this.g.position.copy(this.pos); this.g.quaternion.copy(this.quat);
-    this.wheels.forEach((w, i) => { const wm = this.wm[i]; wm.position.set(w.lp.x, w.lp.y - (0.72 - 0.42) + Math.min(w.comp, 0.35), w.lp.z); wm.rotation.set(-w.spin, w.front ? this.steer : 0, 0, 'YXZ'); });
+    if (this.wm) this.wheels.forEach((w, i) => { const wm = this.wm[i]; wm.position.set(w.lp.x, w.lp.y - (0.72 - 0.42) + Math.min(w.comp, 0.35), w.lp.z); wm.rotation.set(-w.spin, w.front ? this.steer : 0, 0, 'YXZ'); });
     if (this.swheel) this.swheel.rotation.z = this.steer * 3; const lit = P.veh === this ? sstep(0.2, 0.5, env.night) : 0;
     if (P.veh === this && LP.lampOwner !== this) { LP.lampOwner = this; LP.lamps.forEach((l, i) => { const a = this.lampAt[i]; this.g.add(l, l.target); l.position.set(a[0], a[1], a[2]); l.target.position.set(a[3], a[4], a[5]); l.intensity = 0; }); }
     if (LP.lampOwner === this) { const k = Math.min(1, dt * 6); const ex = (G.settings.preset === 'low' ? 0.7 : 1) / Math.max(1, G.expoK || 1); LP.lamps[0].intensity = lerp(LP.lamps[0].intensity, lit * 110 * ex, k); LP.lamps[1].intensity = lerp(LP.lamps[1].intensity, lit * 260 * ex, k); } // inverse-square falloff, scaled against the night exposure, so nothing close to the nose burns out // dipped beam plus a narrow long-range bar: no blown-out patch in front of the hood
@@ -4053,6 +4099,7 @@ class Vehicle {
     if (this.clusterC && (P.veh === this || this.pos.distanceTo(P.pos) < 12) && (G.t * 6 | 0) !== this.clT) { this.clT = G.t * 6 | 0; this.drawCluster(); } if (this.smoke) { T4.set(0.1, 0.7, -this.half.z + 0.9).applyQuaternion(this.quat); this.smoke.pos.copy(this.pos).add(T4); }
     if (this.arr) { this.arr.rotation.y += dt * 0.6; const ch = clamp(1 - down.pulseCool / 18, 0, 1); for (const t of this.arr.children) t.material.emissiveIntensity = 0.3 + ch * 2.2 + (down.pulseCool > 17 ? 20 : 0); }
     const dustN = sp > 5 && this.wheels.some(w => w.comp > 0) ? sp * dt * 1.6 : 0; if (Math.random() < dustN) { T4.copy(this.pos).addScaledVector(this.vel, -0.12); T4.y = gh2 + 0.3; fxDust(T4, 1, 0.8, 1.5, 2.8, undefined, 0.3, 4); }
+    if (this.post) this.post(dt, sp, gh2);
   }
 }
 function enterVehicle(v) { P.veh = v; v.enterT = G.t; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
@@ -4060,7 +4107,7 @@ function exitVehicle() { const v = P.veh; if (!v) return; if (G.driverFig) G.dri
 function driveCamera(dt) {
   // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
   // mouse and drifts back behind the truck when left alone; it never goes under the ground
-  const v = P.veh, ta = touchAxis(), big = v.type === 'pulse', back = big ? 9.5 : 7.2, high = big ? 4.2 : 3.0; P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.05;
+  const v = P.veh, ta = touchAxis(), big = v.type === 'pulse', back = v.camBack || (big ? 9.5 : 7.2), high = v.camHigh || (big ? 4.2 : 3.0); P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.05;
   T2.set(0, 0, -1).applyQuaternion(v.quat); const hy = yawTo(T2.x, T2.z); if (P.camYaw === undefined || P.camVeh !== v) { P.camYaw = hy; P.camVeh = v; camera.position.copy(v.pos).add(T1.set(Math.sin(hy) * back, high, Math.cos(hy) * back)); }
   let dy = hy - P.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.camYaw += dy * (1 - Math.exp(-dt * 3.2));
   if (Math.abs(mouse.dx) < 0.5) P.vyaw = lerp(P.vyaw, 0, Math.min(1, dt * 1.2 * clamp(v.vel.length() / 3, 0, 1))); P.vyaw = clamp(P.vyaw, -2.6, 2.6); P.pitch = clamp(P.pitch, -0.5, 0.45);
@@ -4163,7 +4210,7 @@ function brushContact(v, sp, gh) {
 // the player's own figure at the wheel, seen from the chase camera: seated, hands on the wheel, head turning with the steering
 function seatDriver(v, dt) {
   let d = G.driverFig; if (!d || d.state === 'gone' || !chars.includes(d)) { d = G.driverFig = new Char('soldier', v.pos.x, v.pos.z, { role: 'a3', name: 'SIX', pose: 'sit', static: true, driving: true }); if (d.gun) { d.gun.visible = false; d.gun = null; } }
-  const big = v.type === 'pulse'; T1.set(v.seat.x, big ? 0.52 : 0.32, v.seat.z + 0.14).applyQuaternion(v.quat); d.pos.copy(v.pos).add(T1); T2.set(0, 0, -1).applyQuaternion(v.quat); d.yaw = yawTo(T2.x, T2.z) + v.steer * 0.25; d.hidden = false; d.state = 'alive'; d.hp = 100; d.pose = 'sit'; d.speedNow = 0; d.steer = v.steer; updateChar(d, dt);
+  const big = v.type === 'pulse'; T1.set(v.seat.x, v.seatY ?? (big ? 0.52 : 0.32), v.seat.z + 0.14).applyQuaternion(v.quat); d.pos.copy(v.pos).add(T1); T2.set(0, 0, -1).applyQuaternion(v.quat); d.yaw = yawTo(T2.x, T2.z) + v.steer * 0.25; d.hidden = false; d.state = 'alive'; d.hp = 100; d.pose = 'sit'; d.straddle = v.footY || 0; d.speedNow = 0; d.steer = v.steer; updateChar(d, dt);
 }
 
 // ===== the downed craft up close: its footprint on the ground, hull surface detail, damage, and the crash scar it ploughed =====
@@ -4425,6 +4472,91 @@ function crashScar(c, w) {
 }
 // a slab of turned earth: a rough, lumpy plate, thicker in the middle and broken at the edges
 function slabGeo() { const geo = new THREE.BoxGeometry(1, 0.3, 0.8, 5, 1, 4), pa = geo.attributes.position; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), e = Math.max(Math.abs(x) / 0.5, Math.abs(z) / 0.4), h = hash2(Math.round(x * 40), Math.round(z * 40)); pa.setXYZ(i, x * (0.85 + 0.3 * h), y * (1.3 - 0.9 * e * e) + (y > 0 ? 0.06 * h : 0), z * (0.8 + 0.35 * hash2(Math.round(z * 31), 7))); } return mergeVertices(geo.deleteAttribute('uv').deleteAttribute('normal')).toNonIndexed(); }
+
+// ===== snowmobiles: two orange DOE sleds parked at the FOB on the Antarctic map only =====
+// Same rigid-body solver as the 4x4s (Vehicle.step in 05_craft.js) with four contacts: two steered skis at the nose that glide
+// and never drive, and two points under the studded track that carry the drive and the brake. Light, quick, a lot of grip from
+// the track, skis that carve; the rider leans against the turn (upright) so it stays planted, and the body leans in visually.
+const SLED_MAPS = ['antarctic'];
+// where the two sleds park, as [dx, dz, yaw] from the FOB, beside the 4x4 line
+const SLED_PARK = [[19, 21, 2.6], [22.5, 18.5, 2.6]];
+const SLED_MASS = 420;
+// handling (see VEH_K in 05_craft.js for what each one does)
+const SLED_K = { len: 0.6, spring: 46000, damp: 5000, mu: 1.0, side: 0.4, fwdF: 6200, revF: 2400, vTop: 40, brake: 6000, roll: 12, drag: 0.25, drag0: 6, vMax: 40, steerHi: 0.62, steerLo: 0.15, steerV: 26, steerRate: 9, bodyH: 1.15, hitR: 0.62, wheelR: 0.2, upright: 0.55 };
+// contact layout: skis at x=±SKI_X, z=SKI_Z (forward is -z); track contacts at x=±TRK_X, z=TRK_Z; ground sits about SLED_G below the body origin
+const SKI_X = 0.52, SKI_Z = -1.05, TRK_X = 0.22, TRK_Z = 0.7, SLED_G = -0.53;
+class Sled extends Vehicle {
+  constructor(x, z, yaw) {
+    super('sled', x, z, yaw); this.mass = SLED_MASS; this.K = SLED_K; const m = this.mass;
+    // skis grip sideways (they carve) but not along their length; the track grips hard both ways, a little less sideways
+    this.wheels = [[-SKI_X, SKI_Z, 1], [SKI_X, SKI_Z, 1], [-TRK_X, TRK_Z, 0], [TRK_X, TRK_Z, 0]].map(([wx, wz, ski]) => ({ lp: v3(wx, 0, wz), comp: 0, front: !!ski, spin: 0, drive: !ski, muL: ski ? 0.15 : 1.4, muS: ski ? 1.4 : 0.85 }));
+    this.I = v3(m * (0.9 * 0.9 + 3.2 * 3.2) / 12, m * (1.2 * 1.2 + 3.2 * 3.2) / 12, m * (1.2 * 1.2 + 0.9 * 0.9) / 12 * 1.5);
+    this.half = v3(0.62, 0, 1.65); this.seatY = -0.4; this.footY = 0.2; this.camBack = 5.4; this.camHigh = 2.3; this.lean = 0; this.trackRun = 0; this.yawRate = 0;
+  }
+  build() {
+    const g = this.g, G0 = SLED_G, paint = mat(0xd2541f, { roughness: 0.45, metalness: 0.15 }), black = mat(0x141516, { roughness: 0.7 }), dark = mat(0x0c0d0e, { roughness: 0.9 }), steel = mat(0x6a6e72, { roughness: 0.35, metalness: 0.8 }), seatM = mat(0x18191b, { roughness: 0.95 });
+    const body = this.body = new THREE.Group(); body.position.y = G0; g.add(body); // leans into the turn about a pivot on the ground
+    const B = (w, h, d, m, x, y, z, r = 0.04, par = body) => { const me = new THREE.Mesh(RB(w, h, d, r), m); me.position.set(x, y - (par === body ? G0 : 0), z); me.castShadow = me.receiveShadow = true; par.add(me); return me; };
+    const tube = (x0, y0, z0, x1, y1, z1, rad = 0.02, m = black, par = body) => { const a = v3(x0, y0, z0), b = v3(x1, y1, z1), me = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, a.distanceTo(b), 8), m); me.position.copy(a).lerp(b, 0.5); if (par === body) me.position.y -= G0; me.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize()); me.castShadow = true; par.add(me); return me; };
+    // track: a rubber belt with moulded lugs (scrolling texture) round three bogie wheels, under a tunnel
+    { const c = document.createElement('canvas'); c.width = 64; c.height = 256; const x = c.getContext('2d'); x.fillStyle = '#141414'; x.fillRect(0, 0, 64, 256); for (let i = 0; i < 16; i++) { x.fillStyle = '#2b2b2b'; x.fillRect(0, i * 16, 64, 7); x.fillStyle = '#3a3a3a'; x.fillRect(6, i * 16 + 1, 52, 2); x.fillStyle = '#9a9ea2'; x.fillRect(14, i * 16 + 3, 4, 3); x.fillRect(46, i * 16 + 3, 4, 3); }
+      const tx = this.trackTex = new THREE.CanvasTexture(c); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.repeat.set(1, 3); tx.colorSpace = THREE.SRGBColorSpace;
+      const belt = new THREE.Mesh(RB(0.46, 0.32, 1.95, 0.14), new THREE.MeshStandardMaterial({ map: tx, roughness: 0.95 })); belt.position.set(0, G0 + 0.17, 0.55); belt.castShadow = true; g.add(belt);
+      for (const s of [-1, 1]) for (const z of [-0.2, 0.5, 1.2]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 14).rotateZ(Math.PI / 2), steel); wh.position.set(s * 0.25, G0 + 0.13, z); g.add(wh); }
+      this.belt = belt; }
+    B(0.58, 0.06, 1.95, paint, 0, G0 + 0.4, 0.58, 0.02);                                                              // tunnel top
+    for (const s of [-1, 1]) { B(0.04, 0.22, 1.95, paint, s * 0.29, G0 + 0.3, 0.58, 0.015); B(0.24, 0.025, 1.15, black, s * 0.41, G0 + 0.3, 0.45, 0.01); B(0.03, 0.06, 1.15, steel, s * 0.53, G0 + 0.32, 0.45, 0.01); } // tunnel sides, running boards, board edges
+    // cowl: belly pan, nose and hood, sloping up to the windshield
+    B(0.98, 0.3, 1.35, paint, 0, G0 + 0.38, -0.95, 0.12); { const n = B(0.82, 0.24, 0.6, paint, 0, G0 + 0.42, -1.62, 0.1); n.rotation.x = -0.32; }
+    { const h = B(0.84, 0.1, 1.2, paint, 0, G0 + 0.6, -0.95, 0.05); h.rotation.x = -0.19; } B(0.92, 0.08, 0.5, black, 0, G0 + 0.27, -1.0, 0.03); // hood, bumper skirt
+    for (const s of [-1, 1]) { const vent = B(0.02, 0.1, 0.3, dark, s * 0.495, G0 + 0.42, -1.3, 0.01); vent.rotation.y = s * 0.05; }
+    { const dec = doeDecal(); for (const s of [-1, 1]) { const d = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.144), dec); d.position.set(s * 0.496, 0.4, -0.66); d.rotation.y = s * Math.PI / 2; body.add(d); } }
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 16).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xfff2d0, emissiveIntensity: 0 })); hl.position.set(0, 0.48, -1.88); hl.rotation.x = -0.3; body.add(hl); this.hl = [hl];
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.02), new THREE.MeshStandardMaterial({ color: 0x300808, emissive: 0xff2010, emissiveIntensity: 0.4 })); tl.position.set(0, 0.43, 1.56); body.add(tl); this.tail = tl;
+    // windshield, smoked
+    const glass = new THREE.MeshPhysicalMaterial({ color: 0x40505a, transparent: true, opacity: 0.35, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false }), ws = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.32), glass); ws.position.set(0, 0.9, -0.5); ws.rotation.x = -0.55; body.add(ws); this.ws = ws;
+    // seat, rear rack and grab bar, snow flap
+    B(0.42, 0.16, 1.15, seatM, 0, G0 + 0.52, 0.52, 0.07); B(0.4, 0.02, 1.0, mat(0x262729, { roughness: 1 }), 0, G0 + 0.6, 0.52, 0.01);
+    tube(-0.24, G0 + 0.5, 1.2, -0.24, G0 + 0.62, 1.48, 0.016, black); tube(0.24, G0 + 0.5, 1.2, 0.24, G0 + 0.62, 1.48, 0.016, black); tube(-0.24, G0 + 0.62, 1.48, 0.24, G0 + 0.62, 1.48, 0.016, black);
+    B(0.5, 0.3, 0.015, dark, 0, G0 + 0.2, 1.58, 0.005);
+    // handlebar on a riser: turns with the skis
+    tube(0, G0 + 0.66, -0.44, 0, G0 + 1.0, -0.2, 0.025, black); const bar = new THREE.Group(); bar.position.set(0, 1.02, -0.19); body.add(bar); this.bar = bar;
+    { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.74, 8).rotateZ(Math.PI / 2), steel); bar.add(t); for (const s of [-1, 1]) { const gr = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 8).rotateZ(Math.PI / 2), dark); gr.position.x = s * 0.33; bar.add(gr); const hg = new THREE.Mesh(RB(0.1, 0.06, 0.12, 0.02), black); hg.position.set(s * 0.33, 0, -0.07); bar.add(hg); } }
+    // skis on spindles: each ski is its own group so it can steer and ride its suspension
+    this.skis = [-1, 1].map(s => { const sg = new THREE.Group(); g.add(sg); const ski = new THREE.Mesh(RB(0.13, 0.035, 1.05, 0.015), dark); ski.position.set(0, 0, 0.05); sg.add(ski); const tip = new THREE.Mesh(RB(0.13, 0.035, 0.3, 0.015), dark); tip.position.set(0, 0.09, -0.56); tip.rotation.x = 0.6; sg.add(tip); const keel = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 0.8), steel); keel.position.set(0, -0.025, 0.05); sg.add(keel); const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.34, 8), black); sp.position.set(0, 0.19, 0); sg.add(sp); for (const m of [ski, tip]) m.castShadow = true; return sg; });
+    for (const s of [-1, 1]) { tube(s * 0.46, G0 + 0.3, -0.9, s * 0.38, G0 + 0.34, -1.25, 0.018, black); tube(s * 0.46, G0 + 0.3, -1.2, s * 0.38, G0 + 0.36, -0.85, 0.018, black); } // A-arms
+    tube(0.27, G0 + 0.48, -0.28, 0.27, G0 + 1.25, -0.2, 0.006, steel);                                                    // whip flag mast
+    { const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.14), mat(0xff6a10, { side: THREE.DoubleSide, emissive: 0x401000 })); fl.position.set(0.27 + 0.11, 1.2, -0.2); body.add(fl); this.flag = fl; }
+    this.seat = v3(0, 0.6, 0.12);
+    // headlamp from the shared pool, mounted in the nose when driven
+    this.lampAt = [[0, 0.0, -2.0, 0, -0.9, -24], [0, 0.15, -2.0, 0, -0.4, -60]];
+    // damage: a crack on the windshield, then scuffs on the nose, a dead lamp, smoke
+    const ck = document.createElement('canvas'); ck.width = 512; ck.height = 256; this.crackC = ck; this.crackT = new THREE.CanvasTexture(ck);
+    const crack = new THREE.Mesh(ws.geometry, new THREE.MeshBasicMaterial({ map: this.crackT, transparent: true, depthWrite: false, side: THREE.DoubleSide })); crack.position.copy(ws.position); crack.rotation.copy(ws.rotation); crack.position.z -= 0.004; crack.visible = false; body.add(crack); this.crack = crack;
+    this.scuffs = [B(0.5, 0.1, 0.03, dark, 0.1, G0 + 0.36, -1.9, 0.01), B(0.3, 0.012, 0.3, dark, -0.2, G0 + 0.74, -0.85, 0.004), B(0.22, 0.14, 0.03, dark, -0.3, G0 + 0.3, -1.72, 0.01)]; for (const m of this.scuffs) m.visible = false;
+    this.wm = null; this.swheel = null; this.dmg = 0; this.dmgLevel = 0;
+  }
+  // per-frame extras after the shared solver: skis follow steering and suspension, the track turns, the body leans, snow flies
+  post(dt, sp, gh) {
+    TM.makeRotationFromQuaternion(this.quat); TM.extractBasis(T1, T2, T3); T3.negate(); const fwdS = this.vel.dot(T3), yr = this.angVel.dot(T2); this.yawRate = lerp(this.yawRate, yr, Math.min(1, dt * 8));
+    this.skis.forEach((sg, i) => { const w = this.wheels[i]; sg.position.set(w.lp.x, -this.K.len + Math.min(w.comp, 0.35) + 0.02, w.lp.z); sg.rotation.set(0, this.steer, 0); });
+    this.bar.rotation.y = this.steer * 1.4; const tr = this.wheels[2].comp > 0 || this.wheels[3].comp > 0;
+    // the track runs at the speed the drive asks for: it spins up under throttle even before the sled moves
+    const slip = tr ? 0 : 1, beltV = fwdS + (this.thr > 0 ? this.thr * (3 + slip * 6) * clamp(1 - Math.abs(fwdS) / 30, 0.15, 1) : 0); this.trackRun = (this.trackRun + beltV * dt / 0.75) % 1; this.trackTex.offset.y = this.trackRun;
+    const lean = clamp(this.yawRate * sp * 0.035, -0.2, 0.2); this.lean = lerp(this.lean, lean, Math.min(1, dt * 5)); this.body.rotation.z = this.lean;
+    this.tail.material.emissiveIntensity = this.thr < -0.1 && fwdS > 0.5 ? 2.5 : 0.5; if (this.flag) this.flag.rotation.y = 0.4 * Math.sin(G.t * 9 + sp) + clamp(sp / 20, 0, 1) * 0.9;
+    // snow: a rooster tail off the track under power, a curl off the outside ski in a turn
+    if (!tr || sp < 1.5 && this.thr <= 0) return; const near = P.veh === this || this.pos.distanceTo(P.pos) < 120; if (!near) return; const k = clamp(Math.abs(this.thr) * 0.6 + sp / 25, 0, 1.4);
+    if (Math.random() < k * dt * 40) { T4.set(rand(-0.2, 0.2), SLED_G + 0.1, 1.55).applyQuaternion(this.quat).add(this.pos); const up = 1.5 + k * 3, back = 2 + Math.abs(this.thr) * 4; PS.emit(T4.x, T4.y, T4.z, this.vel.x * 0.5 + T3.x * -back + rand(-0.6, 0.6), up * rand(0.6, 1.2), this.vel.z * 0.5 + T3.z * -back + rand(-0.6, 0.6), rand(0.6, 1.3), 0.12, 0.7 + k * 0.5, 0.92, 0.95, 1, 0.55, 0.9, 6); }
+    if (Math.abs(this.yawRate) > 0.25 && sp > 6 && Math.random() < dt * 30) { const s = this.yawRate > 0 ? 1 : -1; T4.set(s * SKI_X, SLED_G + 0.05, SKI_Z).applyQuaternion(this.quat).add(this.pos); PS.emit(T4.x, T4.y, T4.z, T1.x * s * 3 + this.vel.x * 0.3, rand(1, 2.5), T1.z * s * 3 + this.vel.z * 0.3, rand(0.5, 1), 0.1, 0.6, 0.92, 0.95, 1, 0.5, 0.9, 6); }
+  }
+}
+// snowmobiles take part only on maps that have snow; elsewhere they are hidden and left out of G.vehicles
+function placeSleds() {
+  if (!G.sleds) return; const on = SLED_MAPS.includes(G.mapId), F = LM.fob; G.vehicles = G.vehicles.filter(v => !(v instanceof Sled));
+  G.sleds.forEach((v, i) => { v.g.visible = on; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); if (!on) { v.pos.set(0, -400, 0); return; } const [dx, dz, yaw] = SLED_PARK[i]; v.pos.set(F.x + dx, heightAt(F.x + dx, F.z + dz) + 0.5, F.z + dz); v.quat.setFromAxisAngle(UP, yaw); G.vehicles.push(v);
+    if (v.dmg) { v.dmg = 0; v.dmgLevel = 0; v.crack.visible = false; for (const m of v.scuffs) m.visible = false; for (const h of v.hl) h.userData.dead = false; if (v.smoke) { v.smoke.dead = true; v.smoke = null; } } });
+}
 
 // ===== main menu: view from the mezzanine inside the Skywatch command center, South Pole Station =====
 const M3 = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(50, 1, 0.1, 200), built: false, mx: 0, my: 0, tex: [], ops: [], ray: new THREE.Raycaster(), ptr: new THREE.Vector2(), leds: null, holo: null, hover: null };
@@ -5130,7 +5262,7 @@ function finishMission() {
   $('debrief').querySelectorAll('button').forEach(b => b.onclick = () => { $('debrief').style.display = 'none'; if (!b.dataset.sp) { exitToTitle(); return; } respawn(true); startMission(b.dataset.sp); grabLock(); });
 }
 function respawn(full) { const F = LM.fob; if (P.veh) exitVehicle(); bunkerSpawn(!full); P.vel.set(0, 0, 0); P.hp = 100; P.dead = false; P.stamina = 100; P.frag = P.flash = 3; camera.rotation.z = 0; postU.uFade.value = 0; for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = Math.max(W.res, W.mag * 4); } if (full) { for (const c of G.team) { if (c.state !== 'alive') { c.hp = 100; c.state = 'alive'; } c.riding = null; c.hidden = false; if (!c.static) c.pos.set(F.x + rand(-6, 6), heightAt(F.x, F.z), F.z + rand(8, 14)); } placeVehicles(); } else radio('lead', 'Six is back on his feet. Medic patched you at the FOB — get back out there.'); }
-function placeVehicles() { const F = LM.fob; [[14, 10, 2.6], [26, -4, 2.2], [8, 16, 2.6]].forEach(([dx, dz, yaw], i) => { const v = G.vehicles[i]; v.pos.set(F.x + dx, heightAt(F.x + dx, F.z + dz) + 0.66, F.z + dz); v.quat.setFromAxisAngle(UP, yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); if (v.dmg) { v.dmg = 0; v.dmgLevel = 0; v.crack.visible = false; for (const m of v.scuffs) m.visible = false; for (const h of v.hl) h.userData.dead = false; if (v.smoke) { v.smoke.dead = true; v.smoke = null; } } }); }
+function placeVehicles() { const F = LM.fob; [[14, 10, 2.6], [26, -4, 2.2], [8, 16, 2.6]].forEach(([dx, dz, yaw], i) => { const v = G.vehicles[i]; v.pos.set(F.x + dx, heightAt(F.x + dx, F.z + dz) + 0.66, F.z + dz); v.quat.setFromAxisAngle(UP, yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); if (v.dmg) { v.dmg = 0; v.dmgLevel = 0; v.crack.visible = false; for (const m of v.scuffs) m.visible = false; for (const h of v.hl) h.userData.dead = false; if (v.smoke) { v.smoke.dead = true; v.smoke = null; } } }); placeSleds(); }
 function onEnterVehicle(v) { radio('lead', pick(['Mount up. Bravo, on the truck.', 'Everybody in. Go, go, go.', 'Rolling. Bravo, mount our truck and stay on Six.'])); }
 function onExitVehicle(v) { }
 // ---------- psionics ----------
@@ -5270,7 +5402,7 @@ function radDial(k, dir, d) {
 function findInteract() {
   if (P.veh) return { text: 'Exit vehicle', fn: exitVehicle };
   const cp = camera.position, dir = camera.getWorldDirection(T1).clone(); let best = null, bs = 0.5; const consider = (pos, reach, text, fn) => { const to = T2.subVectors(pos, cp), d = to.length(); if (d > reach) return; const s = to.dot(dir) / d + (1 - d / reach) * 0.3; if (s > bs) { bs = s; best = { text, fn }; } };
-  for (const v of G.vehicles) { const up = T3.set(0, 1, 0).applyQuaternion(v.quat).y; consider(T4.copy(v.pos).setY(v.pos.y + 0.8), 4.2, up < 0.3 ? 'Flip vehicle' : (v.type === 'pulse' ? 'Drive pulse-array truck' : 'Drive 4x4'), up < 0.3 ? () => { v.quat.setFromAxisAngle(UP, 0); v.pos.y = heightAt(v.pos.x, v.pos.z) + 1.4; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); } : () => enterVehicle(v)); }
+  for (const v of G.vehicles) { const up = T3.set(0, 1, 0).applyQuaternion(v.quat).y; consider(T4.copy(v.pos).setY(v.pos.y + 0.8), 4.2, up < 0.3 ? 'Flip vehicle' : (v.type === 'pulse' ? 'Drive pulse-array truck' : v.type === 'sled' ? 'Ride snowmobile' : 'Drive 4x4'), up < 0.3 ? () => { v.quat.setFromAxisAngle(UP, 0); v.pos.y = heightAt(v.pos.x, v.pos.z) + 1.4; v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); } : () => enterVehicle(v)); }
   if (BK.on && BK.door && !BK.door.open) consider(BK.door.pos, 2.7, 'Open blast door', openBunkerDoor);
   const w = G.wreck;
   if (w) { if (!w.hatch && !w.charge) { const h = w.hatchP, gap = Math.max(0, ...wreckFoot(w).map(f => f.r + 0.38 - Math.hypot(h.x - f.x, h.z - f.z))), up = Math.max(0, h.y - heightAt(h.x, h.z) - 1.6); consider(h, Math.max(3.4, Math.hypot(gap, up) + 1.5), 'Place breaching charge', () => placeCharge(w)); } // the hull keeps you R*0.8 out: reach far enough to touch a hatch set back or high on the skin
@@ -5468,7 +5600,7 @@ function updateHUD(dt) {
   // slow text updates
   $('hpfill').style.width = P.hp + '%'; $('stfill').style.width = P.stamina + '%'; $('vitals').style.opacity = P.hp < 99 || P.stamina < 96 || G.t - lastAct < 3 ? 1 : 0.25;
   $('stance').textContent = P.veh ? `${Math.round(P.veh.vel.length() * 3.6)} KM/H` : ['STANDING', 'CROUCHED', 'PRONE'][P.stance];
-  $('wname').textContent = P.veh ? (P.veh.type === 'pulse' ? 'PULSE-ARRAY TRUCK' : 'LTV 4x4') : W.name; $('ammo').textContent = P.veh ? '' : W.mag ? (P.reload > 0 ? 'RELOADING' : `${W.ammo} / ${W.res}`) : W.id === 'emitter' ? 'CHARGE ∞' : W.id === 'rad' ? 'µSv/h' : ''; $('nades').textContent = `FRAG ${P.frag} · FLASH ${P.flash}${P.nv ? ' · NVG' : ''}${P.light ? ' · LIGHT' : ''}`;
+  $('wname').textContent = P.veh ? (P.veh.type === 'pulse' ? 'PULSE-ARRAY TRUCK' : P.veh.type === 'sled' ? 'SNOWMOBILE' : 'LTV 4x4') : W.name; $('ammo').textContent = P.veh ? '' : W.mag ? (P.reload > 0 ? 'RELOADING' : `${W.ammo} / ${W.res}`) : W.id === 'emitter' ? 'CHARGE ∞' : W.id === 'rad' ? 'µSv/h' : ''; $('nades').textContent = `FRAG ${P.frag} · FLASH ${P.flash}${P.nv ? ' · NVG' : ''}${P.light ? ' · LIGHT' : ''}`;
   $('wsel').classList.toggle('veh', !!P.veh);
   document.querySelectorAll('#slots span').forEach((s, i) => s.classList.toggle('sel', i === P.w));
   $('rvfill').style.width = (1 - psi.cool / 12) * 100 + '%'; $('rv').classList.toggle('rdy', psi.cool <= 0); $('snfill').style.width = (1 - psi.senseCool / 25) * 100 + '%'; $('sn').classList.toggle('rdy', psi.senseCool <= 0 && !!G.wreck);
@@ -5588,7 +5720,7 @@ function buildMapWorld(id) {
 }
 function buildWorld(id) {
   buildMapWorld(id); PS = new Particles(G.touch ? 1800 : 4500, false); PA = new Particles(G.touch ? 1200 : 3000, true); buildSand(); buildPlayerRig(); buildShells(); initBlood();
-  G.vehicles = [new Vehicle('ltv', 0, 0, 0), new Vehicle('pulse', 0, 0, 0), new Vehicle('ltv', 0, 0, 0)]; G.vehicles[2].team = true; placeVehicles(); buildTeam();
+  G.vehicles = [new Vehicle('ltv', 0, 0, 0), new Vehicle('pulse', 0, 0, 0), new Vehicle('ltv', 0, 0, 0)]; G.vehicles[2].team = true; G.sleds = [new Sled(0, 0, 0), new Sled(0, 0, 0)]; placeVehicles(); buildTeam();
   const F = LM.fob; P.yaw = yawTo(LM.lake.x - F.x, LM.lake.z - F.z); bunkerSpawn(false);
   applySettings(false); resize();
   // pre-warm shaders: instantiate each species once so first sight never hitches
@@ -5678,7 +5810,7 @@ $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
 addEventListener('error', e => { G.errN = (G.errN || 0) + 1; if (G.errN <= 3) console.error('runtime error', e.message); });
 addEventListener('unhandledrejection', e => { e.preventDefault(); if ((G.rejN = (G.rejN || 0) + 1) <= 3) console.warn('async failure', e.reason); });
-window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND };
+window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, placeVehicles, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND };
 
 </script>
 </body>
