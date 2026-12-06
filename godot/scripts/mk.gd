@@ -33,9 +33,9 @@ static func fabric(col: Color, rough: float = 0.95) -> StandardMaterial3D:
 	m.roughness = rough
 	m.normal_enabled = true
 	m.normal_texture = tex("res://textures/fabric_n.png")
-	m.normal_scale = 0.6
+	m.normal_scale = 0.15
 	m.uv1_triplanar = true
-	m.uv1_scale = Vector3(1.5, 1.5, 1.5)
+	m.uv1_scale = Vector3(0.6, 0.6, 0.6)
 	_mats[k] = m
 	return m
 
@@ -61,7 +61,7 @@ static func rock(col: Color) -> StandardMaterial3D:
 	if _mats.has(k): return _mats[k]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
-	m.albedo_texture = tex("res://textures/rock_pack.png")
+	m.albedo_texture = tex("res://textures/rock_a.png")
 	m.roughness = 0.88
 	m.normal_enabled = true
 	m.normal_texture = tex("res://textures/rock_n.png")

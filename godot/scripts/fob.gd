@@ -99,12 +99,21 @@ func build() -> void:
 
 func _tent(p: Vector3, yaw: float, col: Color) -> void:
 	var n := Node3D.new(); add_child(n); n.position = p; n.rotation.y = yaw
-	var fab := Mk.fabric(col)
+	var fab := Mk.fabric(col.darkened(0.2))
+	var roof := Mk.fabric(col.darkened(0.32))
+	var dark := Mk.mat(col.darkened(0.75), 0.95)
 	var w := 5.6; var d := 9.0; var wall := 1.6; var ridge := 3.2
 	Mk.box(n, Vector3(w, wall, d), fab, Vector3(0, wall / 2, 0))
 	var pr := PrismMesh.new(); pr.size = Vector3(w + 0.4, ridge - wall, d + 0.2)
-	Mk.inst(n, pr, fab, Vector3(0, wall + (ridge - wall) / 2, 0))
-	Mk.box(n, Vector3(1.4, 1.9, 0.05), Mk.mat(col.darkened(0.6), 0.9), Vector3(0, 0.95, -d / 2 - 0.02))  # door flap shadow
+	Mk.inst(n, pr, roof, Vector3(0, wall + (ridge - wall) / 2, 0))
+	for k in 4: Mk.box(n, Vector3(w + 0.45, 0.05, 0.08), dark, Vector3(0, wall + 0.02, -d / 2 + 0.6 + k * (d - 1.2) / 3.0))  # sleeve seams
+	Mk.box(n, Vector3(1.4, 1.9, 0.05), dark, Vector3(0, 0.95, -d / 2 - 0.02))  # door
+	Mk.box(n, Vector3(1.6, 0.12, 0.08), roof, Vector3(0, 1.95, -d / 2 - 0.05))   # rolled flap
+	for sd in [-1, 1]:
+		for k in 3:
+			Mk.box(n, Vector3(0.04, 0.5, 0.9), dark, Vector3(sd * (w / 2 + 0.01), 1.1, -d / 2 + 1.8 + k * 2.6))   # windows
+			Mk.box(n, Vector3(0.08, 0.1, 1.0), roof, Vector3(sd * (w / 2 + 0.04), 1.4, -d / 2 + 1.8 + k * 2.6))
+	Mk.cyl(n, 0.07, 0.07, 1.2, Mk.metal(Color(0.2, 0.2, 0.2), 0.6, 0.6), Vector3(1.0, ridge - 0.1, 2.5), Vector3.ZERO, 8)   # stove pipe
 	var rope := Mk.mat(Color(0.25, 0.22, 0.18), 0.9)
 	for s in [-1, 1]:
 		for k in 4:
@@ -114,7 +123,8 @@ func _tent(p: Vector3, yaw: float, col: Color) -> void:
 
 func _dish(p: Vector3) -> void:
 	var n := Node3D.new(); add_child(n); n.position = p; n.rotation.y = face + 2.4
-	var wm := Mk.metal(Color(0.85, 0.85, 0.82), 0.35, 0.2)
+	var wm := Mk.metal(Color(0.85, 0.85, 0.82), 0.35, 0.2).duplicate()
+	wm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var steel := Mk.metal(Color(0.25, 0.25, 0.25), 0.5, 0.8)
 	for k in 3:
 		var a := TAU * k / 3

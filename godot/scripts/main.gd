@@ -194,12 +194,14 @@ func _process(dt: float) -> void:
 	if G.phase == "menu" and menu_cam and world:
 		menu_t += dt
 		var fob = world.get_meta("menu_fob")
-		var a := menu_t * 0.03 + 2.5
-		var c: Vector3 = fob.center
-		var p := c + Vector3(cos(a) * 70, 0, sin(a) * 70)
-		p.y = Core.height_at(p.x, p.z) + 14
+		var a := menu_t * 0.025 + 3.6
+		var c: Vector3 = fob.center - fob.fwd * 22.0
+		c.y = Core.height_at(c.x, c.z)
+		var p := c + Vector3(cos(a) * 62, 0, sin(a) * 62)
+		p.y = Core.height_at(p.x, p.z) + 11
 		menu_cam.global_position = p
-		menu_cam.look_at(c + Vector3(0, 4, 0) + fob.fwd * 30, Vector3.UP)
+		var side := (c - p).cross(Vector3.UP).normalized()
+		menu_cam.look_at(c + Vector3(0, 3, 0) + side * 22.0, Vector3.UP)
 		world.update_time(dt)
 		world.update_grass(p)
 		fob.tick(dt, world.is_night())

@@ -83,8 +83,8 @@ func _build_env() -> void:
 	sun.directional_shadow_split_2 = 0.18
 	sun.directional_shadow_split_3 = 0.45
 	sun.shadow_blur = 1.2
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.2
+	sun.shadow_bias = 0.1
+	sun.shadow_normal_bias = 2.5
 	sun.light_angular_distance = 0.6
 	add_child(sun)
 	moon = DirectionalLight3D.new()
@@ -96,8 +96,9 @@ func _build_env() -> void:
 
 ## Sun position from the time of day (same idea as the JS: low sun late afternoon, night after ~19:30).
 func sun_dir_for(t: float) -> Vector3:
-	var a := (t - 6.0) / 24.0 * TAU            # 0 at sunrise
-	var el := sin(a) * 0.95                    # elevation proxy
+	# day 06:00-18:90 (sunset ~18:54); the night half runs the other 11.1 h
+	var a := (t - 6.0) / 12.9 * PI if t >= 6.0 and t <= 18.9 else PI + fposmod(t - 18.9, 24.0) / 11.1 * PI
+	var el := sin(a) * 0.62                    # elevation proxy (low sun all afternoon)
 	var az := a * 0.5 + 2.2                    # sweeps across the southern/western sky
 	return Vector3(cos(az) * cos(asin(clampf(el, -1, 1))), el, sin(az) * cos(asin(clampf(el, -1, 1)))).normalized()
 
@@ -116,8 +117,8 @@ func update_time(dt: float) -> void:
 	sun.light_energy = 2.4 * Core.sstep(-0.04, 0.12, sd.y)
 	sun.visible = sun.light_energy > 0.01
 	moon.look_at_from_position(Vector3.ZERO, -md, Vector3.UP)
-	moon.light_energy = 0.12 * (1.0 - day)
-	env.ambient_light_energy = lerpf(0.25, 1.0, day)
+	moon.light_energy = 0.22 * (1.0 - day)
+	env.ambient_light_energy = lerpf(0.55, 1.0, day)
 	var hz: Array = Core.MAP.haze
 	var fogc := Color(hz[0], hz[1], hz[2])
 	fogc = fogc.lerp(Color(1.0, 0.6, 0.38), warm * 0.45 * day)
@@ -142,6 +143,7 @@ func _build_terrain() -> void:
 	terrain_mat.set_shader_parameter("ripple", 1.0 if Core.map_id in ["desert", "antarctic"] else 0.2)
 	terrain_mat.set_shader_parameter("ice", 1.0 if Core.map_id in ["antarctic", "tundra"] else 0.0)
 	terrain_mat.set_shader_parameter("wet", 1.0 if Core.map_id == "jungle" else 0.0)
+	terrain_mat.set_shader_parameter("litter", 1.0 if Core.map_id == "jungle" else (0.35 if Core.map_id == "tundra" else 0.0))
 	terrain_mat.set_shader_parameter("snow_cover", 0.6 if Core.map_id == "tundra" else 0.0)
 	for cz in CHN:
 		for cx in CHN:
@@ -300,6 +302,30 @@ func _blob_mesh(seed: int, n: int, spread: Vector3, r: Vector2, lift: float) -> 
 	st.generate_normals()
 	return st.commit()
 
+## Shrub: crossed leafy cards in a dome, a couple tilted outward.
+func _shrub_mesh(seed: int, k: float) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 5
+	for c in n:
+		var a := c * PI / n + rng.randf() * 0.3
+		var w := rng.randf_range(1.1, 1.5) * k
+		var h := rng.randf_range(0.8, 1.1) * k
+		var tilt := rng.randf_range(-0.25, 0.25)
+		var dx := Vector3(cos(a), 0, sin(a)) * w * 0.5
+		var up := Vector3(sin(a) * tilt, 1, -cos(a) * tilt).normalized() * h
+		var p := [-dx, dx, dx + up, -dx + up]
+		var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+		var nrm := Vector3(-sin(a), 0.6, cos(a)).normalized()
+		for q in [0, 1, 2, 0, 2, 3]:
+			st.set_color(Color.WHITE)
+			st.set_normal(nrm)
+			st.set_uv(uv[q])
+			st.add_vertex(p[q])
+	return st.commit()
+
 func _grass_card_mesh(w: float, h: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -322,13 +348,21 @@ func _tree_mesh(kind: String, seed: int) -> ArrayMesh:
 	rng.seed = seed
 	var leaf: Material
 	if kind == "jungle":
-		var h := rng.randf_range(14, 24)
-		Mk.cyl(root, 0.22, 0.45, h, bark, Vector3(0, h / 2, 0), Vector3.ZERO, 8)
-		leaf = _foliage_mat(false, Color(0.13, 0.25, 0.08), Color(0.2, 0.32, 0.1), 0.02)
-		var can := MeshInstance3D.new()
-		can.mesh = _blob_mesh(seed, 7, Vector3(4.5, 2.5, 4.5), Vector2(2.2, 3.6), h - 2.0)
-		can.material_override = leaf
-		root.add_child(can)
+		var h := rng.randf_range(16, 28)
+		bark = Mk.mat(Color(0.16, 0.13, 0.1), 0.95)
+		Mk.cyl(root, 0.25, 0.55, h, bark, Vector3(0, h / 2, 0), Vector3.ZERO, 8)
+		for r in 3:  # buttress roots
+			var a := TAU * r / 3 + rng.randf()
+			Mk.box(root, Vector3(0.12, 1.6, 1.1), bark, Vector3(cos(a) * 0.45, 0.7, sin(a) * 0.45), Vector3(0, -a, 0))
+		leaf = _foliage_mat(false, Color(0.09, 0.2, 0.05), Color(0.17, 0.29, 0.07), 0.02)
+		for tier in 3:
+			var can := MeshInstance3D.new()
+			var sc := 1.0 - tier * 0.25
+			can.mesh = _blob_mesh(seed * 7 + tier, 6, Vector3(5.5, 1.6, 5.5) * sc, Vector2(2.0, 3.4) * sc, h - 4.0 + tier * 3.0)
+			can.material_override = leaf
+			root.add_child(can)
+			if tier < 2:
+				Mk.cyl(root, 0.06, 0.12, 4.5, bark, Vector3(rng.randf_range(-2, 2), h - 5.0 + tier * 3.0, rng.randf_range(-2, 2)), Vector3(rng.randf_range(-0.9, 0.9), 0, rng.randf_range(-0.9, 0.9)), 5)
 	else:  # tundra larch: trunk + stacked cones
 		var h := rng.randf_range(8, 15)
 		Mk.cyl(root, 0.08, 0.25, h, bark, Vector3(0, h / 2, 0), Vector3.ZERO, 7)
@@ -351,15 +385,17 @@ func _build_vegetation() -> void:
 	if veg == "desert" or veg == "tundra" or veg == "jungle":
 		# shrubs
 		var sh_mat: ShaderMaterial
-		if veg == "desert": sh_mat = _foliage_mat(false, Color(0.42, 0.42, 0.3), Color(0.5, 0.46, 0.32), 0.04)
-		elif veg == "tundra": sh_mat = _foliage_mat(false, Color(0.33, 0.3, 0.2), Color(0.42, 0.33, 0.22), 0.04)
-		else: sh_mat = _foliage_mat(false, Color(0.12, 0.24, 0.07), Color(0.18, 0.3, 0.09), 0.05)
+		if veg == "desert": sh_mat = _foliage_mat(false, Color(0.5, 0.52, 0.36), Color(0.58, 0.56, 0.4), 0.06)
+		elif veg == "tundra": sh_mat = _foliage_mat(false, Color(0.42, 0.36, 0.24), Color(0.5, 0.4, 0.26), 0.06)
+		else: sh_mat = _foliage_mat(false, Color(0.2, 0.36, 0.1), Color(0.28, 0.42, 0.12), 0.06)
 		var shrubs := []
+		sh_mat.set_shader_parameter("card", load("res://textures/shrub_card.png"))
+		sh_mat.set_shader_parameter("use_card", true)
 		for s in 3:
-			var m := _blob_mesh(50 + s, 6, Vector3(0.7, 0.3, 0.7), Vector2(0.35, 0.6), 0.25)
+			var m := _shrub_mesh(50 + s, 2.4 if veg == "jungle" else 1.0)
 			m.surface_set_material(0, sh_mat)
 			shrubs.append(m)
-		var per: int = {"desert": 900, "tundra": 500, "jungle": 1400}[veg]
+		var per: int = {"desert": 900, "tundra": 500, "jungle": 2600}[veg]
 		for gz in G:
 			for gx in G:
 				var lists := [[], [], []]
@@ -377,7 +413,7 @@ func _build_vegetation() -> void:
 	if veg == "jungle" or veg == "tundra":
 		var trees := []
 		for s in 3: trees.append(_tree_mesh(veg, 900 + s))
-		var per_t := 900 if veg == "jungle" else 260
+		var per_t := 1500 if veg == "jungle" else 260
 		for gz in G:
 			for gx in G:
 				var lists := [[], [], []]

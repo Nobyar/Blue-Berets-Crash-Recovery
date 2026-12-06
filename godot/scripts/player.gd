@@ -76,6 +76,7 @@ func _ready() -> void:
 	cam.current = true
 	G.cam = cam
 	vm_root = Node3D.new()
+	vm_root.scale = Vector3.ONE * 0.74
 	cam.add_child(vm_root)
 	for wd in WEAPONS:
 		var m := Viewmodel.build(wd.id)
@@ -84,6 +85,9 @@ func _ready() -> void:
 		vms.append(m)
 		ammo.append(wd.get("mag", 0))
 		reserve.append(wd.get("res", 0))
+	var fill := OmniLight3D.new()   # a soft key light on the weapon only (layer 2), so the gun reads at dusk and at night
+	fill.light_cull_mask = 2; fill.omni_range = 1.4; fill.light_energy = 0.55; fill.light_color = Color(1.0, 0.95, 0.9)
+	cam.add_child(fill); fill.position = Vector3(0.35, 0.25, 0.1)
 	flash_light = SpotLight3D.new()
 	flash_light.spot_range = 60; flash_light.spot_angle = 22; flash_light.light_energy = 3.0; flash_light.visible = false
 	flash_light.light_color = Color(1.0, 0.95, 0.85); flash_light.shadow_enabled = true
@@ -111,7 +115,7 @@ func _ready() -> void:
 	beam_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.7)
 	beam_mat.emission_enabled = true; beam_mat.emission = Color(0.5, 0.85, 1.0); beam_mat.emission_energy_multiplier = 8.0
 	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var bc := CylinderMesh.new(); bc.top_radius = 0.05; bc.bottom_radius = 0.05; bc.height = 1.0; bc.radial_segments = 6; bc.rings = 1
+	var bc := CylinderMesh.new(); bc.top_radius = 0.06; bc.bottom_radius = 0.012; bc.height = 1.0; bc.radial_segments = 6; bc.rings = 1
 	beam = Mk.inst(G.root3d, bc, beam_mat)
 	beam.visible = false
 	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -314,8 +318,8 @@ func _place_cam(dt: float, roll: float) -> void:
 	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
 	# viewmodel sway / bob / ADS / swap
 	var vm: Node3D = vms[w]
-	var hipp := Vector3(0.17, -0.2, -0.42)
-	var adsp := Vector3(0.0, -0.07, -0.3) if wd.id == "carbine" else (Vector3(0.0, -0.07, -0.22) if wd.id == "dmr" else Vector3(0.0, -0.1, -0.36))
+	var hipp := Vector3(0.16, -0.17, -0.34)
+	var adsp := Vector3(0.0, -0.074, -0.24) if wd.id == "carbine" else (Vector3(0.0, -0.074, -0.17) if wd.id == "dmr" else Vector3(0.0, -0.075, -0.3))
 	if wd.id == "knife": adsp = hipp
 	var p := hipp.lerp(adsp, ads)
 	p.y += sin(bob * PI * 2.0) * 0.008 * minf(1.0, spd / 4.0) - swap_t * 0.5 - land * 0.04
@@ -483,9 +487,9 @@ func _dew(dt: float) -> void:
 	beam.visible = true
 	beam.global_position = (o + e) * 0.5
 	beam.look_at(e, Vector3.UP if absf((e - o).normalized().y) < 0.99 else Vector3.RIGHT)
-	beam.rotate_object_local(Vector3.RIGHT, PI / 2)
+	beam.rotate_object_local(Vector3.RIGHT, -PI / 2)
 	var wob := randf_range(0.7, 1.3)
-	beam.scale = Vector3(wob * (1.0 + L / 900.0), L, wob * (1.0 + L / 900.0))
+	beam.scale = Vector3(wob * (1.0 + L / 150.0), L, wob * (1.0 + L / 150.0))
 	beam_mat.albedo_color.a = randf_range(0.35, 0.8)
 	beam_light.visible = true
 	beam_light.global_position = o + (e - o).normalized() * 2.0

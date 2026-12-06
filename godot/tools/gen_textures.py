@@ -79,3 +79,30 @@ for b in range(22):
         g[yy_, xi, 0:3] = np.array([shade * (0.6 + 0.4 * t)] * 3)
 save(g, 'grass_card.png', 'RGBA')
 print('ok')
+# greyscale rock albedo (tinted per use by the material colour)
+ra = 0.55 + 0.45 * (rock - rock.mean()) / (rock.std() * 3 + 1e-6) * 0.5 - cracks * 0.25
+save(np.stack([ra, ra, ra], -1), 'rock_a.png')
+print('rock_a ok')
+# shrub card: a dome of small leaves and twigs with alpha (sagebrush / scrub)
+S = 256
+sh = np.zeros((S, S, 4))
+r = np.random.default_rng(21)
+yy, xx = np.mgrid[0:S, 0:S]
+for k in range(1400):
+    # leaves inside a dome silhouette
+    a = r.uniform(0, np.pi); rad = np.sqrt(r.uniform(0, 1))
+    cx = S / 2 + np.cos(a) * rad * S * 0.47; cy = S - np.sin(a) * rad * S * 0.9
+    if cy > S - 4: continue
+    lr = r.uniform(2.0, 4.5); shade = r.uniform(0.55, 1.0) * (0.75 + 0.25 * (1 - cy / S))
+    x0, x1 = int(max(cx - lr - 1, 0)), int(min(cx + lr + 2, S)); y0, y1 = int(max(cy - lr - 1, 0)), int(min(cy + lr + 2, S))
+    sub = ((xx[y0:y1, x0:x1] - cx) ** 2 / (lr * lr) + (yy[y0:y1, x0:x1] - cy) ** 2 / (lr * lr * 0.45)) < 1
+    sh[y0:y1, x0:x1, 0:3][sub] = shade
+    sh[y0:y1, x0:x1, 3][sub] = 1
+for k in range(40):  # twigs
+    x = S / 2 + r.uniform(-20, 20); y = S - 1.0; ang = r.uniform(-1.2, 1.2) - np.pi / 2
+    for st in range(int(r.uniform(60, 200))):
+        x += np.cos(ang) * 0.8; y += np.sin(ang) * 0.8; ang += r.uniform(-0.08, 0.08)
+        if 0 <= int(x) < S and 0 <= int(y) < S:
+            sh[int(y), int(x), 0:3] = 0.3; sh[int(y), int(x), 3] = 1
+save(sh, 'shrub_card.png', 'RGBA')
+print('shrub ok')

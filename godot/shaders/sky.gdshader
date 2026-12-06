@@ -19,11 +19,12 @@ vec3 atmosphere(vec3 d, vec3 s) {
 	float sh = s.y;
 	float day = smoothstep(-0.16, 0.2, sh);
 	float dusk = smoothstep(-0.2, 0.02, sh) * (1.0 - smoothstep(0.05, 0.42, sh));
-	vec3 zen = mix(vec3(0.004, 0.007, 0.018), mix(vec3(0.16, 0.22, 0.42), vec3(0.09, 0.24, 0.58), smoothstep(0.05, 0.4, sh)), day);
+	vec3 zen = mix(vec3(0.004, 0.007, 0.018), mix(vec3(0.07, 0.14, 0.34), vec3(0.06, 0.2, 0.55), smoothstep(0.05, 0.4, sh)), day);
 	vec3 hor_day = mix(vec3(0.62, 0.74, 0.88), haze * 1.25, 0.35);
 	vec3 hor = mix(vec3(0.02, 0.028, 0.045), hor_day, day);
 	float az = max(dot(normalize(d.xz + 1e-4), normalize(s.xz + 1e-4)), 0.0);
-	hor = mix(hor, vec3(1.0, 0.42, 0.16) * (0.4 + 0.9 * az), dusk * (0.35 + 0.65 * az));
+	hor = mix(hor, vec3(1.0, 0.45, 0.18) * (0.5 + 0.8 * az), dusk * pow(az, 3.0) * 0.9);
+	hor = mix(hor, vec3(0.55, 0.62, 0.78), dusk * (1.0 - pow(az, 3.0)) * 0.35);
 	float y = max(d.y, 0.0);
 	vec3 col = mix(hor, zen, pow(y, 0.42));
 	col = mix(col, hor * 0.95, exp(-y * 28.0) * 0.6);
@@ -74,13 +75,19 @@ void sky() {
 	}
 	// cloud deck
 	if (d.y > 0.0) {
-		vec2 cp = d.xz / (d.y + 0.12) * 0.09 + vec2(time_s * 0.0009, time_s * 0.0004);
-		float cn = fbmc(cp);
-		float dens = smoothstep(1.0 - cloud_cov * 0.9 - 0.18, 1.0 - cloud_cov * 0.9 + 0.22, cn + 0.15);
-		dens *= smoothstep(0.0, 0.12, d.y);
-		float lit = clamp(0.55 + (fbmc(cp + s.xz * 0.02) - cn) * 3.0, 0.0, 1.2);
-		vec3 sun_c = mix(vec3(1.0, 0.55, 0.3), vec3(1.0, 0.97, 0.92), smoothstep(0.0, 0.4, s.y));
-		vec3 cl = mix(atmosphere(vec3(d.x, 0.02, d.z), s) * 0.7, sun_c * (0.8 + 0.6 * pow(max(cs, 0.0), 6.0)), lit * day);
+		vec2 cp = d.xz / (d.y + 0.1) * 0.06 + vec2(time_s * 0.0009, time_s * 0.0004);
+		vec2 wp = cp + (vec2(texture(pack, cp * 0.5).g, texture(pack, cp * 0.5 + 0.37).g) - 0.5) * 0.25;
+		cp = wp;
+		float big = texture(pack, cp * 0.23).g;
+		float cn = fbmc(cp) * 0.75 + big * 0.5;
+		float cut = 0.8 - cloud_cov * 0.45;
+		float dens = smoothstep(cut - 0.05, cut + 0.2, cn);
+		dens *= smoothstep(0.0, 0.1, d.y);
+		float thick = smoothstep(cut, cut + 0.45, cn);
+		float lit = clamp(0.75 + (fbmc(cp + s.xz * 0.015) * 0.75 + big * 0.5 - cn) * 4.0, 0.0, 1.3);
+		vec3 sun_c = mix(vec3(1.0, 0.6, 0.38), vec3(1.0, 0.98, 0.95), smoothstep(0.0, 0.4, s.y));
+		vec3 shade_c = mix(atmosphere(vec3(d.x, 0.05, d.z), s) * 0.85, vec3(0.45, 0.47, 0.52) * day, 0.4);
+		vec3 cl = mix(shade_c, sun_c * (1.05 + 0.9 * pow(max(cs, 0.0), 5.0)), lit * day * (1.0 - thick * 0.45));
 		cl = mix(cl, vec3(0.015, 0.018, 0.028), night * 0.9);
 		col = mix(col, cl, dens * 0.92);
 	}

@@ -61,8 +61,9 @@ func _txt(s: String, pos: Vector2, size: int, col: Color, align := HORIZONTAL_AL
 func _draw() -> void:
 	var p = G.player
 	if p == null or G.phase == "menu": return
-	var W := size.x
-	var H := size.y
+	var vs := get_viewport_rect().size
+	var W := vs.x
+	var H := vs.y
 	# compass
 	var cy := 28.0
 	var cw := minf(640.0, W * 0.5)

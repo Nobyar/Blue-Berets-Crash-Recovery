@@ -13,6 +13,7 @@ uniform float ice = 0.0;      // blue-ice lake (Antarctic) / frozen lake (tundra
 uniform float wet = 0.0;      // jungle mud
 uniform float snow_cover = 0.0;
 uniform float strata = 1.0;
+uniform float litter = 0.0;   // leaf litter / moss patches over grass
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -33,14 +34,17 @@ void fragment() {
 	float slope = 1.0 - clamp(wnrm.y, 0.0, 1.0);
 	float near = 1.0 - smoothstep(30.0, 140.0, dist);
 
-	vec3 alb = base * (0.80 + 0.40 * p3.g) * (0.88 + 0.24 * p2.g);
-	alb *= mix(1.0, 0.9 + 0.2 * p1.r, near);
-	alb *= 1.0 - p1.b * smoothstep(0.35, 0.8, p2.r + p3.b * 0.5) * 0.14 * near * (bio == 2.0 ? 0.3 : 1.0);
+	vec3 alb = base * (0.84 + 0.32 * p3.g) * (0.92 + 0.16 * p2.g);
+	alb *= mix(1.0, 0.95 + 0.1 * p1.r, near);
+	alb *= 1.0 - p1.b * smoothstep(0.35, 0.8, p2.r + p3.b * 0.5) * 0.07 * near * (bio == 2.0 ? 0.3 : 1.0);
 	// sand ripples on dunes and open ground, mud/tyre-worn trails
 	float rip = (bio == 3.0 ? 1.0 : 0.35) * ripple;
-	alb *= 1.0 - (texture(pack, uv / 2.3 + vec2(p2.g * 0.6, 0.0)).a - 0.5) * 0.12 * rip * near;
+	alb *= 1.0 - (texture(pack, uv / 2.3 + vec2(p2.g * 0.6, 0.0)).a - 0.5) * 0.07 * rip * near;
 	if (bio == 6.0) { alb *= 0.92 + 0.16 * texture(pack, vec2(uv.x / 1.3, uv.y / 9.0)).r; }
 
+	// leaf litter and moss: break up flat grass with brown and dark-green patches
+	float lt = litter * smoothstep(0.35, 0.7, p2.g * 0.7 + p3.b * 0.5 + p1.g * 0.2) * (bio == 0.0 || bio == 3.0 ? 1.0 : 0.0);
+	alb = mix(alb, mix(vec3(0.16, 0.11, 0.06), vec3(0.06, 0.12, 0.04), p1.g), lt * 0.75);
 	// triplanar rock on steep faces and in canyons
 	vec3 bl = pow(abs(wnrm), vec3(4.0)); bl /= (bl.x + bl.y + bl.z);
 	vec3 rx = texture(rpack, wpos.zy / 11.0).rgb, ry = texture(rpack, wpos.xz / 11.0).rgb, rz = texture(rpack, wpos.xy / 11.0).rgb;
@@ -62,7 +66,7 @@ void fragment() {
 	vec3 rn = rnx * bl.x + rny * bl.y + rnz * bl.z;
 	vec3 nm = normalize(mix(vec3(n1.xy * 0.45 + n2.xy * 0.5 * near, 1.0), vec3(rn.xy * 1.2, 1.0), rk));
 	NORMAL_MAP = nm * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = mix(0.6, 1.4, rk) * mix(0.35, 1.0, near);
+	NORMAL_MAP_DEPTH = mix(0.35, 1.4, rk) * mix(0.25, 0.8, near);
 
 	float rough = mix(0.92, 0.75, rk);
 	float spec = 0.4;
