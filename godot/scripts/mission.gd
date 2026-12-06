@@ -23,6 +23,7 @@ const WRECK_HOLD := 33.0
 
 var world: Node3D
 var fob: Node3D
+var killcam: Node
 var player: Node3D
 var craft: Node3D
 var trucks: Array = []
@@ -77,7 +78,9 @@ func start(w: Node3D, sp: String) -> void:
 	world = w
 	G.mission = self
 	G.species = sp
-	G.stats = {"species": sp, "start": G.t, "shots": 0, "hits": 0, "killed": 0, "captured": 0, "casualties": 0, "escaped": 0}
+	G.stats = {"species": sp, "start": G.t, "shots": 0, "hits": 0, "killed": 0, "captured": 0, "casualties": 0, "escaped": 0, "deaths": 0}
+	killcam = load("res://scripts/killcam.gd").new()
+	add_child(killcam)
 	fob = load("res://scripts/fob.gd").new()
 	world.add_child(fob)
 	fob.build()
@@ -505,7 +508,9 @@ func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
 	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
 	if a.beh == "playdead": a.hp = 0
-	if a.hp <= 0: _kill(a, dir, "shot")
+	if a.hp <= 0:
+		_kill(a, dir, "shot")
+		if _src == "player" and killcam: killcam.maybe(a, dir)
 
 func _kill(a: Char, dir: Vector3, _how: String) -> void:
 	a.fall_over(dir)
@@ -713,6 +718,8 @@ func on_exit_vehicle(_v: Node3D) -> void:
 	pass
 
 func on_player_dead() -> void:
+	G.stats.deaths = G.stats.get("deaths", 0) + 1
+	if killcam: killcam.finish()
 	G.radio("lead", "Six is down! Six is down!", {"pri": 3})
 
 func respawn() -> void:

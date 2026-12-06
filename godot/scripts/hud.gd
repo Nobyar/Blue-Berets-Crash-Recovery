@@ -228,4 +228,6 @@ func debrief() -> void:
 	var s := G.stats
 	var tm := int(G.t - s.start)
 	var sp: Dictionary = Core.SPECIES[s.species]
-	show_panel("[center][font_size=26][color=#46f59a]EXTRACTION COMPLETE[/color][/font_size]\n%s %s — recovered[/center]\n\nMission time\t\t%dm %ds\nRounds fired / hits\t%d / %d\nOccupants killed\t\t%d\nOccupants captured\t%d\nUnaccounted for\t\t%d\nTeam casualties\t\t%d\n\n[i]This sortie did not happen. You were never here.[/i]\n\n[center]Press Enter for the main menu[/center]" % [sp.name, sp.craft, tm / 60, tm % 60, s.shots, s.hits, s.killed, s.captured, s.escaped, s.casualties])
+	var rec := Profile.record("complete")
+	var note := Profile.debrief_note(rec) if not rec.is_empty() else ""
+	show_panel("[center][font_size=26][color=#46f59a]EXTRACTION COMPLETE[/color][/font_size]\n%s %s — recovered[/center]\n\nMission time\t\t%dm %ds\nRounds fired / hits\t%d / %d\nOccupants killed\t\t%d\nOccupants captured\t%d\nUnaccounted for\t\t%d\nTeam casualties\t\t%d\n\n[i]This sortie did not happen. You were never here.[/i]\n\n[color=#9fb0c0]%s[/color]\n\n[center]Press Enter for the main menu[/center]" % [sp.name, sp.craft, tm / 60, tm % 60, s.shots, s.hits, s.killed, s.captured, s.escaped, s.casualties, note])

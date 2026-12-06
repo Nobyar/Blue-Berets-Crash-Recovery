@@ -47,6 +47,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--shot": await _shot(args); return
 	if args.size() > 0 and args[0] == "--scene": await _scene(args); return
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
+	if args.size() > 0 and args[0] == "--record": _record_test(); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -141,11 +142,51 @@ func _build_menu() -> void:
 	var go := _btn(v, "DEPLOY", _brief_start)
 	go.custom_minimum_size = Vector2(0, 50)
 	go.add_theme_font_size_override("font_size", 20)
+	rec_btn = _btn(v, "", _record_open)
+	_record_badge()
 	var help := Label.new()
 	help.add_theme_font_size_override("font_size", 12)
 	help.add_theme_color_override("font_color", Color(0.7, 0.72, 0.75))
 	help.text = "WASD move · Shift sprint · Space jump · C/Z crouch/prone · Q/E lean\nLMB fire · RMB aim · R reload · 1-5 weapons (5 = DEW-7 emitter)\nF interact / drive · X psionic assets · N night vision · L light · Esc pause"
 	v.add_child(help)
+
+# ---------------------------------------------------------------- service record (Profile)
+var rec_btn: Button
+var rec_box: Control
+
+func _record_badge() -> void:
+	var u = Profile.user()
+	rec_btn.text = "SERVICE RECORD · " + (u.name if u != null else "guest")
+
+func _record_open() -> void:
+	if rec_box: rec_box.queue_free()
+	rec_box = PanelContainer.new()
+	rec_box.position = Vector2(480, 40)
+	rec_box.custom_minimum_size = Vector2(640, 0)
+	menu.add_child(rec_box)
+	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 6); rec_box.add_child(v)
+	var page := RichTextLabel.new()
+	page.bbcode_enabled = true; page.fit_content = true; page.custom_minimum_size = Vector2(620, 0)
+	page.add_theme_font_size_override("normal_font_size", 14)
+	page.text = Profile.page()
+	v.add_child(page)
+	var msg := Label.new(); msg.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
+	var u = Profile.user()
+	if u == null:
+		var h := HBoxContainer.new(); v.add_child(h)
+		var nm := LineEdit.new(); nm.placeholder_text = "Callsign"; nm.custom_minimum_size = Vector2(220, 0); h.add_child(nm)
+		var pin := LineEdit.new(); pin.placeholder_text = "PIN (optional)"; pin.secret = true; pin.custom_minimum_size = Vector2(150, 0); h.add_child(pin)
+		var act := func(create: bool):
+			var err := Profile.login(nm.text, pin.text, create)
+			if err != "": msg.text = err
+			else: _record_badge(); _record_open()
+		_btn(h, "Sign in", act.bind(false))
+		_btn(h, "Create", act.bind(true))
+	else:
+		var h2 := HBoxContainer.new(); v.add_child(h2)
+		_btn(h2, "Sign out", func(): Profile.logout(); _record_badge(); _record_open())
+	v.add_child(msg)
+	_btn(v, "Close", func(): rec_box.queue_free(); rec_box = null)
 
 func _brief_start() -> void:
 	menu.visible = false
@@ -209,7 +250,11 @@ func _process(dt: float) -> void:
 	if not playing or paused: return
 	G.t += dt
 	world.update_time(dt)
-	G.player.tick(dt)
+	var kc = G.mission.killcam
+	if kc and kc.active():
+		kc.tick(dt / maxf(Engine.time_scale, 0.01))
+	else:
+		G.player.tick(dt)
 	G.mission.tick(dt)
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -266,11 +311,43 @@ func _save(path: String) -> void:
 
 func _step(n: int, dt: float = 1.0 / 30.0) -> void:
 	for i in n:
-		G.t += dt
-		world.update_time(dt)
-		G.player.tick(dt)
-		G.mission.tick(dt)
+		var kc = G.mission.killcam
+		var sd := dt
+		if kc and kc.active():
+			kc.tick(dt); sd = dt * Engine.time_scale
+		else:
+			G.player.tick(dt)
+		G.t += sd
+		world.update_time(sd)
+		G.mission.tick(sd)
 		if i % 15 == 0: await get_tree().process_frame
+
+## Service record check: guest round, sign-up moves it, PIN rules, a second round, reload from disk. Uses a scratch file.
+func _record_test() -> void:
+	var real := Profile.PATH
+	Profile.path = "user://profiles_test.json"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Profile.path))
+	Profile.db = {}
+	var ok := true
+	G.stats = {"species": "grey", "start": 0.0, "shots": 40, "hits": 20, "killed": 3, "captured": 0, "casualties": 0, "escaped": 0, "deaths": 0}
+	G.t = 300.0
+	var r := Profile.record("complete")
+	print("guest round: ", Profile.debrief_note(r))
+	ok = ok and Profile.login("x", "", true) != "" and Profile.login("Raven", "12", true) != ""
+	ok = ok and Profile.login("Raven", "1234", true) == "" and Profile.rounds().size() == 1
+	Profile.logout()
+	ok = ok and Profile.login("raven", "9999", false) == "Wrong PIN" and Profile.login("raven", "1234", false) == ""
+	G.stats = {"species": "nordic", "start": 0.0, "shots": 10, "hits": 9, "killed": 0, "captured": 2, "casualties": 1, "escaped": 0, "deaths": 1}
+	G.t = 200.0
+	var r2 := Profile.record("complete")
+	print("second round: ", Profile.debrief_note(r2))
+	Profile.db = {}
+	ok = ok and Profile.user() != null and Profile.rounds().size() == 2
+	print(Profile.page())
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Profile.path))
+	Profile.path = real
+	print("RECORD ", "PASS" if ok else "FAIL")
+	get_tree().quit(0 if ok else 1)
 
 ## Scripted run for screenshots and a headless sanity check of the whole loop.
 func _scene(a: Array) -> void:
@@ -416,6 +493,22 @@ func _scene(a: Array) -> void:
 		P._throw("frag")
 		await _step(int(3.6 * 30))
 		print("frag: killed %d, player hp %.0f" % [G.stats.killed - k0, P.hp])
+	# kill cam: forced on for one kill by the player
+	var la2: Array = M.live_aliens().filter(func(x): return not x.hidden and not x.inside and x.beh != "plead")
+	if la2.size() > 0:
+		var kc = M.killcam
+		kc.chance = 1.0; kc.last_t = -99.0
+		var al2: Char = la2[0]
+		var kfrom: Vector3 = al2.pos + (P.pos - al2.pos).normalized() * 14.0
+		P.spawn_at(kfrom, Core.yaw_to(al2.pos.x - kfrom.x, al2.pos.z - kfrom.z))
+		P.hp = 100
+		M.damage_char(al2, 999, (al2.pos - kfrom).normalized(), "player")
+		print("killcam: on=%s time_scale=%.2f" % [kc.active(), Engine.time_scale])
+		await _step(24)
+		if kc.active(): await _save(out + "/08b_killcam.png")
+		await _step(80)
+		print("killcam: after on=%s time_scale=%.2f cam_back=%s" % [kc.active(), Engine.time_scale, P.cam.current])
+		kc.chance = 0.0
 	# clear the site: shoot each live occupant / restrain the pleading
 	k = 0
 	while M.live_aliens().size() > 0 and k < 900:
@@ -443,6 +536,15 @@ func _scene(a: Array) -> void:
 		await _step(5)
 		await _save(out + "/09_tech.png")
 		M.interact()
+		# a reptilian playing dead can get up when the player walks over to the tech: deal with it, then tag again
+		for tries in 4:
+			if G.phase != "recover": break
+			await _step(15)
+			for al in M.live_aliens(): M.damage_char(al, 999, Vector3.FORWARD, "test")
+			await _step(15)
+			P.spawn_at(ip + Vector3(2.5, 0, 0), Core.yaw_to(-2.5, 0))
+			M.interact()
+		print("tag: phase=%s" % G.phase)
 	print("t=%.1f phase=%s lz=%s" % [G.t, G.phase, M.lz])
 	if M.lz != Vector3.INF:
 		P.spawn_at(M.lz + Vector3(20, 0, 0), Core.yaw_to(-20, 0))
@@ -451,6 +553,9 @@ func _scene(a: Array) -> void:
 		P.spawn_at(M.lz, 0)
 		await _step(10)
 	print("t=%.1f phase=%s finished=%s" % [G.t, G.phase, M.finished])
+	if not M.finished:
+		for al in G.aliens: print("  alien %s beh=%s dead=%s hidden=%s inside=%s captured=%s" % [al.kind, al.beh, al.dead, al.hidden, al.inside, al.captured])
+		print("  item=%s phase=%s" % [M.item, G.phase])
 	print("SCENE DONE ", "PASS" if M.finished else "FAIL")
 	get_tree().quit()
 
