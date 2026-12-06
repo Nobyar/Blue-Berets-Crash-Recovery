@@ -42,7 +42,7 @@ function updateHUD(dt) {
   // slow text updates
   $('hpfill').style.width = P.hp + '%'; $('stfill').style.width = P.stamina + '%'; $('vitals').style.opacity = P.hp < 99 || P.stamina < 96 || G.t - lastAct < 3 ? 1 : 0.25;
   $('stance').textContent = P.veh ? `${Math.round(P.veh.vel.length() * 3.6)} KM/H` : ['STANDING', 'CROUCHED', 'PRONE'][P.stance];
-  $('wname').textContent = P.veh ? (P.veh.type === 'pulse' ? 'PULSE-ARRAY TRUCK' : 'LTV 4x4') : W.name; $('ammo').textContent = P.veh ? '' : W.mag ? (P.reload > 0 ? 'RELOADING' : `${W.ammo} / ${W.res}`) : W.id === 'emitter' ? 'CHARGE ∞' : W.id === 'rad' ? 'µSv/h' : ''; $('nades').textContent = `FRAG ${P.frag} · FLASH ${P.flash}${P.nv ? ' · NVG' : ''}${P.light ? ' · LIGHT' : ''}`;
+  $('wname').textContent = P.veh ? (P.veh.type === 'pulse' ? 'PULSE-ARRAY TRUCK' : P.veh.type === 'sled' ? 'SNOWMOBILE' : 'LTV 4x4') : W.name; $('ammo').textContent = P.veh ? '' : W.mag ? (P.reload > 0 ? 'RELOADING' : `${W.ammo} / ${W.res}`) : W.id === 'emitter' ? 'CHARGE ∞' : W.id === 'rad' ? 'µSv/h' : ''; $('nades').textContent = `FRAG ${P.frag} · FLASH ${P.flash}${P.nv ? ' · NVG' : ''}${P.light ? ' · LIGHT' : ''}`;
   $('wsel').classList.toggle('veh', !!P.veh);
   document.querySelectorAll('#slots span').forEach((s, i) => s.classList.toggle('sel', i === P.w));
   $('rvfill').style.width = (1 - psi.cool / 12) * 100 + '%'; $('rv').classList.toggle('rdy', psi.cool <= 0); $('snfill').style.width = (1 - psi.senseCool / 25) * 100 + '%'; $('sn').classList.toggle('rdy', psi.senseCool <= 0 && !!G.wreck);
@@ -162,7 +162,7 @@ function buildMapWorld(id) {
 }
 function buildWorld(id) {
   buildMapWorld(id); PS = new Particles(G.touch ? 1800 : 4500, false); PA = new Particles(G.touch ? 1200 : 3000, true); buildSand(); buildPlayerRig(); buildShells(); initBlood();
-  G.vehicles = [new Vehicle('ltv', 0, 0, 0), new Vehicle('pulse', 0, 0, 0), new Vehicle('ltv', 0, 0, 0)]; G.vehicles[2].team = true; placeVehicles(); buildTeam();
+  G.vehicles = [new Vehicle('ltv', 0, 0, 0), new Vehicle('pulse', 0, 0, 0), new Vehicle('ltv', 0, 0, 0)]; G.vehicles[2].team = true; G.sleds = [new Sled(0, 0, 0), new Sled(0, 0, 0)]; placeVehicles(); buildTeam();
   const F = LM.fob; P.yaw = yawTo(LM.lake.x - F.x, LM.lake.z - F.z); bunkerSpawn(false);
   applySettings(false); resize();
   // pre-warm shaders: instantiate each species once so first sight never hitches
@@ -252,4 +252,4 @@ $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
 addEventListener('error', e => { G.errN = (G.errN || 0) + 1; if (G.errN <= 3) console.error('runtime error', e.message); });
 addEventListener('unhandledrejection', e => { e.preventDefault(); if ((G.rejN = (G.rejN || 0) + 1) <= 3) console.warn('async failure', e.reason); });
-window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND };
+window.BB = { PAD, pollGamepad, PADS, SITES, getTrails: () => TRAILS, biomeAt, LM, AREA, distU, KC, maybeKillCam, endKillCam, Char, down, INTRO, GLOBE, endIntro, BK, bunkerSpawn, openBunkerDoor, placeCharge, PSI, CALL, doPing, hud, guide, enterVehicle, exitVehicle, placeVehicles, AU, LP, BLOOD, sfxShot, sfxStep, ambEvent, natClip, damageChar, combatRuleTest, hostileEnabled, PACK, M3, MAPS, getMap: () => MAP, mouse, keys, pressed, G, P, THREE, scene, camera, debugCmd, startMission, heightAt, deploy, step, WEAPONS, down, psi, dread, env, chars, renderer, teleport, findInteract, runScare, colliders, boulders, TWIND };

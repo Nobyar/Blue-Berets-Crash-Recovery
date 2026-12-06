@@ -88,7 +88,7 @@ function poseChar(c, out) {
   const hunch = c.kind === 'insectoid' ? 0.07 : c.kind === 'reptilian' ? 0.1 : c.kind === 'grey' ? 0.02 : 0, sinP = Math.sin(p), cosP = Math.cos(p);
   const idle = 1 - mv, sway = (-sinP * 0.016 * mv + Math.sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh, bob = (0.5 + 0.5 * Math.cos(2 * p)) * (0.014 + 0.02 * run) * Hh * mv, br = Math.sin(G.t * 1.3 + c.seed) * 0.004;
   let pelY = Hh * (0.525 - 0.2 * cr - hunch * 0.3 - 0.012 * run) - bob, lean = (0.025 + cr * 0.16 + amp * 0.035 + run * 0.09 + hunch) * Hh, pz = -0.04 * cr * Hh, kneel = c.pose === 'kneel', sit = c.pose === 'sit';
-  if (kneel) pelY = Hh * 0.3; if (sit) { pelY = Hh * 0.3; lean = 0.02; }
+  if (kneel) pelY = Hh * 0.3; if (sit) { pelY = Hh * 0.3; lean = c.straddle ? 0.09 * Hh : 0.02; }
   if (c.pose === 'cower') { pelY = Hh * 0.28; lean = Hh * 0.22; }
   if (c.pose === 'fused') { pelY = Hh * 0.36; lean = -0.05; }
   const fl = c.flinch * 0.12, tw = cosP * 0.032 * Hh * mv * (c.aim > 0.5 ? 0.3 : 1);
@@ -97,6 +97,7 @@ function poseChar(c, out) {
   set(3, -sx + sway * 0.6, ny, nz - tw); set(4, sx + sway * 0.6, ny, nz + tw); set(9, -hx + sway, pelY - 0.01, pz + tw * 0.5); set(10, hx + sway, pelY - 0.01, pz - tw * 0.5);
   const st = strideOf(c) * mv, lift = (0.05 + 0.11 * run) * Hh * mv;
   if (kneel || c.pose === 'cower') { set(13, -hx, 0.02, pz - 0.26 * Hh); set(14, hx, 0.02, pz - 0.26 * Hh); set(11, -hx, 0.03, pz + 0.12 * Hh); set(12, hx, 0.03, pz + 0.12 * Hh); }
+  else if (sit && c.straddle) { const kx = hx + 0.07 * Hh, fx = hx + 0.1 * Hh; set(11, -kx, pelY - 0.05 * Hh, pz + 0.22 * Hh); set(12, kx, pelY - 0.05 * Hh, pz + 0.22 * Hh); set(13, -fx, c.straddle, pz + 0.1 * Hh); set(14, fx, c.straddle, pz + 0.1 * Hh); } /* astride a snowmobile: knees forward and out, boots on the running boards */
   else if (sit || c.pose === 'fused') { set(13, -hx, 0.02, pz + 0.42 * Hh); set(14, hx, 0.02, pz + 0.42 * Hh); set(11, -hx, pelY + 0.02, pz + 0.25 * Hh); set(12, hx, pelY + 0.02, pz + 0.25 * Hh); }
   else {
     // planted stance half-cycle (foot slides back at body speed), arcing swing half-cycle
@@ -714,7 +715,7 @@ function updateDropMags(dt) {
 }
 function collideDynamic(p, r) {
   let hit = null; const test = (x, z, rad, y1) => { const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), m = rad + r; if (d < m && d > 1e-4 && p.y < y1) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); hit = { y1 }; } };
-  for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, 1.7, v.pos.y + 1.6);
+  for (const v of G.vehicles) if (v !== P.veh) test(v.pos.x, v.pos.z, v.type === 'sled' ? 1.1 : 1.7, v.pos.y + v.K.bodyH);
   if (G.wreck) { const top = G.wreck.pos.y + G.wreck.R * 0.5; for (const f of wreckFoot(G.wreck)) test(f.x, f.z, f.r, top); }
   for (const d of G.debris) if (d.rest && d.r > 0.9 && !d.gone) test(d.p.x, d.p.z, d.r * 0.6, d.p.y + d.r * 0.7);
   return hit;
