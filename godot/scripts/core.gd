@@ -41,7 +41,7 @@ const MAPS := {
 		"blurb": "Tepui ridge above unbroken canopy, a mudflat clearing and a red logging road. Rain kills visibility.",
 		"base": [[0.2, 0.29, 0.12], [0.36, 0.31, 0.25], [0.42, 0.35, 0.23], [0.17, 0.27, 0.11], [0.56, 0.29, 0.19], [0.3, 0.3, 0.2]],
 		"rock": [0.38, 0.34, 0.29], "strata": 0.5, "snow": 0.0, "t": {"amp": 1.35, "mesa": 1.6, "dune": 0.8, "can": 1.0, "hill": 1.1},
-		"haze": [0.5, 0.6, 0.5], "fog": 4.0, "cloud": 0.95, "tod": 16.9, "aurora": 0, "veg": "jungle",
+		"haze": [0.5, 0.6, 0.5], "fog": 9.0, "cloud": 0.95, "tod": 16.9, "aurora": 0, "veg": "jungle",
 		"tent": [0.25, 0.29, 0.19], "lake": "the mudflat clearing", "outro": "None of this leaves the jungle."},
 	"tundra": {"name": "Siberian Tundra", "site": "SITE TAIGA", "cond": "−19°C · ground fog · low sun",
 		"blurb": "Frozen lake, permafrost and scattered larch around a dead Soviet radar site. Blizzards roll in fast.",

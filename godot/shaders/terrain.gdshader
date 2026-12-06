@@ -73,9 +73,9 @@ void fragment() {
 	float rough = mix(0.92, 0.75, rk);
 	float spec = 0.4;
 	if (bio == 2.0) {
-		rough = mix(rough, 0.18 + 0.2 * p2.g, ice);
-		spec = mix(spec, 0.7, ice);
-		alb = mix(alb, alb * vec3(0.85, 0.95, 1.08), ice);
+		rough = mix(rough, 0.45 + 0.25 * p2.g, ice);
+		spec = mix(spec, 0.5, ice);
+		alb = mix(alb, mix(alb, vec3(dot(alb, vec3(0.333))), 0.35) * 0.74, ice);   // grey-blue polished ice, as the JS lake reads
 	}
 	if (wet > 0.0 && (bio == 2.0 || bio == 6.0)) { rough = mix(rough, 0.35, wet * p2.g); alb *= mix(1.0, 0.75, wet * 0.6); }
 	ALBEDO = alb;

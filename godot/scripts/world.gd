@@ -48,12 +48,11 @@ func _build_env() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 1.0
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_energy = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.05
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES   # the browser game renders with ACES filmic
+	env.tonemap_exposure = 1.0
 	env.tonemap_white = 6.0
 	env.glow_enabled = true
 	env.glow_intensity = 0.4
@@ -69,8 +68,7 @@ func _build_env() -> void:
 	env.fog_sky_affect = 0.25
 	env.fog_sun_scatter = 0.35
 	env.fog_aerial_perspective = 0.4
-	env.fog_height = 30.0
-	env.fog_height_density = 0.004 * M.fog
+	env.fog_height_density = 0.0
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.08
@@ -90,44 +88,68 @@ func _build_env() -> void:
 	sun.light_angular_distance = 0.6
 	add_child(sun)
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color(0.55, 0.65, 0.95)
+	moon.light_color = lin(Vector3(0.6, 0.7, 1.0))
 	moon.shadow_enabled = false
 	moon.light_energy = 0.0
 	add_child(moon)
 	update_time(0.0)
 
-## Sun position from the time of day (same idea as the JS: low sun late afternoon, night after ~19:30).
+## Sun position from the time of day: the browser game's own path (updateEnv in 02_world.js).
 func sun_dir_for(t: float) -> Vector3:
-	# day 06:00-18:90 (sunset ~18:54); the night half runs the other 11.1 h
-	var a := (t - 6.0) / 12.9 * PI if t >= 6.0 and t <= 18.9 else PI + fposmod(t - 18.9, 24.0) / 11.1 * PI
-	var el := sin(a) * 0.62                    # elevation proxy (low sun all afternoon)
-	var az := a * 0.5 + 2.2                    # sweeps across the southern/western sky
-	return Vector3(cos(az) * cos(asin(clampf(el, -1, 1))), el, sin(az) * cos(asin(clampf(el, -1, 1)))).normalized()
+	var a := (t - 6.0) / 12.0 * PI
+	return Vector3(cos(a) * 0.92, sin(a), 0.38).normalized()
 
+## Sky colours, sun, ambient and fog from the time of day, as updateEnv() sets them (clear weather).
 func update_time(dt: float) -> void:
 	time_s += dt
 	tod = fposmod(tod + dt * TIME_SCALE / 3600.0, 24.0)
 	var sd := sun_dir_for(tod)
 	var md := Vector3(0.35, 0.72, -0.6).normalized()
+	var e := sd.y
+	var day := Core.sstep(-0.1, 0.22, e)
+	var night := 1.0 - Core.sstep(-0.3, -0.04, e)
+	var gold := exp(-(e * e) / 0.035) * Core.sstep(-0.25, 0.0, e)
+	var hot := Core.sstep(0.5, 1.0, e)
+	var zen := Vector3(lerpf(0.0015, lerpf(0.12, 0.3, hot), day), lerpf(0.0025, lerpf(0.3, 0.5, hot), day), lerpf(0.007, lerpf(0.78, 0.85, hot), day))
+	var hor := Vector3(lerpf(0.006, 0.72, day) + gold * 0.9, lerpf(0.008, 0.78, day) + gold * 0.3, lerpf(0.018, 0.86, day) * (1.0 - gold * 0.5))
+	var sun_c := Vector3(1.0, lerpf(0.42, 0.96, Core.sstep(0.0, 0.45, e)), lerpf(0.16, 0.88, Core.sstep(0.0, 0.5, e)))
+	var hz: Array = Core.MAP.haze
+	var dust := Vector3(hz[0], hz[1], hz[2]) * lerpf(0.035, 1.0, day)
+	var fog_mul: float = Core.MAP.fog
+	var fogc := hor.lerp(dust, clampf(0.15 + (0.35 if fog_mul > 4 else 0.0), 0.0, 1.0))
 	sky_mat.set_shader_parameter("sun_dir", sd)
 	sky_mat.set_shader_parameter("moon_dir", md)
 	sky_mat.set_shader_parameter("time_s", time_s)
-	var day := Core.sstep(-0.1, 0.18, sd.y)
-	var warm := 1.0 - Core.sstep(0.02, 0.45, sd.y)
+	sky_mat.set_shader_parameter("zenith", zen)
+	sky_mat.set_shader_parameter("horizon", hor)
+	sky_mat.set_shader_parameter("sun_col", sun_c)
+	sky_mat.set_shader_parameter("fog_col", fogc)
+	sky_mat.set_shader_parameter("night", night)
 	sun.look_at_from_position(Vector3.ZERO, -sd if sd.y > -0.05 else -Vector3(sd.x, 0.05, sd.z), Vector3.UP)
-	sun.light_color = Color(1.0, 0.93, 0.85).lerp(Color(1.0, 0.58, 0.3), warm)
-	sun.light_energy = 2.4 * Core.sstep(-0.04, 0.12, sd.y)
+	sun.light_color = lin(sun_c)
+	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient
+	sun.light_energy = (0.25 + 3.4 * Core.sstep(-0.02, 0.25, e)) * Core.sstep(-0.1, -0.02, e) / PI
 	sun.visible = sun.light_energy > 0.01
 	moon.look_at_from_position(Vector3.ZERO, -md, Vector3.UP)
-	moon.light_energy = 0.22 * (1.0 - day)
-	env.ambient_light_energy = lerpf(0.55, 1.0, day) * (1.0 - under_k * 0.85)
+	moon.light_energy = 0.85 * night / PI   # JS: moonlight strong enough to read the ground by
+	# the JS hemisphere light (sky colour over warm ground, 0.42-0.85) plus its low bounce light
+	var hemi := lerpf(0.42, 0.85, Core.sstep(-0.3, 0.2, e))
+	var hs := zen.lerp(Vector3(0.8, 0.88, 1.0), 0.55 * day + 0.36)
+	if float(Core.MAP.get("aurora", 0)) > 0: hs = hs.lerp(Vector3(0.25, 0.9, 0.5), 0.18 * float(Core.MAP.aurora) * night)
+	var amb := hs * 0.6 + Vector3(0.55, 0.42, 0.3) * 0.4
+	env.ambient_light_color = lin(amb)
+	env.ambient_light_energy = (hemi + 0.35 * day) / PI * (1.0 - under_k * 0.85)
 	sun.light_energy *= 1.0 - under_k
-	var hz: Array = Core.MAP.haze
-	var fogc := Color(hz[0], hz[1], hz[2])
-	fogc = fogc.lerp(Color(1.0, 0.6, 0.38), warm * 0.45 * day)
-	env.fog_light_color = fogc.lerp(Color(0.02, 0.025, 0.04), 1.0 - day)
-	env.tonemap_exposure = lerpf(1.6, 1.05, day)
+	# FogExp2 (JS, clear weather 0.00005 x the map's fog factor) matched to Godot's exponential fog at half visibility
+	env.fog_density = 0.00005 * fog_mul * 0.83
+	env.fog_light_color = lin(fogc)
+	env.tonemap_exposure = lerpf(1.0, 2.3, Core.sstep(-0.05, -0.3, e))
 	if plants: plants.tick(time_s)
+
+## three.js colours set with setRGB are linear; Godot light/ambient/fog colours are sRGB and converted to linear,
+## so hand Godot the sRGB encoding of the JS value to land on the same linear colour.
+static func lin(v: Vector3) -> Color:
+	return Color(maxf(v.x, 0.0), maxf(v.y, 0.0), maxf(v.z, 0.0)).linear_to_srgb()
 
 func is_night() -> bool:
 	return sun_dir_for(tod).y < -0.05
