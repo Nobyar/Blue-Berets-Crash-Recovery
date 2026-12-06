@@ -121,16 +121,52 @@ function craftFly(c, dt) {
   // the edge it is eased back and loses the part of its speed that was carrying it away. A fly-by is exempt, and so is a craft that has not reached the area yet.
   if (!c.flyby) { const ox = c.pos.x - AREA.x, oz = c.pos.z - AREA.z, od = Math.hypot(ox, oz), lim = AREA.r * 1.5; if (od < lim) c.leashed = true; if (od > lim && c.leashed) { const k = Math.min(1, dt * 1.5) * (od - lim) / od; c.pos.x -= ox * k; c.pos.z -= oz * k; const vo = (c.vel.x * ox + c.vel.z * oz) / od; if (vo > 0) { c.vel.x -= ox / od * vo; c.vel.z -= oz / od * vo; } } }
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
+  if (Math.hypot(c.vel.x, c.vel.z) > 5) c.lastHead = Math.atan2(c.vel.z, c.vel.x);   /* the line it was last moving on, for the fall */
+}
+/* The fall once it is knocked out. It used to be turned toward a point in its working area, popped upward and eased down at
+   0.82 g, taking ten seconds or more from a high pass. Now it keeps the heading and most of the speed it was flying with, the
+   lift goes all at once and it drops along that line, nose following the path, a little quicker than a dead weight would. On the
+   way down its drive coughs back to life once or twice, a short surge of lift and light, then dies again. */
+const FALL_QUICK = 0.85;       /* the fall takes this share of the time a dead weight would need (the nose-down dive adds a little to gravity) */
+const FALL_T_MAX = 6;          /* ...and never more than this many seconds, however high it was */
+const FALL_KEEP = 0.85;        /* share of its flying speed it keeps */
+const FALL_SINK = 14;          /* m/s of sink the moment the lift goes */
+const FALL_DRAG = 0.03;        /* horizontal drag per second while falling (was 0.12) */
+const FALL_BAND = [380, 950];  /* the impact and slide stay this far from the bunker, metres (the crash used to be steered to within 70 m of the working area's centre) */
+const FALL_COUGH = 0.35;       /* how long each surge of lift lasts, seconds */
+function fallPath(c) {
+  const gy = heightAt(c.pos.x, c.pos.z), alt = Math.max(30, c.pos.y - gy), T = clamp((Math.sqrt(FALL_SINK * FALL_SINK + 2 * 9.81 * alt) - FALL_SINK) / 9.81 * FALL_QUICK, 3.2, FALL_T_MAX);
+  let hs = Math.hypot(c.vel.x, c.vel.z), a = Math.atan2(c.vel.z, c.vel.x);
+  if (hs < 20) { a = c.lastHead ?? (hs > 1 ? a : Math.atan2(AREA.z - c.pos.z, AREA.x - c.pos.x) + rand(-0.8, 0.8)); hs = rand(28, 40); } else hs *= FALL_KEEP;   // a hover between jumps: it slides off the way it last moved
+  // how far it can run along a heading before the impact and slide would leave the working area (or come near the map's edge)
+  const F = LM.fob, band = (x, z) => { const d = Math.hypot(x - F.x, z - F.z); return d < FALL_BAND[0] ? FALL_BAND[0] - d : d > FALL_BAND[1] ? d - FALL_BAND[1] : 0; };
+  const run = (an) => { const dx = Math.cos(an), dz = Math.sin(an); let o0 = band(c.pos.x, c.pos.z); for (let s = 5; s <= 900; s += 5) { const x = c.pos.x + dx * s, z = c.pos.z + dz * s, o = band(x, z); if (Math.abs(x) > EDGE - 220 || Math.abs(z) > EDGE - 220 || o > o0 + 0.01) return s - 5; o0 = Math.min(o0, o); } return 900; };  /* out of the band (or further out of it) ends the run */
+  if (!c.flyby) { let best = a, bs = run(a); if (bs < 25 * (T + 1.3)) for (let k = 1; k <= 9; k++) for (const sg of [1, -1]) { const an = a + sg * k * 0.1, s2 = run(an); if (s2 > bs + 1) { bs = s2; best = an; } } /* heading too short: it yaws toward open ground as it goes, up to 50 degrees */
+    a = best; hs = Math.min(hs, Math.max(18, bs / (T + 1.3))); }   /* the slide after impact runs on about 1.3 s worth of speed */
+  const lx = c.pos.x + Math.cos(a) * hs * T, lz = c.pos.z + Math.sin(a) * hs * T, drop = Math.max(20, c.pos.y - c.R * 0.32 - heightAt(lx, lz));
+  const nc = c.species === 'grey' ? 1 : 1 + (Math.random() < 0.6 ? 1 : 0), Te = T - nc * FALL_COUGH * 0.6;   // the surges of lift cost a little time: aim a little short so it still lands on time
+  c.vel.set(Math.cos(a) * hs, -FALL_SINK, Math.sin(a) * hs); c.fallA = Math.max(9.81, 2 * (drop - FALL_SINK * Te) / (Te * Te)); c.fallT0 = T; c.fallAlt = alt;
+  c.coughs = Array.from({ length: nc }, (_, i) => T * lerp(0.18, 0.7, (i + rand(0.2, 0.8)) / nc)); c.coughT = 0; c.spinA = 0; c.angVel.set(0, 0, 0);
+}
+const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion(), _fe = new THREE.Euler(), _fy = new THREE.Vector3(0, 1, 0);
+// in the air after it is knocked out: full weight, little drag, the drive coughing, lights dead or flickering, and the hull
+// turning to follow its path down (the tic-tac and boomerang nose over into the dive; the saucers dip their leading edge and wobble)
+function fallAir(c, dt) {
+  const t = c.fallT, k = c.coughs.findIndex(t0 => t >= t0 && t < t0 + FALL_COUGH), cough = k >= 0, dist = c.pos.distanceTo(P.pos);
+  c.vel.y -= c.fallA * (cough ? 0.3 : 1) * dt; const dr = 1 - FALL_DRAG * dt; c.vel.x *= dr; c.vel.z *= dr;
+  if (cough && !(c.coughed & (1 << k))) { c.coughed = (c.coughed || 0) | (1 << k); c.vel.y += 3; fxSparks(c.pos, 34, 22, c.S.col, 1.4); fxFlash(c.pos, c.S.light, 2e5, 0.12, 300);
+    if (c.species === 'grey') sfxTone(rand(180, 240), rand(420, 520), FALL_COUGH + 0.2, 0.3 / (1 + dist / 400), 'sine', dist / 343);
+    else { sfxTone(rand(50, 75), rand(150, 230), FALL_COUGH + 0.15, 0.45 / (1 + dist / 400), 'sawtooth', dist / 343); sfxNoise(0.4, 480, 0.35 / (1 + dist / 300), 'lowpass', dist / 343); } }
+  c.lightK = cough ? rand(0.85, 1) : Math.random() < 0.07 ? rand(0.2, 0.6) : (c.species === 'nordic' ? 0.15 : 0.04);
+  const hs = Math.hypot(c.vel.x, c.vel.z) || 1, gam = Math.atan2(c.vel.y, hs), wob = (0.05 + t * 0.045) * (cough ? 0.4 : 1);
+  if (c.species === 'nordic' || c.species === 'reptilian') { c.rollBias ??= rand(-0.35, 0.35); _fe.set(clamp(gam * 0.85, -0.85, 0.15) + Math.sin(t * 3.1) * wob * 0.5, yawTo(c.vel.x, c.vel.z), Math.sin(t * 2.3 + 1) * wob * 2 + c.rollBias * Math.min(1, t / 2), 'YXZ'); _fq.setFromEuler(_fe); }
+  else { c.spinA += dt * (c.species === 'grey' ? 1.6 : 2.2) * Math.max(0.2, 1 - t / 6);   // the spin winds down as the drive dies
+    _fq.setFromAxisAngle(T3.set(c.vel.z / hs, 0, -c.vel.x / hs), clamp(-gam * 0.55, 0, 0.6)); _fq2.setFromAxisAngle(T3.set(Math.cos(t * 4.2), 0, Math.sin(t * 4.2)), wob * 1.6); _fq.multiply(_fq2).multiply(_fq2.setFromAxisAngle(_fy, c.spinA)); }
+  c.quat.slerp(_fq, 1 - Math.exp(-dt * (cough ? 1.5 : 3)));
 }
 function disableCraft(c) {
   if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
-  const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
-  // keep the crash inside the map
-  const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
-  // it falls toward a point inside its working area, at a speed that gets it there in the seven or so seconds the fall lasts,
-  // rather than gliding on in whatever direction it was running
-  if (!c.flyby) { const la = rand(TAU), lr = rand(0, AREA.r * 0.6), lx = AREA.x + Math.cos(la) * lr - c.pos.x, lz = AREA.z + Math.sin(la) * lr - c.pos.z, ld = Math.hypot(lx, lz) || 1, sp = clamp(ld / 7, 10, 48); c.vel.x = lx / ld * sp; c.vel.z = lz / ld * sp; }
-  c.vel.y = rand(8, 20); c.angVel.set(rand(-1, 1), rand(-0.5, 0.5), rand(-1, 1)).multiplyScalar(c.species === 'nordic' ? 0.4 : 1.6);
+  fallPath(c);
   for (let i = 0; i < 5; i++) makeDebris(c.species, c.pos, T1.copy(c.vel).add(v3(rand(-15, 15), rand(0, 12), rand(-15, 15))), rand(0.4, 1.2));
   sfxScream(c.species); G.stats.downT = G.t;
   if (c.species === 'grey') { c.lightK = 0; G.silenceT = 1.6; setCraftVoice(null); }
@@ -139,18 +175,18 @@ function disableCraft(c) {
   else c.trail = addEmitter({ type: 'glow', obj: c.g, rate: 25, size: 4, col: [1.6, 1.4, 0.9], t: 99 });
   fxSparks(c.pos, 60, 30, c.S.col, 2); onCraftDisabled(c);
 }
-function predictImpact(c) { const p = T1.copy(c.pos), v = T2.copy(c.vel); let t = 0; while (t < 40) { v.y -= 9.81 * 0.82 * 0.1; v.x *= 0.998; v.z *= 0.998; p.addScaledVector(v, 0.1); t += 0.1; if (p.y < heightAt(p.x, p.z) + 2) break; } const hs = Math.hypot(v.x, v.z), sl = hs * hs / (2 * 9.81 * 1.3); return { x: clamp(p.x + v.x / (hs || 1) * sl * 0.5, -EDGE, EDGE), z: clamp(p.z + v.z / (hs || 1) * sl * 0.5, -EDGE, EDGE), t }; }
+function predictImpact(c) { const p = T1.copy(c.pos), v = T2.copy(c.vel); let t = 0; while (t < 40) { v.y -= (c.hitOnce || !c.fallA ? 9.81 * 0.82 : c.fallA) * 0.1; v.x *= 1 - FALL_DRAG * 0.1; v.z *= 1 - FALL_DRAG * 0.1; p.addScaledVector(v, 0.1); t += 0.1; if (p.y < heightAt(p.x, p.z) + 2) break; } const hs = Math.hypot(v.x, v.z), sl = hs * hs / (2 * 9.81 * 1.3); return { x: clamp(p.x + v.x / (hs || 1) * sl * 0.5, -EDGE, EDGE), z: clamp(p.z + v.z / (hs || 1) * sl * 0.5, -EDGE, EDGE), t }; }
 function craftFall(c, dt) {
   c.fallT += dt; const S = c.S;
-  c.vel.y -= 9.81 * 0.82 * dt; c.vel.x *= 1 - 0.12 * dt; c.vel.z *= 1 - 0.12 * dt; c.pos.addScaledVector(c.vel, dt);
+  if (!c.hitOnce && c.coughs) fallAir(c, dt); else { c.vel.y -= 9.81 * 0.82 * dt; c.vel.x *= 1 - 0.12 * dt; c.vel.z *= 1 - 0.12 * dt; } c.pos.addScaledVector(c.vel, dt);
   if (Math.abs(c.pos.x) > EDGE) { c.pos.x = clamp(c.pos.x, -EDGE, EDGE); c.vel.x *= -0.3; } if (Math.abs(c.pos.z) > EDGE) { c.pos.z = clamp(c.pos.z, -EDGE, EDGE); c.vel.z *= -0.3; }
   const r = c.R * 0.32, h = heightAt(c.pos.x, c.pos.z);
-  if (c.species === 'nordic') c.lightK = Math.max(0.15, c.lightK - dt * 0.12);
+  if (c.species === 'nordic' && c.hitOnce) c.lightK = Math.max(0.15, c.lightK - dt * 0.12);
   if (c.pos.y - r < h) {
     if (!c.crashed) { c.crashed = true; G.crashT = G.t; }   // the one place hostile behavior is enabled
     const n = normalAt(c.pos.x, c.pos.z, T1); c.pos.y = h + r; const vn = c.vel.dot(n), speed = c.vel.length();
     if (vn < 0) {
-      const imp = -vn; const e = imp > 12 ? 0.32 : imp > 4 ? 0.18 : 0; c.vel.addScaledVector(n, -(1 + e) * vn);
+      const imp = -vn; const e = imp > 40 ? 0.12 : imp > 12 ? 0.28 : imp > 4 ? 0.18 : 0; /* a hull coming in this hard ploughs in rather than bouncing high */ c.vel.addScaledVector(n, -(1 + e) * vn);
       if (imp > 6) {
         const first = !c.hitOnce; c.hitOnce = true; if (first) c.inDir = v3(c.vel.x, 0, c.vel.z).normalize(); const pw = clamp(imp / 40, 0.2, 1.5);
         deformTerrain(c.pos.x, c.pos.z, c.R * (0.9 + pw * 0.7), (0.5 + pw * 1.7) * 1.4, 0.55);
