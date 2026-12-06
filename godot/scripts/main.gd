@@ -248,7 +248,7 @@ func _shot(a: Array) -> void:
 	cam.position = Vector3(x, Core.height_at(x, z) + float(a[6]), z)
 	cam.rotation = Vector3(deg_to_rad(float(a[5])), deg_to_rad(float(a[4])), 0)
 	cam.current = true
-	world.update_grass(cam.position)
+	world.update_grass(cam.position, 99)
 	await _save(a[8])
 	get_tree().quit()
 
