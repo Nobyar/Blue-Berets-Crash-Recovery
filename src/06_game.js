@@ -22,6 +22,9 @@ const garble = (s, jam) => jam > 0.2 ? s.replace(/[0-9]/g, d => Math.random() < 
 const FORM = { lead: [-2.5, 3.5], a1: [3, 2.5], a2: [-5, 6], a3: [5.5, 6.5], tech: [0.5, 8.5] };
 // at the wreck: [angle off the player's bearing from the wreck, metres further out than the player, closest they go to the wreck]
 const SLOT = { lead: [0.3, 3, 24], a1: [-0.3, 3, 22], a2: [0.7, 5, 22], a3: [-0.7, 5, 22], tech: [0, 8, 28] };
+// boarding the team's own 4x4: where each man waits beside it [metres right, metres back, in the truck's frame], how close he must be
+// to the truck (BOARD_R) or to his own spot beside it (1.5 m) to climb in, and how long the truck waits for stragglers after the player drives off before they are counted aboard (BOARD_T)
+const TRUCK_WAIT = { lead: [-2.3, -0.6], a1: [2.3, -0.6], a2: [-2.3, 1.6], a3: [2.3, 1.6], tech: [0.6, 4.2] }, BOARD_R = 3.5, BOARD_T = 20;
 function buildTeam() {
   const F = LM.fob; G.team = [];
   for (const role of ['lead', 'a1', 'a2', 'a3', 'tech', 'viewer', 'weapons']) { const c = new Char('soldier', F.x + rand(-6, 6), F.z + rand(2, 10), { role, name: ROLES[role].name, side: Math.random() < 0.5 ? -1 : 1 }); G.team.push(c); }
@@ -50,12 +53,16 @@ function updateTeam(dt) {
       crouch = Math.max(crouch, 1);
     } else {
       tx = P.pos.x + rt.x * o[0] - fw.x * o[1]; tz = P.pos.z + rt.z * o[0] - fw.z * o[1]; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 1.2;
-      if (down && !P.veh) { // player on foot after the crash: stay close at a walk; if he gets ahead, go back to the truck and bring it up
-        const dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z); if (dP > 42) { if (dT < 26) { c.riding = tv; c.hidden = true; if (!tv.saidUp || G.t - tv.saidUp > 40) { tv.saidUp = G.t; radio('lead', 'Hold up, Six. We are bringing the truck to you.', { pri: 2 }); } } else { tx = tv.pos.x; tz = tv.pos.z; speed = 4; stop = 3; } } else { speed = Math.min(speed, 3); if (dP < 14 && (!tv.saidWait || G.t - tv.saidWait > 90) && P.vel.lengthSq() < 1) { tv.saidWait = G.t; radio('lead', 'Bravo is holding on you, Six. Take a vehicle and we will follow.', { pri: 1 }); } } }
-      if (P.veh) { // the player has taken a vehicle: the men beside it climb in with him, the rest mount the team truck and follow it
-        const pv = P.veh, seats = pv === tv ? 5 : pv.type === 'ltv' ? 2 : 0, aboard = G.team.filter(m => m.riding === pv).length;
-        if (pv === tv || (aboard < seats && (G.t - (pv.enterT || 0) < 1.5) && Math.hypot(pv.pos.x - c.pos.x, pv.pos.z - c.pos.z) < 16)) { c.riding = pv; c.hidden = true; if (pv !== tv && (!pv.saidIn || G.t - pv.saidIn > 30)) { pv.saidIn = G.t; radio('a1', 'Riding with you, Six. The rest of Bravo is in the truck behind.', { pri: 2 }); } }
-        else { c.riding = tv; c.hidden = true; if (!tv.saidIn || G.t - tv.saidIn > 30) { tv.saidIn = G.t; radio('lead', 'Bravo is mounted. We are behind you, Six. Lead the way.', { pri: 2 }); } } }
+      if (down && !P.veh) { // player on foot after the crash: the team gathers at its own 4x4 and waits for him to take a vehicle; if he walks off, they mount up and bring the truck after him
+        const dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z), pT = Math.hypot(tv.pos.x - P.pos.x, tv.pos.z - P.pos.z);
+        if (pT > 42 && dT < BOARD_R) { c.riding = tv; c.hidden = true; if (!tv.saidUp || G.t - tv.saidUp > 40) { tv.saidUp = G.t; radio('lead', 'Hold up, Six. We are bringing the truck to you.', { pri: 2 }); } }
+        else { const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const d = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = d > 14 ? 7.4 : d > 5 ? 5 : 2.6; stop = 0.6;
+          if (pT <= 42 && d < 2 && pT < 30 && (!tv.saidWait || G.t - tv.saidWait > 90) && G.team.every(m => m.static || m.state !== 'alive' || m.riding || Math.hypot(tv.pos.x - m.pos.x, tv.pos.z - m.pos.z) < 7)) { tv.saidWait = G.t; radio('lead', 'Bravo is on our truck, Six. Take the other four by four and lead. We will follow you in.', { pri: 1 }); } } }
+      if (P.veh) { // the player has taken a vehicle: the team runs to its own 4x4 and climbs in; it follows him once they are all aboard
+        const pv = P.veh, dT = Math.hypot(tv.pos.x - c.pos.x, tv.pos.z - c.pos.z);
+        const g = TRUCK_WAIT[c.role]; T3.set(g[0], 0, g[1]).applyQuaternion(tv.quat); tx = tv.pos.x + T3.x; tz = tv.pos.z + T3.z; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z);
+        if (pv === tv || dT < BOARD_R || dS < 1.5 || G.t - (pv.enterT || 0) > BOARD_T) { c.riding = tv; c.hidden = true; if (pv !== tv && G.team.every(m => m.static || m.state !== 'alive' || m.riding) && (!tv.saidIn || G.t - tv.saidIn > 30)) { tv.saidIn = G.t; radio('lead', 'Bravo is mounted. We are behind you, Six. Lead the way.', { pri: 2 }); } }
+        else { speed = dS > 5 ? 7.4 : 4; stop = 0.6; } }
       if (dP > 240 && !P.veh && !down) { T3.copy(P.pos).addScaledVector(fw, -45).addScaledVector(rt, o[0] * 2); c.pos.set(T3.x, heightAt(T3.x, T3.z), T3.z); if (!G.catchT || G.t - G.catchT > 60) { G.catchT = G.t; radio('a1', 'Bravo element dismounting on your six.'); } }
     }
     const arrived = moveChar(c, tx, tz, tgt && c.inCover ? 6.5 : speed, dt, stop);
@@ -224,7 +231,7 @@ function finishMission() {
 }
 function respawn(full) { const F = LM.fob; if (P.veh) exitVehicle(); bunkerSpawn(!full); P.vel.set(0, 0, 0); P.hp = 100; P.dead = false; P.stamina = 100; P.frag = P.flash = 3; camera.rotation.z = 0; postU.uFade.value = 0; for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = Math.max(W.res, W.mag * 4); } if (full) { for (const c of G.team) { if (c.state !== 'alive') { c.hp = 100; c.state = 'alive'; } c.riding = null; c.hidden = false; if (!c.static) c.pos.set(F.x + rand(-6, 6), heightAt(F.x, F.z), F.z + rand(8, 14)); } placeVehicles(); } else radio('lead', 'Six is back on his feet. Medic patched you at the FOB — get back out there.'); }
 function placeVehicles() { const F = LM.fob; [[14, 10, 2.6], [26, -4, 2.2], [8, 16, 2.6]].forEach(([dx, dz, yaw], i) => { const v = G.vehicles[i]; v.pos.set(F.x + dx, heightAt(F.x + dx, F.z + dz) + 0.66, F.z + dz); v.quat.setFromAxisAngle(UP, yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); if (v.dmg) { v.dmg = 0; v.dmgLevel = 0; v.crack.visible = false; for (const m of v.scuffs) m.visible = false; for (const h of v.hl) h.userData.dead = false; if (v.smoke) { v.smoke.dead = true; v.smoke = null; } } }); }
-function onEnterVehicle(v) { radio('lead', pick(['Mount up. Bravo, on the truck.', 'Everybody in. Go, go, go.', 'Rolling. Bravo, you are with Six.'])); }
+function onEnterVehicle(v) { radio('lead', pick(['Mount up. Bravo, on the truck.', 'Everybody in. Go, go, go.', 'Rolling. Bravo, mount our truck and stay on Six.'])); }
 function onExitVehicle(v) { }
 // ---------- psionics ----------
 const psi = { cool: 0, t: 0, senseCool: 0, senseT: 0, mark: null };
