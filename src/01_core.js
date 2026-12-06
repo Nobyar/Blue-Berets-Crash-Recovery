@@ -70,7 +70,8 @@ addEventListener('keyup', e => { const a = actionOf(e.code); if (a) keys[a] = fa
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.l = mouse.r = false; });
 
 // ---------- world layout ----------
-const N = 512, CELL = 8, HALF = 2048, NV = N + 1, EDGE = 1800;
+/* MAP_K: linear scale of the whole map layout. Math.sqrt(0.9) gives 10% less ground area. The terrain keeps N cells a side, so each cell (CELL) shrinks with it and the ground mesh, plants and rocks come out ~11% denser. Landmarks, roads, trails, mesas and the dune band move in with it; the FOB-to-crash-area distance (SITES.d) and other gameplay distances stay in metres. Was 1 (HALF 2048, EDGE 1800, CELL 8). */
+const MAP_K = Math.sqrt(0.9), N = 512, CELL = 8 * MAP_K, HALF = N * CELL / 2, NV = N + 1, EDGE = 1800 * MAP_K, mk = (pts) => pts.map(p => [p[0] * MAP_K, p[1] * MAP_K, ...p.slice(2)]);
 const H = new Float32Array(NV * NV), BIO = new Uint8Array(NV * NV), COL = new Float32Array(NV * NV * 3);
 const gi = (i, j) => j * NV + i;
 const LM = {
@@ -82,6 +83,7 @@ const LM = {
   dunes: { x: -1760, z: 300, name: 'Dune Field' },
   butte: { x: 1500, z: -300, name: 'East Butte' },
 };
+for (const k in LM) { const l = LM[k]; l.x *= MAP_K; l.z *= MAP_K; if (l.r) l.r *= MAP_K; }
 
 // ---------- maps (UFO hotspots) ----------
 const MAPS = {
@@ -116,15 +118,15 @@ const MAPS = {
 };
 let MAP = MAPS.desert;
 function setMap(id) { MAP = MAPS[id] || MAPS.desert; G.mapId = MAPS[id] ? id : 'desert'; for (const k in MAP.lm) LM[k].name = MAP.lm[k]; }
-const ROAD = [[-900, -640], [-860, -360], [-640, 20], [-430, 500], [-250, 900], [150, 1150], [800, 1260], [1400, 1230]];
-const CANYON = [[450, -1950], [700, -1600], [1000, -1450], [1250, -1150], [1600, -1000], [1900, -650]];
+const ROAD = mk([[-900, -640], [-860, -360], [-640, 20], [-430, 500], [-250, 900], [150, 1150], [800, 1260], [1400, 1230]]);
+const CANYON = mk([[450, -1950], [700, -1600], [1000, -1450], [1250, -1150], [1600, -1000], [1900, -650]]);
 /* FOB_H: height of the low ridge the FOB stands on (m). It was a 26 m mesa, which put the base ~24 m above the crash area. */
 const FOB_H = 3;
 /* VIEW_W: half-width (m) of the corridor from the FOB to the crash area where the rolling hills are eased off, so the crash can be seen from the base */
 const VIEW_W = 70;
 const MESAS = [ // x, z, rx, rz, height, steepness (inner fraction)
   [-900, -760, 420, 220, FOB_H, 0.8], [1500, -300, 190, 150, 115, 0.9], [-300, -1650, 260, 170, 95, 0.9], [300, 1780, 160, 130, 85, 0.9], [-1250, 1500, 200, 240, 60, 0.88],
-];
+].map(m => [m[0] * MAP_K, m[1] * MAP_K, m[2] * MAP_K, m[3] * MAP_K, m[4], m[5]]);
 // ---- sites, building pads and dirt trails ----
 // SITES places the crash area and the two abandoned clusters on the line from the FOB toward the lake. PADS are levelled when the
 // terrain is generated, so every structure stands on flat, open ground. TRAILS are unpaved tracks that follow the lie of the land.
@@ -134,11 +136,11 @@ function inPad(x, z, k = 1) { for (const p of PADS) if ((x - p[0]) ** 2 + (z - p
 const TRAIL_RAW = [
   [[LM.fob.x + 26, LM.fob.z + 40], SITES.guard, SITES.at(190, -60), SITES.c1, SITES.at(520, -70), SITES.area],
   [SITES.c1, SITES.at(480, 90), SITES.c2, [LM.gas.x + 60, LM.gas.z - 260], [LM.gas.x + 6, LM.gas.z - 30]],
-  [[LM.gas.x - 30, LM.gas.z + 10], [-700, 800], [-1150, 560], [-1560, 330]],
-  [[-880, -600], [-1180, -420], [-1420, -60], [-1560, 330]],
-  [[LM.bunkers.x - 40, LM.bunkers.z - 50], [1380, 700], [1300, 150], [1330, -330], [1150, -900], [1000, -1300]],
-  [SITES.area, [120, -520], [520, -900], [900, -1180]],
-  [[-640, 20], [-1000, 250], [-1150, 560]],
+  [[LM.gas.x - 30, LM.gas.z + 10], [-700 * MAP_K, 800 * MAP_K], [-1150 * MAP_K, 560 * MAP_K], [-1560 * MAP_K, 330 * MAP_K]],
+  [[-880 * MAP_K, -600 * MAP_K], [-1180 * MAP_K, -420 * MAP_K], [-1420 * MAP_K, -60 * MAP_K], [-1560 * MAP_K, 330 * MAP_K]],
+  [[LM.bunkers.x - 40, LM.bunkers.z - 50], [1380 * MAP_K, 700 * MAP_K], [1300 * MAP_K, 150 * MAP_K], [1330 * MAP_K, -330 * MAP_K], [1150 * MAP_K, -900 * MAP_K], [1000 * MAP_K, -1300 * MAP_K]],
+  [SITES.area, [120 * MAP_K, -520 * MAP_K], [520 * MAP_K, -900 * MAP_K], [900 * MAP_K, -1180 * MAP_K]],
+  [[-640 * MAP_K, 20 * MAP_K], [-1000 * MAP_K, 250 * MAP_K], [-1150 * MAP_K, 560 * MAP_K]],
 ];
 let TRAILS = [];
 function buildTrails() { // resample every ~40 m and let the line wander a little, as a track worn by wheels does
@@ -168,7 +170,7 @@ function hBase(x, z, out) {
     const k = sstep(1.32, m[5], d);
     if (k > 0) { h = lerp(h, m[4] * (m === MESAS[0] ? 1 : T.mesa) + fbm(x / 40, z / 40, 2) * 1.5, k); if (k > 0.05) bio = 1; }
   }
-  const dw = sstep(-1420, -1720, x);
+  const dw = sstep(-1420 * MAP_K, -1720 * MAP_K, x);
   if (dw > 0 && bio !== 1) { const ph = x * 0.021 + z * 0.006 + fbm(x / 300, z / 300, 2) * 7; h += dw * T.dune * (Math.abs(Math.sin(ph)) ** 0.8 * 17 + Math.sin(z * 0.013 + x * 0.004) * 4); if (dw > 0.4) bio = 3; }
   const dl = Math.hypot(x - LM.lake.x, z - LM.lake.z) + (fbm(x / 200, z / 200, 2) - 0.5) * 160;
   const kl = sstep(LM.lake.r, LM.lake.r * 0.8, dl);
