@@ -9,10 +9,10 @@
 const PAD = { on: false, id: '', prev: [], move: { x: 0, y: 0 }, holdB: 0, proneSent: false, held: {}, sens: 1 };
 const padDead = (v, d = 0.16) => Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d);
 function padSet(action, down) { if (down && !PAD.held[action]) { PAD.held[action] = true; keys[action] = true; pressed[action] = true; } else if (!down && PAD.held[action]) { PAD.held[action] = false; keys[action] = false; } }
-function padMenu(hit) { // on the title and the briefing: A goes forward, B or Start skips, d-pad picks site and contact
+function padMenu(hit) { // on the title and the briefing: A goes forward (on the briefing it only begins it), B or Start skips, d-pad picks site and contact
   const vis = id => { const e = $(id); return e && e.offsetParent !== null && getComputedStyle(e).display !== 'none'; }, cycle = (sel, dir) => { const bs = [...document.querySelectorAll(sel + ' button')]; if (!bs.length) return; const i = Math.max(0, bs.findIndex(b => b.classList.contains('sel'))); bs[(i + dir + bs.length) % bs.length].click(); };
   if (vis('debrief')) { if (hit(0) || hit(9)) { const b = document.querySelector('#debrief button'); if (b) b.click(); } return; }
-  if (vis('intro')) { if (hit(0) && vis('introStart')) $('introStart').click(); else if (hit(1) || hit(9) || (hit(0) && INTRO.on)) $('introEnd').click(); return; }
+  if (vis('intro')) { if (hit(0) && vis('introStart')) $('introStart').click(); else if (hit(1) || hit(9)) $('introEnd').click(); /* A begins it but never ends it: a second press must not skip */ return; }
   if (hit(14)) cycle('#mapSel', -1); if (hit(15)) cycle('#mapSel', 1); if (hit(12)) cycle('#speciesSel', -1); if (hit(13)) cycle('#speciesSel', 1); if (hit(4)) cycle('#presetSel', -1); if (hit(5)) cycle('#presetSel', 1);
   if (hit(0) || hit(9)) $('deploy').click();
 }
