@@ -13,7 +13,7 @@ export default async function (p, errs) {
   await run(`(()=>{const {G,P,BLD}=BB,D=BLD.dish;P.under=false;P.pos.set(D.x-14,0,D.z-6);P.pos.y=BB.heightAt(P.pos.x,P.pos.z);return 1})()`); await sim(20); console.log(await st('surface, 20 s'));
   const shot = await run(`(()=>{const {THREE,G,scene,renderer,BLD}=BB,D=BLD.dish;const cam=new THREE.PerspectiveCamera(55,1280/720,0.05,3000);cam.position.set(D.x-7,D.y+2.2,D.z-5);cam.lookAt(D.x+1,D.y+1.2,D.z+1);renderer.render(scene,cam);return renderer.domElement.toDataURL('image/png')})()`);
   if (shot) { fs.mkdirSync('test/out', { recursive: true }); fs.writeFileSync('test/out/dish.png', Buffer.from(shot.split(',')[1], 'base64')); }
-  await run(`(()=>{const {G,P}=BB;P.pos.copy(G.vehicles[0].pos);BB.enterVehicle(G.vehicles[0]);return 1})()`); await sim(3); console.log(await st('player takes a 4x4, 3 s'));
+  await run(`(()=>{const {G,P}=BB;P.pos.copy(G.vehicles[0].pos);BB.enterVehicle(G.vehicles[0]);return 1})()`); await sim(8); console.log(await st('player takes a 4x4, 8 s'));
   await run(`(()=>{const {G,P}=BB;BB.exitVehicle();G.mustered=false;for(const c of G.team.slice(0,5)){c.riding=null;c.hidden=false;const s=BB.BLD.dish.slots[c.role];c.pos.set(s[0],BB.heightAt(s[0],s[1]),s[1]);}return 1})()`);
   await run(`(()=>{const {P,BLD}=BB,D=BLD.dish;P.pos.set(D.x+80,0,D.z+30);P.pos.y=BB.heightAt(P.pos.x,P.pos.z);return 1})()`); await sim(1); console.log(await st('player walks 85 m off on foot, 1 s'));
   await sim(25); console.log(await run(`(()=>{const {G,P}=BB,sq=G.team.slice(0,5);return 'after 25 s more: team distance to player '+sq.map(c=>Math.round(c.pos.distanceTo(P.pos))).join(', ')+' m'})()`));
