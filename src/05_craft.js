@@ -63,7 +63,16 @@ function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
   c.pos.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]) + 80; c.ai.tgt.copy(c.pos);
-  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); } return c;
+  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); c.summon = SUMMON_T; c.gone = true; c.g.visible = false; for (const d of c.drones) d.g.visible = false; } return c;
+}
+/* The summoning: when the alert goes out the craft is not over the camp yet. For SUMMON_T seconds the psionic assets work to pull
+   it in (the chatter is in SUMMON, 055_lines.js); until then it is hidden, silent and cannot be touched, then it arrives over its
+   first-contact spot. Was 0: the craft was in the sky the moment the mission started. */
+const SUMMON_T = 15;
+function craftArrive(c, quiet) {
+  c.summon = 0; c.gone = false; c.g.visible = true; for (const d of c.drones) d.g.visible = true; c.g.position.copy(c.pos);
+  if (!quiet) { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 400), col = c.S.col; fxSparks(c.pos, 40, 45, col, 0.8); for (let i = 0; i < 24; i++) PA.emit(c.pos.x + rand(-c.R, c.R), c.pos.y + rand(-3, 3), c.pos.z + rand(-c.R, c.R), 0, 0, 0, rand(0.4, 0.8), 6, 0.6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxTone(30, 110, 1.4, 0.55 * a, 'sine', dd / 343); sfxNoise(1.6, 160, 0.45 * a, 'lowpass', dd / 343, 0.8, 50); P.shake = Math.min(1.5, P.shake + 0.4 * a); }
+  if (typeof onCraftArrived === 'function') onCraftArrived(c, quiet);
 }
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
@@ -114,7 +123,7 @@ function craftFly(c, dt) {
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
-  if (c.state !== 'flying') return; c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
+  if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
   const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
   // keep the crash inside the map
   const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
@@ -360,7 +369,7 @@ function settleWreck(c) {
 }
 function updateCraft(dt) {
   const c = G.craft; if (G.flyby) { craftFly(G.flyby, dt); if (G.flyby) { const fb = G.flyby; fb.g.position.copy(fb.pos); fb.g.rotation.y += dt * 3; fb.light.position.copy(fb.pos); fb.light.position.y -= 12; fb.light.intensity = 220; } }
-  if (!c) return; c.t += dt;
+  if (!c) return; if (c.summon > 0) { c.summon -= dt; if (c.summon > 0) return; craftArrive(c); } c.t += dt;
   if (c.state === 'flying') { craftFly(c, dt); if (c.beamT < -1.5) c.dis = Math.max(0, c.dis - 1.3 * dt); if (c.dis >= 100) disableCraft(c); }
   else if (c.state === 'falling') craftFall(c, dt);
   if (c.state !== 'wrecked') c.g.position.copy(c.pos);
@@ -607,16 +616,26 @@ function driveCamera(dt) {
   v.input = { t: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s: (keys.left ? 1 : 0) - (keys.right ? 1 : 0) - ta.x, hb: !!keys.jump };
   if (v.type === 'sled') { truckAudio(false); sledAudio(true, v, v.input); } else { sledAudio(false); truckAudio(true, v, v.input, v.type === 'pulse'); }
 }
+const CONVOY_GAP = 14, CONVOY_BOOST = 1.4; // metres the team 4x4 keeps behind the player's vehicle; throttle multiple it may use to catch up
 // the team's own 4x4 drives itself: it trails the player's vehicle, keeps a gap, and rolls to a stop when the player gets out
 function teamDrive(v, dt) {
   const riders = G.team.some(c => c.riding === v); if (!riders && !v.ai) return null; v.ai = riders;
-  const lead = P.veh && P.veh !== v ? P.veh : null, R = TM; R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
-  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
+  const w = G.wreck, cv = w && G.phase === 'secure' && w.cv && w.cv.off ? w.cv : null; // the player detoured: the truck makes for the stand-off off the wreck on its own
+  const lead = !cv && P.veh && P.veh !== v ? P.veh : null, R = TM;
+  if ((lead || (cv && !cv.parked)) && G.team.some(c => !c.static && c.state === 'alive' && !c.riding)) { v.lagT = 0; return { t: 0, s: 0, hb: true }; } // still boarding: nobody gets left behind
+ R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
+  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -CONVOY_GAP); } else if (cv) tgt = T2.set(cv.x, 0, cv.z); else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
   // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
-  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
+  if (cv) { // at the stand-off it pulls up and the men get out. If it has not made it in two minutes, and the player is nowhere near, it is put there
+    if (dist < 8) { if (Math.abs(v.vel.dot(fwd)) < 1) cv.parked = true; return { t: v.vel.dot(fwd) > 0.5 ? -0.6 : 0, s: 0, hb: true }; }
+    if (G.t - cv.t0 > 120 && v.pos.distanceTo(P.pos) > 200 && Math.hypot(cv.x - P.pos.x, cv.z - P.pos.z) > 200) { v.tpN = (v.tpN || 0) + 1; const bx = cv.x + (cv.x - w.pos.x) * 0.2, bz = cv.z + (cv.z - w.pos.z) * 0.2; v.pos.set(bx, heightAt(bx, bz) + 0.8, bz); v.quat.setFromAxisAngle(UP, yawTo(w.pos.x - bx, w.pos.z - bz)); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; cv.t0 = G.t; return { t: 0, s: 0, hb: true }; } }
+  else if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
   if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; v.tpN = (v.tpN || 0) + 1; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
-  const want = lead ? clamp((dist - 10) * 0.7, 0, Math.min(26, lead.vel.length() + 4)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, 1); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
+  // following: close the gap quickly (the further back, the faster it may go) and, when well behind, push harder than a player can
+  // (CONVOY_BOOST) so the two 4x4s stay together; it never noses past the player's vehicle
+  const want = lead ? clamp((dist - 6) * 0.8, 0, Math.min(32, lead.vel.length() + 4 + dist * 0.12)) : cv ? clamp((dist - 4) * 0.5, 0, 16) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, lead && dist > CONVOY_GAP + 8 ? CONVOY_BOOST : 1);
+  if (lead && (v.pos.x - lead.pos.x) * T4.x + (v.pos.z - lead.pos.z) * T4.z > -CONVOY_GAP * 0.5) t = Math.min(t, spd > 1 ? -0.5 : 0); if (dist < 16 && !lead && !cv) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
   if (!v.chk) v.chk = { t: 0, x: v.pos.x, z: v.pos.z }; v.chk.t += dt; v.stuck = 0; if (v.chk.t > 1.5) { if (t > 0.15 && Math.hypot(v.pos.x - v.chk.x, v.pos.z - v.chk.z) < 1.2) v.stuck = 9; v.chk.t = 0; v.chk.x = v.pos.x; v.chk.z = v.pos.z; } if (v.stuck > 1.2) { v.backT = 1.8; v.stuck = 0; v.stuckN = (v.stuckN || 0) + 1; v.backS = (ang > 0 ? -1 : 1) * (v.stuckN % 2 ? 1 : -1); v.detT = 3.5; v.detS = -v.backS; }
@@ -631,7 +650,7 @@ function teamDrive(v, dt) {
     for (const da of order) { if (v.navHold > 0 && v.navDa && da === 0) continue; if (clear(ang + da)) { pick = da; break; } }
     if (pick === null) { s = pref; t = Math.min(t, 0.3); } else if (pick !== 0) { s = clamp((ang + pick) * 1.6, -1, 1); t = Math.min(t, Math.abs(pick) < 0.7 ? 0.65 : 0.4); if (pick !== v.navDa) { v.navDa = pick; v.navS = Math.sign(pick); v.navHold = 1.4; } } else v.navDa = 0; }
   if (spd < -0.5) s = -s;
-  return { t, s, hb: !lead && spd < 1 && dist < 16 };
+  return { t, s, hb: !lead && !cv && spd < 1 && dist < 16 };
 }
 // ---- the emitter's beam: a white-blue core inside a cobalt sheath and a wide violet-blue halo. Each layer is soft at its edges,
 // carries charge bands that run toward the target, and widens with distance so it still reads as a beam a kilometre out.

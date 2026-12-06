@@ -98,6 +98,27 @@ function deformTerrain(x, z, rad, depth, scorch = 0.45, rim = 0.3) {
 
 // ---------- sky ----------
 const sunDir = v3(0, 1, 0), moonDir = v3(0.35, 0.72, -0.6).normalize(), mwN = v3(0.45, 0.25, 0.86).normalize();
+/* aurora (Antarctic only: MAP.aurora): curtains sampled on stacked height layers between the aurora's lower edge (AUR_LO) and top, so folds, rays and the green-to-red height colouring come out in perspective. AUR_STEPS = layers per pixel. */
+const AUR_STEPS = 22, AUR_LO = 1.0, AUR_HI = 4.4;
+const AUR_GLSL = `
+  float an2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h3(vec3(i,0.)),h3(vec3(i+vec2(1,0),0.)),f.x),mix(h3(vec3(i+vec2(0,1),0.)),h3(vec3(i+vec2(1,1),0.)),f.x),f.y); }
+  float aurF(vec2 q,float t){ vec2 w=q*0.2;
+    w+=(vec2(an2(w*1.6+vec2(t*0.011,0.)),an2(w*1.6+vec2(5.2,-t*0.009)))-0.5)*1.5;
+    w+=(vec2(an2(w*4.7+vec2(0.,t*0.035)),an2(w*4.7+vec2(t*0.03,3.1)))-0.5)*0.26;
+    float y=w.y*2.1+sin(w.x*1.2+t*0.017)*0.4; float id=floor(y+0.5),dy=y-id;
+    float sheet=exp(-dy*dy*120.0)+0.3*exp(-dy*dy*12.0);
+    float amp=smoothstep(0.3,0.85,an2(vec2(id*3.7+0.5,w.x*0.55-t*0.022)))*(0.55+0.45*sin(t*0.07+id*2.1+w.x*0.8));
+    float rays=0.15+0.85*pow(an2(vec2(w.x*34.0+t*0.5*(mod(id,2.0)*2.0-1.0),id*11.0)),1.6)*(0.6+0.4*an2(vec2(w.x*9.0-t*0.2,id)));
+    return sheet*max(amp,0.0)*rays; }
+  vec3 aurora(vec3 d,float t){ if(d.y<0.02) return vec3(0.); vec3 acc=vec3(0.); float j=h3(vec3(gl_FragCoord.xy,1.0));
+    for(int i=0;i<${AUR_STEPS};i++){ float f=(float(i)+j)/float(${AUR_STEPS}); float hh=mix(${AUR_LO.toFixed(2)},${AUR_HI.toFixed(2)},f);
+      vec2 q=d.xz*(hh/d.y); float a=aurF(q,t); if(a<0.002) continue;
+      float prof=smoothstep(0.0,0.02,f)*exp(-f*2.3);
+      vec3 col=mix(vec3(0.16,1.0,0.42),vec3(0.75,0.12,0.42),smoothstep(0.35,0.9,f)); col=mix(vec3(0.9,0.25,0.6),col,smoothstep(0.0,0.06,f)*0.7+0.3);
+      acc+=col*a*prof; }
+    acc*=3.3/float(${AUR_STEPS}); float fade=smoothstep(0.02,0.16,d.y);
+    return acc*fade; }
+`;
 const skyU = { sunDir: { value: sunDir }, zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, night: { value: 0 }, mwN: { value: mwN }, fogCol: { value: new THREE.Color() }, fogMix: { value: 0 }, moonDir: { value: moonDir }, aur: { value: 0 }, uT: { value: 0 }, cloud: { value: 0.5 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.ShaderMaterial({
   uniforms: skyU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
@@ -105,7 +126,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
   fragmentShader: `varying vec3 vD; uniform vec3 sunDir,zenith,horizon,sunCol,mwN,fogCol,moonDir; uniform float night,fogMix,aur,uT,cloud;
   float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
   float n3(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }${AUR_GLSL}
   void main(){ vec3 d=normalize(vD); float h=max(d.y,0.0);
     vec3 c=mix(horizon,zenith,pow(h,0.42));
     float sd=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.99985,0.99995,sd)*40.0+pow(sd,300.0)*1.2+pow(sd,10.0)*0.22);
@@ -113,7 +134,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(9000, 32, 16), new THREE.Sha
     float b=dot(d,mwN); float band=exp(-b*b*22.0); float n=n3(d*5.0)*0.6+n3(d*14.0)*0.4; float dustLane=smoothstep(0.35,0.75,n3(d*9.0+3.0))*exp(-b*b*160.0);
     c+=night*band*(vec3(0.055,0.06,0.085)*(0.3+1.4*n*n)-vec3(0.03)*dustLane)*smoothstep(0.0,0.25,d.y);
     if(d.y>0.01&&cloud>0.0){ vec2 q=d.xz/(d.y+0.16)*1.25+vec2(uT*0.003,uT*0.001); float cl=n3(vec3(q,1.0))*0.5+n3(vec3(q*2.3,4.0))*0.3+n3(vec3(q*5.3,7.0))*0.2; cl=smoothstep(0.62-cloud*0.22,0.86-cloud*0.14,cl)*smoothstep(0.01,0.16,d.y); vec3 lit=mix(horizon*1.15,vec3(dot(horizon+zenith,vec3(0.4))),0.45)+sunCol*(pow(sd,5.0)*0.9+0.08)*(1.0-night); c=mix(c,lit,cl*(0.75-0.6*night)); }
-    if(aur>0.0&&night>0.01){ float a=atan(d.x,d.z); float bnd=sin(a*3.0+n3(vec3(a*2.0,uT*0.03,0.0))*5.0+uT*0.04); float curt=smoothstep(0.45,1.0,bnd*0.5+0.5); float hg=smoothstep(0.1,0.28,d.y)*smoothstep(0.9,0.35,d.y); float rays=0.55+0.45*n3(vec3(a*46.0,uT*0.25,d.y*3.0)); c+=aur*night*curt*hg*rays*mix(vec3(0.08,0.85,0.4),vec3(0.5,0.15,0.75),smoothstep(0.3,0.75,d.y))*0.22; }
+    if(aur>0.0&&night>0.01) c+=aur*night*aurora(d,uT);
     if(d.y<0.0) c=mix(horizon,fogCol,clamp(-d.y*6.0,0.0,1.0));
     c=mix(c,fogCol,fogMix*(1.0-0.5*h)); gl_FragColor=vec4(max(c,0.0),1.0); }`,
 }));
@@ -162,7 +183,7 @@ function updateEnv(dt) {
   else { sun.color.setRGB(0.6, 0.7, 1); sun.intensity = 0.85 * night * dim; T1.copy(moonDir); if (T1.y < 0.25) { T1.y = 0.25; T1.normalize(); } } // moonlight strong enough to read the ground by, never raking flat
   sun.position.copy(camera.position).addScaledVector(T1, 300); sun.target.position.copy(camera.position);
   bounce.position.copy(camera.position).addScaledVector(T1, -100).setY(camera.position.y - 80); bounce.target.position.copy(camera.position); bounce.intensity = 0.35 * day * dim;
-  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3);
+  hemi.intensity = lerp(0.42, 0.85, sstep(-0.3, 0.2, e)) * (1 - env.mix * 0.3); hemi.color.copy(skyU.zenith.value).lerp(cA.setRGB(0.8, 0.88, 1), 0.55 * day + 0.36); hemi.groundColor.setRGB(0.55, 0.42, 0.3); if (MAP.aurora) hemi.color.lerp(cA.setRGB(0.25, 0.9, 0.5), 0.18 * MAP.aurora * night);
   env.ambient = lerp(0.2, 1, sstep(-0.3, 0.2, e)) * dim + 0.02; const ek = clamp(env.ambient * 0.85, 0.05, 1); for (const mm of metalMats) mm.envMapIntensity = ek * mm.userData.envK; skyU.cloud.value = MAP.cloud ?? 0.5; env.expo = lerp(1, 2.3, sstep(-0.05, -0.3, e));
   sky.position.copy(camera.position); stars.position.copy(camera.position);
 }
@@ -209,6 +230,19 @@ function scatter(geo, material, count, accept, sMin, sMax, opts = {}) {
 }
 /* ground-texture rocks: small stones only (min, max scale in m); no boulders, so nothing a vehicle would visibly drive through */
 const ROCK_S = [0.08, 0.45];
+/* big boulders: a rare handful per map, re-rolled every deployment (Math.random), each a solid collider that stops a truck that hits it. n = boulders per map, s = scale range (m), keep-out distances (m): route = either side of the straight FOB-to-crash-site line, area = from the crash area centre, trail = from any dirt track, gap = between boulders */
+const BOULDER = { n: 8, s: [2.4, 3.8], route: 160, area: 320, trail: 50, gap: 350 };
+function placeBoulders(rockM, col) {
+  const F = LM.fob, ax = AREA.x - F.x, az = AREA.z - F.z, aL2 = ax * ax + az * az, im = new THREE.InstancedMesh(rockGeo(17), rockM, BOULDER.n), M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = v3(), sv = v3(), c = new THREE.Color(), R = (a, b) => a + Math.random() * (b - a); let n = 0, tries = 0;
+  while (n < BOULDER.n && tries++ < 4000) {
+    const x = R(-EDGE + 60, EDGE - 60), z = R(-EDGE + 60, EDGE - 60), b = biomeAt(x, z); if (b === 2 || b === 4 || b === 6 || inPad(x, z, 1.4)) continue;
+    const t = clamp(((x - F.x) * ax + (z - F.z) * az) / aL2, 0, 1); if (Math.hypot(x - F.x - ax * t, z - F.z - az * t) < BOULDER.route || Math.hypot(x - AREA.x, z - AREA.z) < BOULDER.area || trailNear(x, z).d < BOULDER.trail || boulders.some(o => Math.hypot(o.x - x, o.z - z) < BOULDER.gap)) continue;
+    const sc = R(...BOULDER.s); p.set(x, heightAt(x, z) - 0.3 * sc, z); q.setFromEuler(new THREE.Euler(R(-0.25, 0.25), R(0, TAU), R(-0.25, 0.25))); sv.set(sc, sc * R(0.8, 1.05), sc);
+    im.setMatrixAt(n, M.compose(p, q, sv)); const v = R(0.8, 1.05); im.setColorAt(n, c.setRGB(col[0] * v, col[1] * v, col[2] * v));
+    addCollider(x, z, sc * 0.7, sc * 0.7, 0, p.y - 1, p.y + sc * 0.9); boulders.push({ x, z, r: sc }); n++;
+  }
+  im.count = n; im.castShadow = im.receiveShadow = true; im.frustumCulled = false; world.add(im); return im;
+}
 function buildScatter(dens) {
   const id = G.mapId, dn = Math.min(dens, 1.15), rockM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, map: groundTex, bumpMap: groundBump, bumpScale: 4 });
   const vegM = leafMat(), grassM = vegM, mossM = new THREE.MeshStandardMaterial({ color: 0xa9b08a, roughness: 1, map: groundTex, bumpMap: groundBump, bumpScale: 2 });
@@ -254,6 +288,7 @@ function buildScatter(dens) {
     scatter(new THREE.CapsuleGeometry(0.05, 0.6, 2, 5).rotateZ(1.57), mat(0xd8d2c0), 160 * dens | 0, (b) => b === 0, 0.6, 1.6, { tilt: 1, pow: 1 });
     nearSets.push(new NearScatter(tuftGeo(7, [0.5, 0.5, 0.26], 0.3), vegM, 1.1, 0.7, 27 * dn, b => b === 0 || b === 5, 0.8, 1.5, 83, false, true)); // tundra turf
   }
+  placeBoulders(rockM, { desert: [0.6, 0.42, 0.32], antarctic: [0.3, 0.3, 0.35], jungle: [0.34, 0.38, 0.28] }[id] || [0.5, 0.5, 0.52]);
   scatter(new THREE.TorusGeometry(0.38, 0.13, 6, 10).rotateX(1.57), mat(0x1c1c1c), 60, (b) => b === 0 || b === 4, 0.9, 1.1, { pow: 1, near: [LM.gas.x, LM.gas.z, 500] });
   terrainMat.map = MAP.snowTex ? snowTex : groundTex; terrainU.uSnow.value = MAP.snowTex ? 1 : 0; terrainMat.roughness = MAP.rough; terrainMat.bumpScale = MAP.snowTex ? 0.5 : 1.2; terrainMat.needsUpdate = true;
 }
@@ -283,8 +318,7 @@ function buildStructures() {
   const vl = new THREE.PointLight(0x40ffd8, 0, 14, 2); vl.position.set(0, 1.5, -1); vt.add(vl); nightLights.push({ l: vl, i: 6 });
   for (const g of vt.children.filter(o => o.isGroup)) mergeStatic(g); mergeStatic(vt); mergeStatic(tent(F.x + 22, F.z - 26, -0.3, ST.tent, 2)); mergeStatic(tent(F.x + 34, F.z - 14, -0.9, ST.tent2, 3)); // one mesh per material per tent
   cyl(0.06, 0.08, 14, 0x555555, F.x - 36, fy + 7, F.z - 26); bx(0.04, 0.04, 3, 0x555555, F.x - 36, fy + 13, F.z - 26);
-  for (let i = 0; i < 14; i++) { const a = -0.6 + i * 0.26, x = F.x + Math.cos(a) * 52, z = F.z + 6 + Math.sin(a) * 34, y = heightAt(x, z); if (i === 8 || i === 9) continue; bx(2.6, 1.4, 1.3, ST.berm, x, y + 0.7, z, -a + 1.57, world, { map: groundTex }); addCollider(x, z, 1.3, 0.65, -a + 1.57, y, y + 1.4); }
-  for (let i = 0; i < 9; i++) { const x = F.x + sr(-20, 30), z = F.z + sr(-30, -8), y = heightAt(x, z), s = sr(0.6, 1.1); bx(s * 1.4, s, s, pick([0x4a5238, 0x5b4e36, 0x3f4438]), x, y + s / 2, z, sr(3)); addCollider(x, z, s * 0.7, s * 0.5, 0, y, y + s); }
+  campCrates(F);                                                                                                                  // supply crates and hard cases round the tents (02w_tents.js)
   const fl = cyl(0.07, 0.09, 6, 0x444444, F.x + 6, fy + 3, F.z - 22); const flL = new THREE.SpotLight(0xffe2b0, 0, 70, 0.9, 0.6, 1.5); flL.position.set(F.x + 6, fy + 6, F.z - 22); flL.target.position.set(F.x + 4, fy, F.z - 4); world.add(flL, flL.target); nightLights.push({ l: flL, i: 260 });
   bx(0.5, 0.25, 0.3, mat(0xfff2cc, { emissive: 0xffe2b0, emissiveIntensity: 1.1 }), F.x + 6, fy + 6, F.z - 22);
   // --- gas station ---
