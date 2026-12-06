@@ -21,16 +21,21 @@ const garble = (s, jam) => jam > 0.2 ? s.replace(/[0-9]/g, d => Math.random() < 
 // ---------- team ----------
 const FORM = { lead: [-2.5, 3.5], a1: [3, 2.5], a2: [-5, 6], a3: [5.5, 6.5], tech: [0.5, 8.5] };
 // at the wreck: [angle off the player's bearing from the wreck, metres further out than the player, closest they go to the wreck]
+// before the off the team waits round the satellite terminal by the 4x4s (BLD.dish, 02x_buildings): each man has a spot, the tech crouches at the case.
+// They hold there while the player is in the bunker or anywhere within DISH_HOLD m of it on foot; once he mounts up or walks out past that, they fall in as usual.
+const DISH_HOLD = 60;
+function dishSlot(role) { const s = BLD.dish && BLD.dish.slots[role]; return s ? [s[0] + rand(-0.15, 0.15), s[1] + rand(-0.15, 0.15)] : null; }
 const SLOT = { lead: [0.3, 3, 24], a1: [-0.3, 3, 22], a2: [0.7, 5, 22], a3: [-0.7, 5, 22], tech: [0, 8, 28] };
 function buildTeam() {
   const F = LM.fob; G.team = [];
-  for (const role of ['lead', 'a1', 'a2', 'a3', 'tech', 'viewer', 'weapons']) { const c = new Char('soldier', F.x + rand(-6, 6), F.z + rand(2, 10), { role, name: ROLES[role].name, side: Math.random() < 0.5 ? -1 : 1 }); G.team.push(c); }
+  for (const role of ['lead', 'a1', 'a2', 'a3', 'tech', 'viewer', 'weapons']) { const s = dishSlot(role), c = new Char('soldier', s ? s[0] : F.x + rand(-6, 6), s ? s[1] : F.z + rand(2, 10), { role, name: ROLES[role].name, side: Math.random() < 0.5 ? -1 : 1 }); G.team.push(c); } G.mustered = false;
   const v = G.team[5]; v.pose = 'sit'; v.static = true; v.gun.visible = false; v.gun = null; G.team[6].static = true; placeTeam();
 }
 function placeTeam() { const v = G.team[5]; T1.set(0, 0, -0.6).applyAxisAngle(UP, G.viewerTent.rotation.y); v.pos.set(G.viewerTent.position.x + T1.x, G.viewerTent.position.y, G.viewerTent.position.z + T1.z); v.yaw = G.viewerTent.rotation.y; }
 function nearestHostile(p, range) { let best = null, bd = range; for (const a of G.aliens) { if (a.state !== 'alive' || !a.hostile || a.hidden || a.captured) continue; const d = a.pos.distanceTo(p); if (d < bd) { bd = d; best = a; } } return best; }
 function updateTeam(dt) {
-  const w = G.wreck, ph = G.phase, fw = fwdOf(P.yaw, T1).clone(), rt = rightOf(P.yaw, T2).clone();
+  const w = G.wreck, ph = G.phase, fw = fwdOf(P.yaw, T1).clone(), rt = rightOf(P.yaw, T2).clone(), D = BLD.dish;
+  if (D && !G.mustered && !P.under && (P.veh || Math.hypot(P.pos.x - D.x, P.pos.z - D.z) > DISH_HOLD)) G.mustered = true; // the player has mounted up or set off on foot: the team stops waiting at the dish
   for (const c of G.team) {
     if (c.state !== 'alive') { updateChar(c, dt); continue; }
     if (c.role === 'weapons') { const tr = G.vehicles[1]; if (tr && !c.riding) { c.pos.set(tr.pos.x + 2.6, 0, tr.pos.z + 1); c.pos.y = heightAt(c.pos.x, c.pos.z); if (G.craft && G.craft.state !== 'wrecked') faceChar(c, G.craft.pos.x, G.craft.pos.z, dt, 2); } updateChar(c, dt); continue; }
@@ -40,7 +45,9 @@ function updateTeam(dt) {
     const dP = c.pos.distanceTo(P.pos), o = FORM[c.role]; let tx, tz, speed = 4.2, crouch = 0, stop = 0.8;
     const tgt = nearestHostile(c.pos, 95); c.cool -= dt;
     const down = !!w || ph === 'secure' || ph === 'recover' || ph === 'extract'; // once the craft is on the ground the team stops travelling on foot: they hold for the player and move by truck
-    if ((ph === 'secure' || ph === 'recover') && w && !P.veh && P.pos.distanceTo(w.pos) < 85 && c.pos.distanceTo(w.pos) < 135) {
+    c.huddle = !!D && !G.mustered && !!D.slots[c.role];
+    if (c.huddle) { const s = D.slots[c.role]; tx = s[0]; tz = s[1]; const dS = Math.hypot(tx - c.pos.x, tz - c.pos.z); speed = dS > 10 ? 5 : 1.8; stop = 0.35; crouch = c.role === 'tech' ? 1 : 0; }
+    else if ((ph === 'secure' || ph === 'recover') && w && !P.veh && P.pos.distanceTo(w.pos) < 85 && c.pos.distanceTo(w.pos) < 135) {
       // the player leads the approach: the team fans out on the player's side of the wreck and never closes on it ahead of him.
       // Each man's slot is an angle off the player's bearing from the wreck and a stand-off behind the player's own distance to it.
       const pa = Math.atan2(P.pos.z - w.pos.z, P.pos.x - w.pos.x), pW = Math.hypot(P.pos.x - w.pos.x, P.pos.z - w.pos.z), sl = SLOT[c.role], a = pa + sl[0], rad = Math.max(sl[2], pW + sl[1]);
@@ -64,7 +71,7 @@ function updateTeam(dt) {
     if (tgt && terrainLOS(c.eye.clone(), tgt.pts[1])) {
       faceChar(c, tgt.pos.x, tgt.pos.z, dt, 9); c.aim = 1; if (!c.called) { c.called = true; radio(c.role, pick(['Contact! Movement at the wreck!', 'Contact front! Engaging!', 'Eyes on. Hostile. Engaging.', 'Tango moving — it is MOVING!', 'Contact, twelve o\'clock, danger close!'])); }
       if (c.cool <= 0 && Math.abs(angDiff(yawTo(tgt.pos.x - c.pos.x, tgt.pos.z - c.pos.z), c.yaw)) < 0.25) { c.burst = (c.burst || 0) + 1; c.cool = c.burst % 3 ? 0.11 : rand(0.7, 1.5); const d = c.pos.distanceTo(tgt.pos), o2 = c.pts[7].clone().setY(c.pts[7].y + 0.03), dir = T3.subVectors(tgt.pts[1], o2).normalize(), sp = 0.03 + d * 0.0004; dir.x += rand(-sp, sp); dir.y += rand(-sp, sp); dir.z += rand(-sp, sp); spawnBullet(o2, dir.normalize(), 880, 14, 'team'); sfxShot(o2.distanceTo(camera.position), 'supp'); PA.emit(o2.x, o2.y, o2.z, 0, 0, 0, 0.05, 0.6, 0.2, 3, 2, 0.8, 0.9); }
-    } else { c.aim = lerp(c.aim, (ph === 'secure' && arrived) ? 1 : 0, dt * 3); c.called = false; c.inCover = false; if (arrived) { const cr = G.craft; if (cr && cr.state !== 'wrecked' && Math.hypot(cr.pos.x - c.pos.x, cr.pos.z - c.pos.z) < 900) { faceChar(c, cr.pos.x, cr.pos.z, dt, 3); if (c.role === 'lead' && cr.state === 'flying') c.pose = 'signal'; } else if (w && (ph === 'secure' || ph === 'recover')) faceChar(c, w.pos.x, w.pos.z, dt, 3); else c.yaw += angDiff(P.yaw, c.yaw) * dt; } }
+    } else { c.aim = lerp(c.aim, (ph === 'secure' && arrived) ? 1 : 0, dt * 3); c.called = false; c.inCover = false; if (arrived && c.huddle) faceChar(c, D.x, D.z, dt, 3); else if (arrived) { const cr = G.craft; if (cr && cr.state !== 'wrecked' && Math.hypot(cr.pos.x - c.pos.x, cr.pos.z - c.pos.z) < 900) { faceChar(c, cr.pos.x, cr.pos.z, dt, 3); if (c.role === 'lead' && cr.state === 'flying') c.pose = 'signal'; } else if (w && (ph === 'secure' || ph === 'recover')) faceChar(c, w.pos.x, w.pos.z, dt, 3); else c.yaw += angDiff(P.yaw, c.yaw) * dt; } }
     if (c.hp < 100) c.hp += dt * 2; updateChar(c, dt);
   }
 }
@@ -203,7 +210,7 @@ function finishMission() {
   $('debrief').style.display = 'block'; releaseLock(); radio('lead', 'Solid copy, all elements. Good work. Wheels up in two. ' + MAP.words.outro, { vo: ['Solid copy, all elements. Good work. Wheels up in two.', MAP.words.outro] });
   $('debrief').querySelectorAll('button').forEach(b => b.onclick = () => { $('debrief').style.display = 'none'; if (!b.dataset.sp) { exitToTitle(); return; } respawn(true); startMission(b.dataset.sp); grabLock(); });
 }
-function respawn(full) { const F = LM.fob; if (P.veh) exitVehicle(); bunkerSpawn(!full); P.vel.set(0, 0, 0); P.hp = 100; P.dead = false; P.stamina = 100; P.frag = P.flash = 3; camera.rotation.z = 0; postU.uFade.value = 0; for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = Math.max(W.res, W.mag * 4); } if (full) { for (const c of G.team) { if (c.state !== 'alive') { c.hp = 100; c.state = 'alive'; } c.riding = null; c.hidden = false; if (!c.static) c.pos.set(F.x + rand(-6, 6), heightAt(F.x, F.z), F.z + rand(8, 14)); } placeVehicles(); } else radio('lead', 'Six is back on his feet. Medic patched you at the FOB — get back out there.'); }
+function respawn(full) { const F = LM.fob; if (P.veh) exitVehicle(); bunkerSpawn(!full); P.vel.set(0, 0, 0); P.hp = 100; P.dead = false; P.stamina = 100; P.frag = P.flash = 3; camera.rotation.z = 0; postU.uFade.value = 0; for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = Math.max(W.res, W.mag * 4); } if (full) { for (const c of G.team) { if (c.state !== 'alive') { c.hp = 100; c.state = 'alive'; } c.riding = null; c.hidden = false; if (!c.static) { const s = dishSlot(c.role); if (s) c.pos.set(s[0], heightAt(s[0], s[1]), s[1]); else c.pos.set(F.x + rand(-6, 6), heightAt(F.x, F.z), F.z + rand(8, 14)); } } G.mustered = false; placeVehicles(); } else radio('lead', 'Six is back on his feet. Medic patched you at the FOB — get back out there.'); }
 function placeVehicles() { const F = LM.fob; [[14, 10, 2.6], [26, -4, 2.2], [8, 16, 2.6]].forEach(([dx, dz, yaw], i) => { const v = G.vehicles[i]; v.pos.set(F.x + dx, heightAt(F.x + dx, F.z + dz) + 0.66, F.z + dz); v.quat.setFromAxisAngle(UP, yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); if (v.dmg) { v.dmg = 0; v.dmgLevel = 0; v.crack.visible = false; for (const m of v.scuffs) m.visible = false; for (const h of v.hl) h.userData.dead = false; if (v.smoke) { v.smoke.dead = true; v.smoke = null; } } }); }
 function onEnterVehicle(v) { radio('lead', pick(['Mount up. Bravo, on the truck.', 'Everybody in. Go, go, go.', 'Rolling. Bravo, you are with Six.'])); }
 function onExitVehicle(v) { }
