@@ -14,7 +14,7 @@ export default async function (p, errs) {
     // studio: the model alone (no arms), lit by the game's environment map, from the right side and a three-quarter view
     const o = await run(`(()=>{const {THREE,camera,renderer,scene}=BB;const vm=camera.children.find(c=>c.isGroup&&c.children.length>4);const g=vm.children.filter(c=>c.isGroup)[${i}];
       const s=new THREE.Scene();s.background=new THREE.Color(0x6d737a);s.environment=scene.environment;s.add(new THREE.HemisphereLight(0xffffff,0x404040,1.4));const dl=new THREE.DirectionalLight(0xffffff,2.2);dl.position.set(2,3,1);s.add(dl);
-      const c=g.clone(true);c.position.set(0,0,0);c.rotation.set(0,0,0);c.visible=true;let meshes=0;c.traverse(m=>{if(!m.isMesh)return;m.visible=true;const a=m.material;if(a&&a.metalness<0.1&&a.roughness>=0.69&&a.color&&a.color.r<0.02)m.visible=false;else meshes++;});s.add(c);
+      const c=g.clone(true);c.position.set(0,0,0);c.rotation.set(0,0,0);c.visible=true;let meshes=0;c.traverse(m=>{m.visible=true;if(!m.isMesh)return;const a=m.material;if(a&&a.metalness<0.1&&a.roughness>=0.69&&a.color&&a.color.r<0.02&&!a.bumpMap&&!a.map)m.visible=false;else meshes++;});s.add(c);
       const box=new THREE.Box3().setFromObject(c),ctr=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3()).length();const cam=new THREE.PerspectiveCamera(30,1280/720,0.01,50);const out={meshes};
       for(const [k,d] of [['side',[1,0.08,0]],['q',[0.75,0.35,-0.6]]]){cam.position.copy(ctr).addScaledVector(new THREE.Vector3(...d).normalize(),sz*1.75);cam.lookAt(ctr);renderer.info.reset();renderer.render(s,cam);out.calls=renderer.info.render.calls;out[k]=renderer.domElement.toDataURL('image/png');}
       return JSON.stringify(out)})()`);
