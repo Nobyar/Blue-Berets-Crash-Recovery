@@ -106,7 +106,9 @@ const EV_GREY = { heat: 2.2, turn: [0.7, 1.6], dist: [180, 520], jump: 900, shed
    swinging `zig` m either side, that together carry it to a spot `dist` m from the player and `turn` rad round; it sheds `shed` points. */
 const EV_INSECT = { heat: 1.4, turn: [0.6, 1.4], dist: [200, 480], darts: [4, 6], dartT: [0.3, 0.5], sp: [170, 230], zig: 70, shed: 7 };
 
-const EV_REPT = null;
+/* Reptilian: after `heat` s under the beam the tic-tac blinks out on the spot (no matter how close it is) and, `gone` s later, pops
+   back `turn` rad round on the player's flank or behind, `dist` m out, already running a fast pass; it sheds `shed` points. */
+const EV_REPT = { heat: 2.6, gone: [0.9, 1.6], turn: [1.2, 2.6], dist: [220, 520], shed: 7 };
 
 const EV_NORDIC = null;
 
@@ -133,10 +135,11 @@ function craftFly(c, dt) {
     const tp = P.pos, col = S.col, pop = (g) => { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 260); fxSparks(c.pos, 26, 34, col, 0.5); for (let i = 0; i < 14; i++) PA.emit(c.pos.x + rand(-6, 6), c.pos.y + rand(-2, 2), c.pos.z + rand(-6, 6), 0, 0, 0, rand(0.25, 0.5), g ? 5 : 1, g ? 0.5 : 6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxNoise(0.35, g ? 1400 : 180, 0.5 * a, 'bandpass', dd / 343, 1.2, g ? 160 : 1500); sfxTone(g ? 90 : 38, g ? 34 : 96, 0.3, 0.5 * a, 'sine', dd / 343); };
     ai.blinkT = (ai.blinkT ?? rand(8, 13)) - dt;
     if (c.gone) { c.goneT -= dt; if (c.goneT > 0) return; // reappear a little further out or a little closer in, on a new bearing
-      const d0 = Math.hypot(c.pos.x - tp.x, c.pos.z - tp.z), a = Math.atan2(c.pos.z - tp.z, c.pos.x - tp.x) + rand(0.4, 1.3) * (Math.random() < 0.5 ? -1 : 1); let d = clamp(d0 + rand(80, 220) * (Math.random() < 0.5 ? -1 : 1), 160, 520), x = tp.x + Math.cos(a) * d, z = tp.z + Math.sin(a) * d; const da = Math.hypot(x - AREA.x, z - AREA.z); if (da > AREA.r * 1.3) { x = lerp(x, AREA.x, 0.5); z = lerp(z, AREA.z, 0.5); }
+      const d0 = Math.hypot(c.pos.x - tp.x, c.pos.z - tp.z), a = Math.atan2(c.pos.z - tp.z, c.pos.x - tp.x) + rand(0.4, 1.3) * (Math.random() < 0.5 ? -1 : 1); let d = clamp(d0 + rand(80, 220) * (Math.random() < 0.5 ? -1 : 1), 160, 520), x = tp.x + Math.cos(a) * d, z = tp.z + Math.sin(a) * d; const da = Math.hypot(x - AREA.x, z - AREA.z); if (da > AREA.r * 1.3) { x = lerp(x, AREA.x, 0.5); z = lerp(z, AREA.z, 0.5); } if (ai.re) { x = ai.re.x; z = ai.re.z; ai.re = null; }
       c.pos.set(x, heightAt(x, z) + rand(S.alt[0], S.alt[1]), z); const tx = -(z - tp.z), tz = x - tp.x, tl = Math.hypot(tx, tz) || 1, sg = Math.random() < 0.5 ? -1 : 1; c.vel.set(tx / tl * 70 * sg, 0, tz / tl * 70 * sg); c.g.rotation.y = yawTo(c.vel.x, c.vel.z); c.g.rotation.z = 0;
       c.gone = false; c.g.visible = true; c.g.position.copy(c.pos); pop(true); ai.blinkT = hot ? rand(5, 8) : rand(9, 15); ai.away = true; ai.t = rand(3, 5); pickPt(0.5 * AREA.r, 1.3 * AREA.r); if (typeof guide !== 'undefined') { guide.t = Math.min(guide.t, 2.5); guide.lostT = 0; } return; }
     const dP = Math.hypot(tp.x - c.pos.x, tp.z - c.pos.z);
+    if (c.heat > EV_REPT.heat) { /* held too long: blink out now and come back on the flank (see EV_REPT) */ pop(false); ai.re = skySpot(c, EV_REPT.turn, EV_REPT.dist, S.alt, ai.re || v3()); craftMoved(c, EV_REPT.shed); c.gone = true; c.goneT = rand(EV_REPT.gone[0], EV_REPT.gone[1]); c.g.visible = false; c.vel.set(0, 0, 0); return; }
     if (ai.blinkT <= 0 && dP > 160) { pop(false); c.gone = true; c.goneT = rand(0.7, 1.5); c.g.visible = false; c.vel.set(0, 0, 0); return; }
     if (ai.t <= 0 || !ai.run) { ai.run = true; ai.t = rand(9, 13); ai.away = false; }
     if (!ai.away && dP < 90) { ai.away = true; ai.t = rand(4, 6); pickPt(0.8 * AREA.r, 1.6 * AREA.r); } if (ai.away && ai.t <= 0) ai.away = false;
