@@ -592,8 +592,7 @@ function buildPlayerRig() {
     g.userData.ads = [0, -0.034, -0.3]; g.userData.pistol = 1;
   });
   mk(g => { // knife
-    const bl = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.2, 4).rotateX(-Math.PI / 2), mat(0x8e9498, { metalness: 0.95, roughness: 0.18 })); bl.scale.set(0.14, 1, 1); bl.position.set(0, 0.02, -0.2); g.add(bl); C(g, 0.014, 0.013, 0.11, poly, 0, 0.015, -0.045, 10); B(g, 0.012, 0.05, 0.012, dark, 0, 0.015, -0.1, 0.003);
-    limb(g, [0.14, -0.22, 0.3], [0.01, 0.0, -0.01], 0.042, sleeve); hand(g, 0.0, 0.012, -0.05, 1.05); g.userData.ads = [0.1, -0.1, -0.3];
+    vmKnife(g, { limb, gm, steel, sleeve, glove });
   });
   mk(g => { // directed-energy emitter
     const shell = mat(0x1b1e1c, { roughness: 0.5, metalness: 0.5, map: metalTex }); C(g, 0.062, 0.058, 0.56, shell, 0, 0.03, -0.08, 20); for (const z of [-0.3, -0.16, 0.02]) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.008, 8, 24), steel); r.position.set(0, 0.03, z); g.add(r); }
