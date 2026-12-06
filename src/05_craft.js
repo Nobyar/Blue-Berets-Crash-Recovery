@@ -110,7 +110,9 @@ const EV_INSECT = { heat: 1.4, turn: [0.6, 1.4], dist: [200, 480], darts: [4, 6]
    back `turn` rad round on the player's flank or behind, `dist` m out, already running a fast pass; it sheds `shed` points. */
 const EV_REPT = { heat: 2.6, gone: [0.9, 1.6], turn: [1.2, 2.6], dist: [220, 520], shed: 7 };
 
-const EV_NORDIC = null;
+/* Nordic: the most patient. After `heat` s under the beam the boomerang banks into one long, smooth arc round the player at `sp`
+   m/s, `turn` rad round to a spot `dist` m out, climbing up to `climb` m over the top of its usual height; it sheds `shed` points. */
+const EV_NORDIC = { heat: 2.0, turn: [1.0, 2.0], dist: [300, 600], climb: 60, sp: 125, shed: 15 };
 
 function craftFly(c, dt) {
   const S = c.S, ai = c.ai, hot = c.beamT > 0, ground = heightAt(c.pos.x, c.pos.z); ai.t -= dt; c.beamT -= dt; c.heat = hot ? (c.heat || 0) + dt : Math.max(0, (c.heat || 0) - dt * 0.5);
@@ -152,7 +154,10 @@ function craftFly(c, dt) {
   } else { // nordic: graceful, evades by distance
     ai.ph = (ai.ph || rand(6)) + dt * 0.12; let tx = AREA.x + Math.sin(ai.ph * 1.3) * AREA.r * 1.3, tz = AREA.z + Math.cos(ai.ph) * AREA.r * 1.3;
     if (hot || c.dis > 15) { const dx = c.pos.x - P.pos.x, dz = c.pos.z - P.pos.z, L = Math.hypot(dx, dz) || 1; tx = c.pos.x + dx / L * 120 + Math.sin(c.t * 0.5) * 70; tz = c.pos.z + dz / L * 120 + Math.cos(c.t * 0.5) * 70; const dA = Math.hypot(tx - AREA.x, tz - AREA.z); if (dA > AREA.r * 1.15) { tx = lerp(tx, AREA.x, 0.5) + dz / L * 120; tz = lerp(tz, AREA.z, 0.5) - dx / L * 120; } }
-    const ty = heightAt(tx, tz) + lerp(S.alt[0], S.alt[1], 0.5 + 0.5 * Math.sin(c.t * 0.21)) + (hot ? 60 : 0), d = T1.set(tx, ty, tz).sub(c.pos); if (d.length() > 1) d.normalize().multiplyScalar(hot ? 72 : 48); c.vel.lerp(d, Math.min(1, dt * 0.7)); c.pos.addScaledVector(c.vel, dt);
+    if (!ai.sw && c.heat > EV_NORDIC.heat) { /* held too long: bank into a long arc round the player (see EV_NORDIC) */ const to = skySpot(c, EV_NORDIC.turn, EV_NORDIC.dist, [S.alt[1] * 0.8, S.alt[1] + EV_NORDIC.climb]), cx = P.pos.x, cz = P.pos.z, b0 = Math.atan2(c.pos.z - cz, c.pos.x - cx), b1 = b0 + angDiff(Math.atan2(to.z - cz, to.x - cx), b0), r0 = Math.hypot(c.pos.x - cx, c.pos.z - cz), r1 = Math.hypot(to.x - cx, to.z - cz);
+      ai.sw = { b0, b1, r0, r1, cx, cz, y0: c.pos.y, y1: to.y, u: 0, T: Math.max(3, (Math.abs(b1 - b0) * (r0 + r1) / 2 + Math.abs(r1 - r0)) / EV_NORDIC.sp) }; craftMoved(c, EV_NORDIC.shed); }
+    const sw = ai.sw; let swy = 0; if (sw) { sw.u += dt / sw.T; const u = Math.min(1, sw.u + 0.08), e = u * u * (3 - 2 * u), b = lerp(sw.b0, sw.b1, e), r = lerp(sw.r0, sw.r1, e); tx = sw.cx + Math.cos(b) * r; tz = sw.cz + Math.sin(b) * r; const o = Math.hypot(tx - AREA.x, tz - AREA.z); if (o > SKY_R) { tx = AREA.x + (tx - AREA.x) * SKY_R / o; tz = AREA.z + (tz - AREA.z) * SKY_R / o; } swy = lerp(sw.y0, sw.y1, e); if (sw.u >= 1) ai.sw = null; }
+    const ty = sw ? swy : heightAt(tx, tz) + lerp(S.alt[0], S.alt[1], 0.5 + 0.5 * Math.sin(c.t * 0.21)) + (hot ? 60 : 0), d = T1.set(tx, ty, tz).sub(c.pos); if (d.length() > 1) d.normalize().multiplyScalar(sw ? EV_NORDIC.sp : hot ? 72 : 48); c.vel.lerp(d, Math.min(1, dt * (sw ? 1.6 : 0.7))); c.pos.addScaledVector(c.vel, dt);
     c.g.rotation.y = lerp(c.g.rotation.y, c.g.rotation.y + angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y), dt * 2); c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 0.5) * 0.1 + clamp(angDiff(yawTo(c.vel.x, c.vel.z), c.g.rotation.y) * 1.2, -0.45, 0.45), Math.min(1, dt * 2));
   }
   // the leash: whatever it is doing, the craft is held to its working area, so it comes down where the mission expects it. Past
