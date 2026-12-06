@@ -63,7 +63,16 @@ function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
   c.pos.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]) + 80; c.ai.tgt.copy(c.pos);
-  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); } return c;
+  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); c.summon = SUMMON_T; c.gone = true; c.g.visible = false; for (const d of c.drones) d.g.visible = false; } return c;
+}
+/* The summoning: when the alert goes out the craft is not over the camp yet. For SUMMON_T seconds the psionic assets work to pull
+   it in (the chatter is in SUMMON, 055_lines.js); until then it is hidden, silent and cannot be touched, then it arrives over its
+   first-contact spot. Was 0: the craft was in the sky the moment the mission started. */
+const SUMMON_T = 15;
+function craftArrive(c, quiet) {
+  c.summon = 0; c.gone = false; c.g.visible = true; for (const d of c.drones) d.g.visible = true; c.g.position.copy(c.pos);
+  if (!quiet) { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 400), col = c.S.col; fxSparks(c.pos, 40, 45, col, 0.8); for (let i = 0; i < 24; i++) PA.emit(c.pos.x + rand(-c.R, c.R), c.pos.y + rand(-3, 3), c.pos.z + rand(-c.R, c.R), 0, 0, 0, rand(0.4, 0.8), 6, 0.6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxTone(30, 110, 1.4, 0.55 * a, 'sine', dd / 343); sfxNoise(1.6, 160, 0.45 * a, 'lowpass', dd / 343, 0.8, 50); P.shake = Math.min(1.5, P.shake + 0.4 * a); }
+  if (typeof onCraftArrived === 'function') onCraftArrived(c, quiet);
 }
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
@@ -114,7 +123,7 @@ function craftFly(c, dt) {
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
-  if (c.state !== 'flying') return; c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
+  if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
   const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
   // keep the crash inside the map
   const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
@@ -394,7 +403,7 @@ function settleWreck(c) {
 }
 function updateCraft(dt) {
   const c = G.craft; if (G.flyby) { craftFly(G.flyby, dt); if (G.flyby) { const fb = G.flyby; fb.g.position.copy(fb.pos); fb.g.rotation.y += dt * 3; fb.light.position.copy(fb.pos); fb.light.position.y -= 12; fb.light.intensity = 220; } }
-  if (!c) return; c.t += dt;
+  if (!c) return; if (c.summon > 0) { c.summon -= dt; if (c.summon > 0) return; craftArrive(c); } c.t += dt;
   if (c.state === 'flying') { craftFly(c, dt); if (c.beamT < -1.5) c.dis = Math.max(0, c.dis - 1.3 * dt); if (c.dis >= 100) disableCraft(c); }
   else if (c.state === 'falling') craftFall(c, dt);
   if (c.state !== 'wrecked') c.g.position.copy(c.pos);
@@ -488,6 +497,8 @@ function breakStructure(s, impulse) {
   fxDust(T4.set(s.x, heightAt(s.x, s.z) + 1, s.z), 12, s.r, 3, 3); sfxNoise(0.5, 900, 0.5 / (1 + Math.hypot(s.x - P.pos.x, s.z - P.pos.z) / 40), 'bandpass', 0, 1.2, 200); sfxTone(220, 60, 0.4, 0.2 / (1 + Math.hypot(s.x - P.pos.x, s.z - P.pos.z) / 40), 'sawtooth');
 }
 // ---------- vehicles (raycast-wheel rigid body) ----------
+/* handling constants per vehicle; the 4x4s use these defaults, the snowmobile (05b_sled.js) its own SLED_K. len: suspension length; spring/damp: per contact, scaled by mass/1900; mu: tyre grip; side: lateral stiffness; fwdF/revF: drive per driven contact; vTop: speed where drive fades out; brake: braking per contact; roll: rolling resistance; drag/drag0: air drag; vMax: hard cap; steerHi/steerLo/steerV/steerRate: lock at a crawl, lock at speed, speed between them, how fast it turns in; bodyH: body top for corner contacts and collisions; hitR: collision circle; wheelR: wheel radius; upright: rider lean that rights the body */
+const VEH_K = { len: 0.72, spring: 54000, damp: 5600, mu: 1.05, side: 0.32, fwdF: 3100, revF: 2000, vTop: 30, brake: 6500, roll: 55, drag: 1.0, drag0: 25, vMax: 45, steerHi: 0.52, steerLo: 0.1, steerV: 24, steerRate: 7, bodyH: 1.6, hitR: 0.95, wheelR: 0.42, upright: 0 };
 let doeTex = null;
 function doeDecal() { // drawn once: roundel, atom device, DOE in heavy capitals, small department line. Our own device, not the official seal.
   if (!doeTex) { const c = document.createElement('canvas'); c.width = 600; c.height = 144; const g = c.getContext('2d'); g.clearRect(0, 0, 600, 144);
@@ -499,7 +510,7 @@ function doeDecal() { // drawn once: roundel, atom device, DOE in heavy capitals
 }
 class Vehicle {
   constructor(type, x, z, yaw) {
-    this.type = type; const big = type === 'pulse'; this.pos = v3(x, heightAt(x, z) + 0.7, z); this.quat = new THREE.Quaternion().setFromAxisAngle(UP, yaw); this.vel = v3(); this.angVel = v3(); this.mass = big ? 3400 : 1900; this.steer = 0; this.thr = 0; this.hb = false;
+    this.type = type; this.K = VEH_K; const big = type === 'pulse'; this.pos = v3(x, heightAt(x, z) + 0.7, z); this.quat = new THREE.Quaternion().setFromAxisAngle(UP, yaw); this.vel = v3(); this.angVel = v3(); this.mass = big ? 3400 : 1900; this.steer = 0; this.thr = 0; this.hb = false;
     const wb = big ? 1.9 : 1.45, tw = big ? 1.0 : 0.92; this.wheels = [[-tw, -wb], [tw, -wb], [-tw, wb], [tw, wb]].map(([wx, wz]) => ({ lp: v3(wx, 0, wz), comp: 0, front: wz < 0, spin: 0 }));
     this.I = v3(this.mass * (1.7 * 1.7 + wb * wb * 5) / 12, this.mass * (4 + wb * wb * 5) / 12, this.mass * (4 + 1.7 * 1.7) / 12 * 1.5);
     this.half = v3(tw + 0.1, 0, wb + 0.75); this.g = new THREE.Group(); scene.add(this.g); this.build(big);
@@ -572,29 +583,31 @@ class Vehicle {
   }
   step(dt, input) {
     if (!(dt > 1e-5)) return;
-    const m = this.mass, on = !!input; this.steer = lerp(this.steer, on ? input.s * lerp(0.52, 0.1, clamp(this.vel.length() / 24, 0, 1)) : 0, Math.min(1, dt * 7)); this.thr = on ? input.t : 0; this.hb = on ? input.hb : true;
+    const m = this.mass, K = this.K, on = !!input; this.steer = lerp(this.steer, on ? input.s * lerp(K.steerHi, K.steerLo, clamp(this.vel.length() / K.steerV, 0, 1)) : 0, Math.min(1, dt * K.steerRate)); this.thr = on ? input.t : 0; this.hb = on ? input.hb : true;
     const sub = 4, h = Math.min(dt, 0.04) / sub, R = TM, right = v3(), up = v3(), fw = v3(), A = v3(), n = v3(), vA = v3(), F = v3(), tq = v3(), wf = v3(), side = v3(), rel = v3();
     for (let s = 0; s < sub; s++) {
       R.makeRotationFromQuaternion(this.quat); R.extractBasis(right, up, fw); fw.negate(); F.set(0, -m * 9.81, 0); tq.set(0, 0, 0); let grounded = 0;
       const fwdSpeed = this.vel.dot(fw);
       for (const w of this.wheels) {
-        A.copy(w.lp).applyQuaternion(this.quat).add(this.pos); const gh = heightAt(A.x, A.z) + roughAt(A.x, A.z), d = A.y - gh, len = 0.72; w.pc = w.comp; w.comp = 0;
+        A.copy(w.lp).applyQuaternion(this.quat).add(this.pos); const gh = heightAt(A.x, A.z) + roughAt(A.x, A.z), d = A.y - gh, len = K.len; w.pc = w.comp; w.comp = 0;
         if (d < len && up.y > 0.15) {
           grounded++; normalAt(A.x, A.z, n); const comp = Math.min(len - d, 0.6); w.comp = comp; rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel));
-          const Fn = Math.max(0, 54000 * (m / 1900) * comp - 5600 * (m / 1900) * vA.dot(n));
+          const Fn = Math.max(0, K.spring * (m / 1900) * comp - K.damp * (m / 1900) * vA.dot(n));
           wf.copy(fw); if (w.front) wf.applyAxisAngle(up, this.steer); wf.addScaledVector(n, -wf.dot(n)).normalize(); side.crossVectors(wf, n).normalize();
-          const vl = vA.dot(wf), vs = vA.dot(side), mu = 1.05 * Fn; let fl = 0;
+          const vl = vA.dot(wf), vs = vA.dot(side), mu = K.mu * (w.muL || 1) * Fn, muS = K.mu * (w.muS || 1) * Fn; let fl = 0;
           if (this.hb && !w.front) fl = clamp(-vl * m * 0.25 / h * 0.2, -mu, mu);
-          else { if (this.thr * fwdSpeed >= -0.5 || Math.abs(fwdSpeed) < 2) fl = this.thr * (this.thr > 0 ? 3100 : 2000) * (m / 1900) * clamp(1.15 - Math.abs(fwdSpeed) / 30, 0, 1); else fl = clamp(-Math.sign(vl) * 6500 * (m / 1900), -mu, mu); fl -= vl * 55; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.08, -mu * 0.5, mu * 0.5); }
-          let fs = clamp(-vs * m * 0.25 / h * 0.32, -mu, mu); const mag = Math.hypot(fl, fs); if (mag > mu && mag > 0) { fl *= mu / mag; fs *= mu / mag; }
-          T2.copy(n).multiplyScalar(Fn).addScaledVector(wf, fl).addScaledVector(side, fs); F.add(T2); rel.addScaledVector(up, -d * 0.45); tq.add(T1.crossVectors(rel, T2)); w.spin += vl * h / 0.42;
+          else if (w.drive === false) { fl = -vl * K.roll * 0.4; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.02, -mu * 0.2, mu * 0.2); } /* skis: they glide, they do not drive or brake */
+          else { if (this.thr * fwdSpeed >= -0.5 || Math.abs(fwdSpeed) < 2) fl = this.thr * (this.thr > 0 ? K.fwdF : K.revF) * (m / 1900) * clamp(1.15 - Math.abs(fwdSpeed) / K.vTop, 0, 1); else fl = clamp(-Math.sign(vl) * K.brake * (m / 1900), -mu, mu); fl -= vl * K.roll; if (!on) fl = clamp(-vl * m * 0.25 / h * 0.08, -mu * 0.5, mu * 0.5); }
+          let fs = clamp(-vs * m * 0.25 / h * K.side, -muS, muS); const mag = Math.hypot(fl / mu, fs / muS); if (mag > 1) { fl /= mag; fs /= mag; }
+          T2.copy(n).multiplyScalar(Fn).addScaledVector(wf, fl).addScaledVector(side, fs); F.add(T2); rel.addScaledVector(up, -d * 0.45); tq.add(T1.crossVectors(rel, T2)); w.spin += vl * h / K.wheelR;
         }
       }
       // body corner contacts keep it from sinking / allow rollover recovery
-      for (let i = 0; i < 8; i++) { A.set((i & 1 ? 1 : -1) * this.half.x, i & 2 ? 1.6 : 0.15, (i & 4 ? 1 : -1) * this.half.z).applyQuaternion(this.quat).add(this.pos); const pen = heightAt(A.x, A.z) - A.y; if (pen > 0) { rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel)); T2.set(0, Math.max(0, pen * 90000 - vA.y * 9000), 0); T2.x = -vA.x * 2500; T2.z = -vA.z * 2500; F.add(T2); tq.add(T1.crossVectors(rel, T2)); } }
-      F.addScaledVector(this.vel, -(this.vel.length() * 1.0 + 25));
+      for (let i = 0; i < 8; i++) { A.set((i & 1 ? 1 : -1) * this.half.x, i & 2 ? K.bodyH : 0.15, (i & 4 ? 1 : -1) * this.half.z).applyQuaternion(this.quat).add(this.pos); const pen = heightAt(A.x, A.z) - A.y; if (pen > 0) { rel.subVectors(A, this.pos); vA.copy(this.vel).add(T1.crossVectors(this.angVel, rel)); T2.set(0, Math.max(0, pen * 90000 - vA.y * 9000), 0); T2.x = -vA.x * 2500; T2.z = -vA.z * 2500; F.add(T2); tq.add(T1.crossVectors(rel, T2)); } }
+      if (K.upright && grounded >= 2) tq.addScaledVector(fw, right.y * K.upright * m * 9.81); /* the rider shifts his weight against the lean */
+      F.addScaledVector(this.vel, -(this.vel.length() * K.drag + K.drag0));
       this.vel.addScaledVector(F, h / m); TQ.copy(this.quat).invert(); T1.copy(tq).applyQuaternion(TQ); T1.set(T1.x / this.I.x, T1.y / this.I.y, T1.z / this.I.z).applyQuaternion(this.quat); this.angVel.addScaledVector(T1, h); this.angVel.multiplyScalar(Math.exp(-(grounded ? 1.6 : 0.3) * h)); if (grounded >= 3) { const rr = this.angVel.dot(fw); this.angVel.addScaledVector(fw, -rr * Math.min(1, 6 * h)); }
-      if (this.vel.length() > 45) this.vel.setLength(45); if (this.angVel.length() > 6) this.angVel.setLength(6);
+      if (this.vel.length() > K.vMax) this.vel.setLength(K.vMax); if (this.angVel.length() > 6) this.angVel.setLength(6);
       this.pos.addScaledVector(this.vel, h); const wl = this.angVel.length(); if (wl > 1e-5) { TQ.setFromAxisAngle(T1.copy(this.angVel).multiplyScalar(1 / wl), wl * h); this.quat.premultiply(TQ).normalize(); }
     }
     this.pos.x = clamp(this.pos.x, -EDGE, EDGE); this.pos.z = clamp(this.pos.z, -EDGE, EDGE); const gh2 = heightAt(this.pos.x, this.pos.z); if (this.pos.y < gh2 + 0.2) { this.pos.y = gh2 + 0.2; if (this.vel.y < 0) this.vel.y = 0; }
@@ -602,7 +615,7 @@ class Vehicle {
     if (this.jolt > 0.09 && sp > 5 && G.t - (this.joltT || 0) > 0.25) { this.joltT = G.t; const k = Math.min(1, this.jolt * 4) * (P.veh === this ? 1 : 0.4 / (1 + this.pos.distanceTo(P.pos) / 20)); sfxNoise(0.09, 140, 0.5 * k, 'lowpass', 0, 0.8, 60); sfxNoise(0.05, 900, 0.12 * k, 'bandpass', 0.01, 1.5); if (P.veh === this) P.shake = Math.min(1.2, P.shake + 0.12 * k); }
     // rocks, trunks and walls: three contact circles along the body, so the nose stops at the obstacle instead of the middle of the truck
     T3.set(0, 0, -1).applyQuaternion(this.quat).setY(0).normalize(); let hit = null, hitAt = 0;
-    for (const off of [-this.half.z + 0.5, 0, this.half.z - 0.5]) { T4.copy(this.pos).addScaledVector(T3, -off); const h = collideCircle(T4, 0.95, this.pos.y - 0.4, this.pos.y + 1.6); if (h) { hit = h; hitAt = off; break; } }
+    for (const off of [-this.half.z + 0.5, 0, this.half.z - 0.5]) { T4.copy(this.pos).addScaledVector(T3, -off); const h = collideCircle(T4, K.hitR, this.pos.y - 0.4, this.pos.y + K.bodyH); if (h) { hit = h; hitAt = off; break; } }
     if (hit) { if (hit.ref && !hit.ref.dead && sp > 3.5) { breakStructure(hit.ref, T1.copy(this.vel).multiplyScalar(0.6).setY(3)); this.vel.multiplyScalar(0.8); }
       else { const along = this.vel.dot(T3); this.pos.addScaledVector(T3, hitAt > 0 ? 0.12 : hitAt < 0 ? -0.12 : 0); this.vel.addScaledVector(T3, -along * 1.3); this.vel.multiplyScalar(0.55); this.angVel.y += (hitAt > 0 ? 1 : -1) * Math.sign(this.steer || 1) * 0.3;
         if (sp > 4) { const k = clamp(sp / 20, 0.2, 1.2); this.takeDamage(k * 0.22); if (P.veh === this) { P.shake += 0.5 * k; sfxNoise(0.25, 420, 0.6 * k, 'lowpass', 0, 0.7, 120); sfxNoise(0.12, 2600, 0.25 * k, 'bandpass', 0.02, 2); if (k > 0.5) sfxNoise(0.2, 5000, 0.2 * k, 'highpass', 0.05); } else if (this.pos.distanceTo(P.pos) < 80) sfxNoise(0.25, 420, 0.3 * k / (1 + this.pos.distanceTo(P.pos) / 30), 'lowpass'); } } }
@@ -610,7 +623,7 @@ class Vehicle {
     if (sp > 4) for (const c of chars) { if (c.state !== 'alive' || c.hidden) continue; const d = Math.hypot(c.pos.x - this.pos.x, c.pos.z - this.pos.z); if (d < 1.9 && Math.abs(c.pos.y - this.pos.y) < 2.5) { if (c.team === 'alien') damageChar(c, sp * 9, T1.copy(this.vel).normalize(), P.veh === this ? 'player' : 'team'); else { rightOf(yawTo(this.vel.x, this.vel.z), T1); const sd = Math.sign((c.pos.x - this.pos.x) * T1.x + (c.pos.z - this.pos.z) * T1.z) || 1; c.pos.x += T1.x * sd * 0.4; c.pos.z += T1.z * sd * 0.4; } } }
     // visuals
     this.g.position.copy(this.pos); this.g.quaternion.copy(this.quat);
-    this.wheels.forEach((w, i) => { const wm = this.wm[i]; wm.position.set(w.lp.x, w.lp.y - (0.72 - 0.42) + Math.min(w.comp, 0.35), w.lp.z); wm.rotation.set(-w.spin, w.front ? this.steer : 0, 0, 'YXZ'); });
+    if (this.wm) this.wheels.forEach((w, i) => { const wm = this.wm[i]; wm.position.set(w.lp.x, w.lp.y - (0.72 - 0.42) + Math.min(w.comp, 0.35), w.lp.z); wm.rotation.set(-w.spin, w.front ? this.steer : 0, 0, 'YXZ'); });
     if (this.swheel) this.swheel.rotation.z = this.steer * 3; const lit = P.veh === this ? sstep(0.2, 0.5, env.night) : 0;
     if (P.veh === this && LP.lampOwner !== this) { LP.lampOwner = this; LP.lamps.forEach((l, i) => { const a = this.lampAt[i]; this.g.add(l, l.target); l.position.set(a[0], a[1], a[2]); l.target.position.set(a[3], a[4], a[5]); l.intensity = 0; }); }
     if (LP.lampOwner === this) { const k = Math.min(1, dt * 6); const ex = (G.settings.preset === 'low' ? 0.7 : 1) / Math.max(1, G.expoK || 1); LP.lamps[0].intensity = lerp(LP.lamps[0].intensity, lit * 110 * ex, k); LP.lamps[1].intensity = lerp(LP.lamps[1].intensity, lit * 260 * ex, k); } // inverse-square falloff, scaled against the night exposure, so nothing close to the nose burns out // dipped beam plus a narrow long-range bar: no blown-out patch in front of the hood
@@ -618,6 +631,7 @@ class Vehicle {
     if (this.clusterC && (P.veh === this || this.pos.distanceTo(P.pos) < 12) && (G.t * 6 | 0) !== this.clT) { this.clT = G.t * 6 | 0; this.drawCluster(); } if (this.smoke) { T4.set(0.1, 0.7, -this.half.z + 0.9).applyQuaternion(this.quat); this.smoke.pos.copy(this.pos).add(T4); }
     if (this.arr) { this.arr.rotation.y += dt * 0.6; const ch = clamp(1 - down.pulseCool / 18, 0, 1); for (const t of this.arr.children) t.material.emissiveIntensity = 0.3 + ch * 2.2 + (down.pulseCool > 17 ? 20 : 0); }
     const dustN = sp > 5 && this.wheels.some(w => w.comp > 0) ? sp * dt * 1.6 : 0; if (Math.random() < dustN) { T4.copy(this.pos).addScaledVector(this.vel, -0.12); T4.y = gh2 + 0.3; fxDust(T4, 1, 0.8, 1.5, 2.8, undefined, 0.3, 4); }
+    if (this.post) this.post(dt, sp, gh2);
   }
 }
 function enterVehicle(v) { P.veh = v; v.enterT = G.t; P.vyaw = 0; P.pitch = 0; P.stance = 0; bodyRig.visible = false; vm.visible = false; $('scope').style.opacity = 0; sfxNoise(0.15, 700, 0.3, 'bandpass'); sfxNoise(0.06, 300, 0.4, 'lowpass', 0.25); onEnterVehicle(v); }
@@ -625,7 +639,7 @@ function exitVehicle() { const v = P.veh; if (!v) return; if (G.driverFig) G.dri
 function driveCamera(dt) {
   // third person: the camera rides behind and above the truck, swings round after it with a little lag, can be orbited with the
   // mouse and drifts back behind the truck when left alone; it never goes under the ground
-  const v = P.veh, ta = touchAxis(), big = v.type === 'pulse', back = big ? 9.5 : 7.2, high = big ? 4.2 : 3.0; P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.05;
+  const v = P.veh, ta = touchAxis(), big = v.type === 'pulse', back = v.camBack || (big ? 9.5 : 7.2), high = v.camHigh || (big ? 4.2 : 3.0); P.pos.copy(v.pos); P.shake = Math.max(0, P.shake - dt * 1.6); const sh = P.shake * P.shake * 0.05;
   T2.set(0, 0, -1).applyQuaternion(v.quat); const hy = yawTo(T2.x, T2.z); if (P.camYaw === undefined || P.camVeh !== v) { P.camYaw = hy; P.camVeh = v; camera.position.copy(v.pos).add(T1.set(Math.sin(hy) * back, high, Math.cos(hy) * back)); }
   let dy = hy - P.camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.camYaw += dy * (1 - Math.exp(-dt * 3.2));
   if (Math.abs(mouse.dx) < 0.5) P.vyaw = lerp(P.vyaw, 0, Math.min(1, dt * 1.2 * clamp(v.vel.length() / 3, 0, 1))); P.vyaw = clamp(P.vyaw, -2.6, 2.6); P.pitch = clamp(P.pitch, -0.5, 0.45);
@@ -634,18 +648,28 @@ function driveCamera(dt) {
   if (Math.abs(camera.fov - 70) > 0.1) { camera.fov = 70; camera.updateProjectionMatrix(); }
   seatDriver(v, dt);
   v.input = { t: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s: (keys.left ? 1 : 0) - (keys.right ? 1 : 0) - ta.x, hb: !!keys.jump };
-  truckAudio(true, v, v.input, v.type === 'pulse');
+  if (v.type === 'sled') { truckAudio(false); sledAudio(true, v, v.input); } else { sledAudio(false); truckAudio(true, v, v.input, v.type === 'pulse'); }
 }
+const CONVOY_GAP = 14, CONVOY_BOOST = 1.4; // metres the team 4x4 keeps behind the player's vehicle; throttle multiple it may use to catch up
 // the team's own 4x4 drives itself: it trails the player's vehicle, keeps a gap, and rolls to a stop when the player gets out
 function teamDrive(v, dt) {
   const riders = G.team.some(c => c.riding === v); if (!riders && !v.ai) return null; v.ai = riders;
-  const lead = P.veh && P.veh !== v ? P.veh : null, R = TM; R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
-  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -16); } else tgt = T2.copy(P.pos);
+  const w = G.wreck, cv = w && G.phase === 'secure' && w.cv && w.cv.off ? w.cv : null; // the player detoured: the truck makes for the stand-off off the wreck on its own
+  const lead = !cv && P.veh && P.veh !== v ? P.veh : null, R = TM;
+  if ((lead || (cv && !cv.parked)) && G.team.some(c => !c.static && c.state === 'alive' && !c.riding)) { v.lagT = 0; return { t: 0, s: 0, hb: true }; } // still boarding: nobody gets left behind
+ R.makeRotationFromQuaternion(v.quat); R.extractBasis(T1, T2, T3); T3.negate(); const fwd = T3, spd = v.vel.dot(fwd);
+  let tgt; if (lead) { R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); tgt = T2.copy(lead.pos).addScaledVector(T4, -CONVOY_GAP); } else if (cv) tgt = T2.set(cv.x, 0, cv.z); else tgt = T2.copy(P.pos);
   const dx = tgt.x - v.pos.x, dz = tgt.z - v.pos.z, dist = Math.hypot(dx, dz), ang = Math.atan2(fwd.z * dx - fwd.x * dz, fwd.x * dx + fwd.z * dz); // signed angle to the target, left positive
   // called up to a player on foot and not there in twenty seconds: it comes in from behind him, out of sight, rather than leave the team stranded
-  if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
+  if (cv) { // at the stand-off it pulls up and the men get out. If it has not made it in two minutes, and the player is nowhere near, it is put there
+    if (dist < 8) { if (Math.abs(v.vel.dot(fwd)) < 1) cv.parked = true; return { t: v.vel.dot(fwd) > 0.5 ? -0.6 : 0, s: 0, hb: true }; }
+    if (G.t - cv.t0 > 120 && v.pos.distanceTo(P.pos) > 200 && Math.hypot(cv.x - P.pos.x, cv.z - P.pos.z) > 200) { v.tpN = (v.tpN || 0) + 1; const bx = cv.x + (cv.x - w.pos.x) * 0.2, bz = cv.z + (cv.z - w.pos.z) * 0.2; v.pos.set(bx, heightAt(bx, bz) + 0.8, bz); v.quat.setFromAxisAngle(UP, yawTo(w.pos.x - bx, w.pos.z - bz)); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; cv.t0 = G.t; return { t: 0, s: 0, hb: true }; } }
+  else if (!lead && riders) { v.fetchT = dist > 60 ? (v.fetchT || 0) + dt : 0; if (v.fetchT > 20) { v.fetchT = 0; v.tpN = (v.tpN || 0) + 1; const pf = fwdOf(P.yaw, T4), px = P.pos.x - pf.x * 48, pz = P.pos.z - pf.z * 48; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.setFromAxisAngle(UP, P.yaw); v.vel.set(0, 0, 0); v.angVel.set(0, 0, 0); v.chk = null; return { t: 0, s: 0, hb: true }; } } else v.fetchT = 0;
   if (lead) { v.lagT = dist > 140 ? (v.lagT || 0) + dt : 0; if (v.lagT > 8) { v.lagT = 0; v.tpN = (v.tpN || 0) + 1; R.makeRotationFromQuaternion(lead.quat); R.extractBasis(T1, T2, T4); T4.negate(); const px = lead.pos.x - T4.x * 60, pz = lead.pos.z - T4.z * 60; v.pos.set(px, heightAt(px, pz) + 0.8, pz); v.quat.copy(lead.quat); v.vel.copy(lead.vel); v.angVel.set(0, 0, 0); v.chk = null; } } else v.lagT = 0;
-  const want = lead ? clamp((dist - 10) * 0.7, 0, Math.min(26, lead.vel.length() + 4)) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, 1); if (dist < 16 && !lead) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
+  // following: close the gap quickly (the further back, the faster it may go) and, when well behind, push harder than a player can
+  // (CONVOY_BOOST) so the two 4x4s stay together; it never noses past the player's vehicle
+  const want = lead ? clamp((dist - 6) * 0.8, 0, Math.min(32, lead.vel.length() + 4 + dist * 0.12)) : cv ? clamp((dist - 4) * 0.5, 0, 16) : clamp((dist - 14) * 0.5, 0, 14); let t = clamp((want - spd) * 0.25, -1, lead && dist > CONVOY_GAP + 8 ? CONVOY_BOOST : 1);
+  if (lead && (v.pos.x - lead.pos.x) * T4.x + (v.pos.z - lead.pos.z) * T4.z > -CONVOY_GAP * 0.5) t = Math.min(t, spd > 1 ? -0.5 : 0); if (dist < 16 && !lead && !cv) t = spd > 0.5 ? -0.6 : 0; // on foot: it comes to the player and pulls up short
   let s = clamp(ang * 1.6, -1, 1); if (Math.abs(ang) > 1.3 && spd > 6) t = Math.min(t, 0.15);
   // look ahead: two feelers; if one is blocked, steer away from it. If still stuck, back out on opposite lock for a moment.
   if (!v.chk) v.chk = { t: 0, x: v.pos.x, z: v.pos.z }; v.chk.t += dt; v.stuck = 0; if (v.chk.t > 1.5) { if (t > 0.15 && Math.hypot(v.pos.x - v.chk.x, v.pos.z - v.chk.z) < 1.2) v.stuck = 9; v.chk.t = 0; v.chk.x = v.pos.x; v.chk.z = v.pos.z; } if (v.stuck > 1.2) { v.backT = 1.8; v.stuck = 0; v.stuckN = (v.stuckN || 0) + 1; v.backS = (ang > 0 ? -1 : 1) * (v.stuckN % 2 ? 1 : -1); v.detT = 3.5; v.detS = -v.backS; }
@@ -660,7 +684,7 @@ function teamDrive(v, dt) {
     for (const da of order) { if (v.navHold > 0 && v.navDa && da === 0) continue; if (clear(ang + da)) { pick = da; break; } }
     if (pick === null) { s = pref; t = Math.min(t, 0.3); } else if (pick !== 0) { s = clamp((ang + pick) * 1.6, -1, 1); t = Math.min(t, Math.abs(pick) < 0.7 ? 0.65 : 0.4); if (pick !== v.navDa) { v.navDa = pick; v.navS = Math.sign(pick); v.navHold = 1.4; } } else v.navDa = 0; }
   if (spd < -0.5) s = -s;
-  return { t, s, hb: !lead && spd < 1 && dist < 16 };
+  return { t, s, hb: !lead && !cv && spd < 1 && dist < 16 };
 }
 // ---- the emitter's beam: a white-blue core inside a cobalt sheath and a wide violet-blue halo. Each layer is soft at its edges,
 // carries charge bands that run toward the target, and widens with distance so it still reads as a beam a kilometre out.
@@ -700,7 +724,7 @@ function updateBeamFx(o, e, hit, dt) {
   B.until = G.t + 0.05;
 }
 function hideBeamFx() { if (beamFx && G.t > (beamFx.until || 0)) { beamFx.on = 0; for (const k of ['core', 'sheath', 'halo', 'pulses', 'hot', 'corona', 'flare', 'neckC', 'neckS']) beamFx[k].visible = false; } }
-function updateVehicles(dt) { for (const v of G.vehicles) { v.step(dt, P.veh === v ? v.input : (v.team ? teamDrive(v, dt) : null)); } if (!P.veh) truckAudio(false); }
+function updateVehicles(dt) { for (const v of G.vehicles) { v.step(dt, P.veh === v ? v.input : (v.team ? teamDrive(v, dt) : null)); } if (!P.veh) { truckAudio(false); sledAudio(false); } }
 
 // ground texture under the tyres: a little roughness everywhere, more over rock and scree, almost none on the graded road
 function roughAt(x, z) { const b = biomeAt(x, z), amp = b === 4 ? 0.012 : b === 6 ? 0.03 : b === 1 || b === 5 ? 0.075 : b === 2 ? 0.02 : 0.045; return (vnoise(x * 1.7, z * 1.7) - 0.5) * 2 * amp + (hash2(x * 3 | 0, z * 3 | 0) - 0.5) * amp * 0.4; }
@@ -718,5 +742,5 @@ function brushContact(v, sp, gh) {
 // the player's own figure at the wheel, seen from the chase camera: seated, hands on the wheel, head turning with the steering
 function seatDriver(v, dt) {
   let d = G.driverFig; if (!d || d.state === 'gone' || !chars.includes(d)) { d = G.driverFig = new Char('soldier', v.pos.x, v.pos.z, { role: 'a3', name: 'SIX', pose: 'sit', static: true, driving: true }); if (d.gun) { d.gun.visible = false; d.gun = null; } }
-  const big = v.type === 'pulse'; T1.set(v.seat.x, big ? 0.52 : 0.32, v.seat.z + 0.14).applyQuaternion(v.quat); d.pos.copy(v.pos).add(T1); T2.set(0, 0, -1).applyQuaternion(v.quat); d.yaw = yawTo(T2.x, T2.z) + v.steer * 0.25; d.hidden = false; d.state = 'alive'; d.hp = 100; d.pose = 'sit'; d.speedNow = 0; d.steer = v.steer; updateChar(d, dt);
+  const big = v.type === 'pulse'; T1.set(v.seat.x, v.seatY ?? (big ? 0.52 : 0.32), v.seat.z + 0.14).applyQuaternion(v.quat); d.pos.copy(v.pos).add(T1); T2.set(0, 0, -1).applyQuaternion(v.quat); d.yaw = yawTo(T2.x, T2.z) + v.steer * 0.25; d.hidden = false; d.state = 'alive'; d.hp = 100; d.pose = 'sit'; d.straddle = v.footY || 0; d.speedNow = 0; d.steer = v.steer; updateChar(d, dt);
 }
