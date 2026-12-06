@@ -109,4 +109,27 @@ const OPLINES = {
     recall: ['Siberia. I saw the reptilian from the tent before the array did. It looked up at the sky and I felt it look at me. I have not slept a full night since.', 'The greys in the desert put a picture in my head of a house I lived in as a child. The house was empty. I think it was a warning.', 'When the nordic craft came down in Antarctica, the whole session went white. Like snow on every channel. The viewer before me never came back from that white.', 'The hive hull in the Amazon. I counted a hundred minds and then I stopped counting because they started counting me.', 'There was a retrieval I am not allowed to describe. I will tell you only this: the piece they brought back could hear me. It still can.'],
   },
 };
+// The summoning. From the alert until the craft arrives (SUMMON_T in 05_craft.js) the psionic assets are pulling it in and the team
+// waits on them; once it is over the camp the team spots it and calls out its coordinates (bearing, range, elevation).
+// open / pull / near / ping / arrive are the viewer's; ack and spot are keyed by operator. tok is what a spotter needs to read a
+// fix: the bearing and range words and the elevation, spoken with the digit clips.
+const SUMMON = {
+  open: ['Session is open. All three of us are on it. We are reaching out past the weather.', 'We have a mind out there. Very far. We are reaching for it now.', 'Eyes closed, hands on the table. We are calling it in.', 'We have a thread to it. Thin. We are pulling on it.'],
+  ack: {
+    lead: ['Copy, Oracle. All elements, eyes on the sky. Nobody fires until it is here.', 'Copy. Bring it to us, Oracle. Everyone else, quiet on the net.'],
+    a1: ['Bravo One copies. Eyes up on the ridgeline.', 'Bravo One, scanning north to east. Nothing yet.'],
+    weapons: ['Hammer is up. Emitter is warm. Waiting on the tent.', 'Hammer copies. Array is charged. Give me something to shoot.'],
+  },
+  pull: ['It hears us. It does not want to come. We are pulling.', 'It is resisting. Hold the picture. Hold it.', 'We have its attention. It is turning toward the valley.', 'It is fighting the thread. Two of us are holding, one is pulling.', 'It is heavy. Like dragging a boat ashore with our minds.'],
+  near: ['It is close. It is coming through. Any second.', 'Almost here. Watch the sky over the camp.', 'Here it comes. It is crossing over now.', 'It is slipping through. Eyes up, all of you.'],
+  ping: ['Not yet. We are still pulling it in.', 'It is not here yet. Give us a few seconds.', 'We are holding the thread. It is on its way.', 'Wait. The session is working. It is coming.'],
+  arrive: ['That is the one we called.', 'It came through. That is our contact.', 'There. That is the mind we were holding.'],
+  spot: {
+    a1: ['Contact, contact!', 'Eyes on! Bravo One has it.', 'Still on it. Tracking.'],
+    a2: ['Contact! I have it!', 'Bravo Two, eyes on.', 'Moving. Updating.'],
+    a3: ['Contact! There, there!', 'Bravo Three has the craft.', 'It is moving. New fix.'],
+    weapons: ['Hammer has it.', 'Hammer, eyes on. Tracking.', 'Hammer, still on it.'],
+  },
+  tok: ['Bearing', 'Range', 'meters.', 'Low on the horizon.', 'High.', 'Almost overhead.'],
+};
 const pk = x => Array.isArray(x) ? pick(x) : x;

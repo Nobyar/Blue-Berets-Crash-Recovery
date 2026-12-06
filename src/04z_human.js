@@ -160,7 +160,7 @@ function poseHuman(c, out) {
   const dt = G.dt || 0.016, real = c.speedNow; c.spS = lerp(c.spS ?? real, real, 1 - Math.exp(-dt * 9)); c.accS = lerp(c.accS || 0, (real - (c.spP ?? real)) / Math.max(dt, 1e-3), 1 - Math.exp(-dt * 5)); c.spP = real;
   c.speedNow = c.spS; poseCharBase(c, out); c.speedNow = real;
   if (c.driving && c.pose === 'sit') { // hands at ten and two, turning with the wheel; elbows down and out
-    const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), st = (c.steer || 0) * 0.5; for (const [ha, el, sh, sd] of [[7, 5, 3, -1], [8, 6, 4, 1]]) { const q = out[ha]; q.copy(out[1]).addScaledVector(f, 0.24 * H).addScaledVector(r, sd * 0.085 * H * Math.cos(st) ).addScaledVector(UP, -0.1 * H + sd * Math.sin(st) * 0.07 * H);
+    const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), st = (c.steer || 0) * 0.5, bar = !!c.straddle; for (const [ha, el, sh, sd] of [[7, 5, 3, -1], [8, 6, 4, 1]]) { const q = out[ha]; if (bar) { q.copy(out[1]).addScaledVector(f, 0.27 * H + sd * Math.sin(st * 2.8) * 0.17 * H).addScaledVector(r, sd * 0.17 * H * Math.cos(st * 2.8)).addScaledVector(UP, -0.13 * H); } else q.copy(out[1]).addScaledVector(f, 0.24 * H).addScaledVector(r, sd * 0.085 * H * Math.cos(st) ).addScaledVector(UP, -0.1 * H + sd * Math.sin(st) * 0.07 * H); /* on handlebars the grips swing fore and aft as the bar turns */
       const L = 0.158 * H, dd = Math.min(out[sh].distanceTo(q), L * 1.98), off = Math.sqrt(Math.max(L * L - dd * dd / 4, 0)); _a.set(0, -0.8, 0).addScaledVector(r, sd * 0.6).normalize(); out[el].copy(out[sh]).add(q).multiplyScalar(0.5).addScaledVector(_a, off); } return; }
   if (c.pose !== 'stand' || c.state === 'ragdoll') return;
   const H = c.kd.h, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), p = ((c.phase % TAU) + TAU) % TAU, mv = sstep(0.05, 0.7, c.spS), idle = 1 - mv, by = c.pos.y;
@@ -169,7 +169,7 @@ function poseHuman(c, out) {
   let drop = Math.min(g13, g14, 0) * 0.85 + Math.max(g13, g14, 0) * 0.15;
   // at rest the weight goes onto one leg, slowly, and now and then changes over
   const sh = Math.sin(G.t * 0.21 + c.seed * 3) > 0 ? 1 : -1; c.shift = lerp(c.shift ?? sh, sh, 1 - Math.exp(-dt * 1.2)); const ws = c.shift * idle * 0.028 * H, wd = Math.abs(c.shift) * idle * 0.012 * H; drop -= wd;
-  const lean = clamp(c.accS, -6, 6) * 0.012 * H, hipDrop = Math.sin(p) * 0.012 * H * mv, breathe = Math.sin(G.t * 1.5 + c.seed) * 0.003 * H;
+  const lean = clamp(c.accS, -6, 6) * 0.012 * H, hipDrop = Math.sin(p - Math.PI * (gaitOf(c.spS).duty - 0.5)) * 0.012 * H * mv, breathe = Math.sin(G.t * 1.5 + c.seed) * 0.003 * H;
   for (let i = 0; i <= 10; i++) { const q = out[i]; q.y += drop; q.x += r.x * ws; q.z += r.z * ws; }
   for (const i of [0, 1, 3, 4]) { const q = out[i]; q.x += f.x * lean - r.x * ws * 0.55; q.z += f.z * lean - r.z * ws * 0.55; q.y += breathe; }
   out[0].x += f.x * lean * 0.3 - r.x * ws * 0.25; out[0].z += f.z * lean * 0.3 - r.z * ws * 0.25;
@@ -189,7 +189,7 @@ function drawHuman(c) {
   for (const e of R.ends) { _hy.subVectors(p[e.b], p[e.a]).normalize(); e.g.position.copy(p[e.b]); _hin.copy(_hlf).multiplyScalar(e.sd); if (c.gun && alive && c.pose === 'stand') _hin.addScaledVector(_hup, e.sd > 0 ? -0.2 : 0.9); basisQ(e.g.quaternion, _hy, _hin); }
   // boots: flat to the ground when planted, toe down as the heel lifts, toe up reaching for the next step
   for (let i = 0; i < 2; i++) { const ft = p[13 + i], kn = p[11 + i], g = R.boots[i];
-    if (alive && c.pose === 'stand') { const lift = ft.y - heightAt(ft.x, ft.z), ph = (((c.phase + (i ? Math.PI : 0)) % TAU) + TAU) % TAU, sw = ph > Math.PI ? (ph - Math.PI) / Math.PI : -1, pitch = sw < 0 ? 0 : clamp(lift * 6, 0, 0.9) * (sw < 0.55 ? 1 : -0.6) * clamp(c.spS || 0, 0, 1);
+    if (alive && c.pose === 'stand') { const lift = ft.y - heightAt(ft.x, ft.z), ph = (((c.phase + (i ? Math.PI : 0)) % TAU) + TAU) % TAU, du = gaitOf(c.spS || 0).duty, u0 = ph / TAU, sw = u0 >= du ? (u0 - du) / (1 - du) : -1, pitch = clamp(lift * 6, 0, 0.9) * (sw < 0 || sw < 0.55 ? 1 : -0.6) * clamp(c.spS || 0, 0, 1); /* the heel lifts before toe-off too, so the boot tips onto its toe at the end of the stance */
       normalAt(ft.x, ft.z, T4); T3.copy(fwdOf(c.yaw, _f)).addScaledVector(T4, -_f.dot(T4)).normalize(); T1.crossVectors(T4, T3); g.quaternion.setFromRotationMatrix(_hm.makeBasis(T1, T4, T3)).multiply(_hq2.setFromAxisAngle(_hin.set(1, 0, 0), pitch)); g.position.copy(ft); }
     else { _hy.subVectors(kn, ft).normalize(); basisQ(g.quaternion, _hy, _hfw); g.position.copy(ft); } }
   // head: steady on the neck; watches the player when close and idle, the threat when aiming, otherwise scans
