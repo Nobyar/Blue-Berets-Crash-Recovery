@@ -1,7 +1,8 @@
 // ===== intro briefing =====
 // Plays before the title the first time the page is opened (and from the title's "Replay briefing" button). A typed memo: the
 // briefing officer's lines hammered out one character at a time in a typewriter face over a still night sky, with the menu score
-// running low underneath his voice. No photographs, no flashes. Skippable at any time.
+// running low underneath his voice. No photographs, no flashes. Skippable at any time, but only on purpose: Esc, the END
+// BRIEFING button or B/Start on a pad. Clicks and taps on the memo itself do nothing, so a double-click on BEGIN cannot end it.
 const INTRO = { on: false, t: 0, skip: null, lines: [
   ['This briefing does not exist.', 3.3],
   ['Since nineteen forty-seven, craft of non-human origin have entered our airspace at will. For most of that time, all we could do was watch.', 10.0],
@@ -19,8 +20,12 @@ function introClack(hard) { // one typebar strike: a short click plus a little f
 function introVoiced() { return PACK.json && INTRO.lines.every(l => ('brief_' + vhash(l[0])) in PACK.dur); }
 // each paragraph is spoken once, as it starts; if its recording is missing, the browser's own voice reads it instead
 function introSay(text) { if (!playVoice('brief', [text], true)) say(text, 'brief'); }
+/* INTRO_EVERY: true = the briefing screen comes up every time the page is opened; false = only until a player has heard it
+   through or ended it on purpose (bb_intro in localStorage) */
+const INTRO_EVERY = true;
+function introDue() { if (INTRO_EVERY) return true; try { return !localStorage.getItem('bb_intro'); } catch (e) { return true; } }
 function startIntro(replay) {
-  const el = $('intro'), cv = $('introcv'); INTRO.on = true; INTRO.t = 0; INTRO.t0 = performance.now(); INTRO.done = false; INTRO.said = -1; INTRO.typed = 0; INTRO.go = false; if (typeof loadVoicePack === 'function' && PACK.json) loadVoicePack(); el.style.display = 'block'; $('title').style.visibility = 'hidden';
+  if (INTRO.on) return; const el = $('intro'), cv = $('introcv'); INTRO.on = true; INTRO.t = 0; INTRO.t0 = performance.now(); INTRO.done = false; INTRO.said = -1; INTRO.typed = 0; INTRO.go = false; INTRO.last = 0; if (typeof loadVoicePack === 'function' && PACK.json) loadVoicePack(); el.style.display = 'block'; $('title').style.visibility = 'hidden';
   initAudio(); if (AU.on) { MM.fast = true; MM.duck = 0.55; menuMusic(0, true); }
   cv.width = innerWidth; cv.height = innerHeight; requestAnimationFrame(introFrame);
 }
@@ -31,7 +36,10 @@ function endIntro() { if (!INTRO.on) return; INTRO.on = false; $('intro').style.
   if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (e) { }
   try { localStorage.setItem('bb_intro', '1'); } catch (e) { } }
 function introFrame(now) {
-  if (!INTRO.on) return; requestAnimationFrame(introFrame); const t = INTRO.t = (now - INTRO.t0) / 1000, cv = $('introcv'), g = cv.getContext('2d'), W = cv.width, H = cv.height; if (cv.width !== innerWidth) { cv.width = innerWidth; cv.height = innerHeight; }
+  if (!INTRO.on) return; requestAnimationFrame(introFrame);
+  /* a long frame (first-load shader work, a tab left in the background) moves the memo on by half a second at most, so no
+     paragraph's start can slip past the 0.6 s window in which its voice is cued */
+  if (INTRO.last && now - INTRO.last > 500) INTRO.t0 += now - INTRO.last - 500; INTRO.last = now; const t = INTRO.t = (now - INTRO.t0) / 1000, cv = $('introcv'), g = cv.getContext('2d'), W = cv.width, H = cv.height; if (cv.width !== innerWidth) { cv.width = innerWidth; cv.height = innerHeight; }
   // timeline: which line is being spoken, and how far into it we are
   // the script is read in full, one paragraph after another: each stays up for the length of its recording plus a breath, and
   // nothing starts until the officer's recordings are in (they ride in audio.json), or ten seconds have passed, after which
@@ -54,6 +62,6 @@ function introFrame(now) {
   const x0 = Math.max(40, W / 2 - maxCh * fs * 0.31), y0 = Math.max(70, Math.min(H * 0.2, H - 60 - page.length * lh)); const jr = mulberry(3);
   page.forEach(([row, live], li) => { const y = y0 + li * lh; let x = x0; for (let k = 0; k < row.length; k++) { const j = jr(); g.fillStyle = live ? `rgba(236,230,214,${0.82 + j * 0.18})` : `rgba(236,230,214,${0.42 + j * 0.1})`; g.fillText(row[k], x + (j - 0.5) * 0.8, y + (jr() - 0.5) * 1.1); x += fs * 0.6; } if (live && k_last(row, page, li) && Math.floor(t * 2.6) % 2 === 0) { g.fillStyle = 'rgba(236,230,214,0.85)'; g.fillRect(x + 1, y - fs * 0.78, fs * 0.55, fs * 0.9); } });
   function k_last(row, pg, li) { return li === pg.length - 1 || !pg[li + 1][1]; }
-  g.font = `13px ${TYPE_FONT}`; g.fillStyle = 'rgba(232,226,207,0.55)'; g.textAlign = 'right'; g.fillText('ESC OR TAP TO SKIP', W - 24, H - 76); g.textAlign = 'left';
+  g.font = `13px ${TYPE_FONT}`; g.fillStyle = 'rgba(232,226,207,0.55)'; g.textAlign = 'right'; g.fillText('ESC TO SKIP', W - 24, H - 76); g.textAlign = 'left';
   g.fillStyle = 'rgba(0,0,0,' + (t < 1 ? 1 - t : t > total - 1.4 ? (t - (total - 1.4)) / 1.4 : 0) + ')'; g.fillRect(0, 0, W, H);
 }
