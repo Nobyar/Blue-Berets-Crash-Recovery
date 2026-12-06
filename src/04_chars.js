@@ -523,7 +523,7 @@ function moveChar(c, tx, tz, speed, dt, stopDist = 0.6) {
   if (hum) { const tgt = Math.min(speed * align * align, Math.sqrt(2 * GAIT.brake * 0.8 * Math.max(d - stopDist, 0)) + 0.25), dv = tgt - c.speedNow; c.speedNow += clamp(dv, -GAIT.brake * dt, GAIT.accel * dt * (1 - 0.5 * clamp(c.speedNow / 7, 0, 1))); }
   else c.speedNow = lerp(c.speedNow, speed * align * align * Math.min(1, d / 1.5 + 0.3), dt * 3.2);
   fwdOf(c.yaw, T1); c.pos.x += T1.x * c.speedNow * dt; c.pos.z += T1.z * c.speedNow * dt;
-  if (collideCircle(c.pos, 0.4, c.pos.y, c.pos.y + 1.5)) { rightOf(c.yaw, T1); c.pos.x += T1.x * dt * 2 * (c.side || 1); c.pos.z += T1.z * dt * 2 * (c.side || 1); }
+  if (collideCircle(c.pos, 0.4, c.pos.y, c.pos.y + 1.5)) { c.blockT = (c.blockT || 0) + dt; if (c.blockT > 1.5) { c.side = -(c.side || 1); c.blockT = -2; } /* pressed against the same wall too long: the sidestep is fighting the walk, so try the other way round */ rightOf(c.yaw, T1); c.pos.x += T1.x * dt * 2 * (c.side || 1); c.pos.z += T1.z * dt * 2 * (c.side || 1); } else if (c.blockT > 0) c.blockT = Math.max(0, c.blockT - dt);
   c.pos.x = clamp(c.pos.x, -EDGE, EDGE); c.pos.z = clamp(c.pos.z, -EDGE, EDGE); c.pos.y = heightAt(c.pos.x, c.pos.z); return false;
 }
 function faceChar(c, x, z, dt, rate = 6) { const d = angDiff(yawTo(x - c.pos.x, z - c.pos.z), c.yaw); if (Math.abs(d) > 0.3 && c.speedNow < 0.5) c.stepT = 0.25; c.yaw += clamp(d * Math.min(1, dt * rate), -dt * 4.5, dt * 4.5); }
