@@ -25,7 +25,7 @@ args = sys.argv[1:]; FORCE = '--force' in args
 ONLY = set(args[args.index('--only') + 1].split(',')) if '--only' in args else None
 TIER = set(args[args.index('--tier') + 1].split(',')) if '--tier' in args else None
 CAT = set(args[args.index('--cat') + 1].split(',')) if '--cat' in args else None
-TAKES = 8
+TAKES = int(os.environ.get("TAKES", 5))
 # Pocket TTS is unreliable on very short input (a lone digit or word comes out as something else), so digits and the one-word
 # coordinate fragments are read by Kokoro, as are the few lines Pocket never gets right in TAKES tries (meta engine 'kokoro')
 KOKORO_ONLY = {'Bearing', 'Range', 'meters.', 'High.'}
