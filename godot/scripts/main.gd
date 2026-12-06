@@ -249,6 +249,12 @@ func _shot(a: Array) -> void:
 	cam.rotation = Vector3(deg_to_rad(float(a[5])), deg_to_rad(float(a[4])), 0)
 	cam.current = true
 	world.update_grass(cam.position, 99)
+	if a.size() > 9:  # optional weapon model at the hip (or aimed with a 10th arg "ads"), as in play
+		var vr := Node3D.new(); vr.scale = Vector3.ONE * 0.74; cam.add_child(vr)
+		var g := Viewmodel.build(a[9]); vr.add_child(g)
+		var ad: Vector3 = g.get_meta("ads")
+		g.position = ad if a.size() > 10 and a[10] == "ads" else Vector3(0.2, -0.2, -0.42)
+		cam.near = 0.03
 	await _save(a[8])
 	get_tree().quit()
 

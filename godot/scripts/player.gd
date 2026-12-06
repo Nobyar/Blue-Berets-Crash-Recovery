@@ -51,6 +51,11 @@ var swap_t := 0.0
 var knife_t := 0.0
 var frozen := 0.0
 var hurt_flash := 0.0
+var swx := 0.0   # weapon sway from mouse motion, as P.swx / P.swy
+var swy := 0.0
+var sp_k := 0.0
+var last_shot := -99.0
+var vm_t := 0.0
 
 var cam: Camera3D
 var vm_root: Node3D
@@ -86,7 +91,7 @@ func _ready() -> void:
 		ammo.append(wd.get("mag", 0))
 		reserve.append(wd.get("res", 0))
 	var fill := OmniLight3D.new()   # a soft key light on the weapon only (layer 2), so the gun reads at dusk and at night
-	fill.light_cull_mask = 2; fill.omni_range = 1.4; fill.light_energy = 0.55; fill.light_color = Color(1.0, 0.95, 0.9)
+	fill.light_cull_mask = 2; fill.omni_range = 1.4; fill.light_energy = 0.04; fill.light_color = Color(1.0, 0.95, 0.9)
 	cam.add_child(fill); fill.position = Vector3(0.35, 0.25, 0.1)
 	flash_light = SpotLight3D.new()
 	flash_light.spot_range = 60; flash_light.spot_angle = 22; flash_light.light_energy = 3.0; flash_light.visible = false
@@ -200,6 +205,8 @@ func tick(dt: float) -> void:
 	else:
 		vyaw = clampf(vyaw - _mouse.x * sens, -2.6, 2.6)
 	pitch = clampf(pitch - _mouse.y * sens, -1.5, 1.5)
+	swx = lerpf(swx, clampf(_mouse.x * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
+	swy = lerpf(swy, clampf(_mouse.y * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
 	_mouse = Vector2.ZERO
 	if G.t - last_hurt > 6.0: hp = minf(100.0, hp + dt * 4.0)
 	hurt_flash = maxf(0.0, hurt_flash - dt * 1.5)
@@ -316,20 +323,51 @@ func _place_cam(dt: float, roll: float) -> void:
 	var wd := wdef()
 	var tfov := lerpf(BASE_FOV, wd.ads_fov, ads) if veh == null else BASE_FOV
 	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
-	# viewmodel sway / bob / ADS / swap
-	var vm: Node3D = vms[w]
-	var hipp := Vector3(0.16, -0.17, -0.34)
-	var adsp := Vector3(0.0, -0.074, -0.24) if wd.id == "carbine" else (Vector3(0.0, -0.074, -0.17) if wd.id == "dmr" else Vector3(0.0, -0.075, -0.3))
-	if wd.id == "knife": adsp = hipp
-	var p := hipp.lerp(adsp, ads)
-	p.y += sin(bob * PI * 2.0) * 0.008 * minf(1.0, spd / 4.0) - swap_t * 0.5 - land * 0.04
-	p.x += cos(bob * PI) * 0.008 * minf(1.0, spd / 4.0) * (1.0 - ads)
-	if sprinting: p += Vector3(0.05, -0.05, 0.0)
-	vm.position = vm.position.lerp(p, 1.0 - exp(-dt * 20))
-	var sprint_rot := Vector3(-0.25, 0.6, 0.2) if sprinting and wd.id != "knife" else Vector3.ZERO
-	vm.rotation = vm.rotation.lerp(sprint_rot + Vector3(knife_t * -1.2, knife_t * 0.6, 0), 1.0 - exp(-dt * 12))
-	vm_root.visible = veh == null and not dead
+	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
+
+## Weapon pose: hip / aimed position, bob, sway, sprint, swap, kick, reload and knife swing, as updateViewmodel() in
+## 04_chars.js, with the magazine change from reloadMag().
+const ADS_SWAY := 0.15
+func _viewmodel(dt: float, wd: Dictionary) -> void:
+	vm_t += dt
+	var g: Node3D = vms[w]
+	var a := ads
+	var ad: Vector3 = g.get_meta("ads")
+	for r in Viewmodel.parts(g, "rear"): r.visible = a < 0.72
+	sp_k = lerpf(sp_k, 1.0 if sprinting else 0.0, minf(1.0, dt * 8.0))
+	var rt: float = wd.get("rt", 1.0)
+	var ru := clampf(1.0 - reload_t / rt, 0.0, 1.0) if reload_t > 0 else -1.0
+	var rl := sin(minf(1.0, ru / 0.85) * PI) * 0.7 if ru >= 0 else 0.0
+	var seat := sin((ru - 0.7) / 0.1 * PI) if ru > 0.7 and ru < 0.8 else 0.0
+	_reload_mag(g, ru)
+	var spd := Vector2(vel.x, vel.z).length()
+	var bk := minf(1.0, spd / 4.0)
+	var idle := sin(vm_t * 1.4) * 0.003
+	var bobx := cos(bob * PI) * 0.008 * (1.0 - a) * bk
+	var boby := absf(sin(bob * PI)) * 0.008 * (1.0 - a) * bk
+	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 9.0)
+	var swk := 1.0 - a * (1.0 - ADS_SWAY)
+	var mel := knife_t
+	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk - sp_k * 0.07,
+		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 - sp_k * 0.05 - sin(land * PI) * 0.03,
+		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25)
+	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) - sp_k * 0.25 + mel * 0.5,
+		swx * 2.0 * swk + sp_k * 0.75 + rl * 0.3,
+		rl * 0.5 + swx * 1.5 * swk - mel * 0.8)
+	vm_root.visible = veh == null and not dead and not (wd.id == "dmr" and a > 0.85)
+
+func _reload_mag(g: Node3D, ru: float) -> void:
+	var m := Viewmodel.part(g, "mag")
+	if m == null: return
+	var y0: float = g.get_meta("mag_y0")
+	var drop: float = g.get_meta("mag_drop")
+	m.visible = true
+	if ru < 0.14: m.position.y = y0
+	elif ru < 0.3: var k := (ru - 0.14) / 0.16; m.position.y = y0 - drop * k * k
+	elif ru < 0.45: m.visible = false
+	elif ru < 0.75: var k2 := (ru - 0.45) / 0.3; m.position.y = y0 - drop * (1.0 - k2) * (1.0 - k2)
+	else: m.position.y = y0
 
 # ---------------------------------------------------------------- weapons
 func _weapons(dt: float) -> void:
@@ -379,6 +417,7 @@ func _weapons(dt: float) -> void:
 
 func _fire(wd: Dictionary) -> void:
 	fire_cd = 60.0 / wd.rpm
+	last_shot = G.t
 	ammo[w] -= 1
 	shot_n += 1
 	G.stats.shots = G.stats.get("shots", 0) + 1
@@ -390,7 +429,11 @@ func _fire(wd: Dictionary) -> void:
 	muzzle_light.light_energy = 6.0
 	muzzle_flash.visible = true
 	muzzle_flash.rotation.z = randf() * TAU
-	muzzle_flash.position = Vector3(0.17, -0.12, -1.0).lerp(Vector3(0.0, -0.05, -0.9), ads)
+	# at the muzzle of the gun model, as MUZZLE in 04_chars.js (z along the barrel, flash size)
+	var mz: Array = {"carbine": [-0.57, 1.0], "dmr": [-0.96, 0.55], "pistol": [-0.21, 0.7]}.get(wd.id, [-0.57, 1.0])
+	if muzzle_flash.get_parent() != vms[w]: muzzle_flash.reparent(vms[w], false)
+	muzzle_flash.position = Vector3(0, 0.004, mz[0])
+	muzzle_flash.scale = Vector3.ONE * mz[1] * randf_range(0.8, 1.25) * 1.6
 	G.sfx(wd.snd + str(1 + randi() % 3), Vector3.INF, -3.0, randf_range(0.96, 1.04))
 	var spread: float = lerpf(wd.hip, wd.spread, ads) + Vector2(vel.x, vel.z).length() * 0.002
 	var from := cam.global_position
@@ -459,7 +502,7 @@ func _dew(dt: float) -> void:
 	beam_light.visible = false
 	var c = G.craft
 	var fl: bool = c != null and c.state == "flying" and c.summon <= 0
-	var glow: MeshInstance3D = vms[4].get_node_or_null("glow")
+	var glow := Viewmodel.part(vms[4], "glow") as MeshInstance3D
 	if not beam_on:
 		if glow: glow.material_override.emission_energy_multiplier = 2.0
 		return
