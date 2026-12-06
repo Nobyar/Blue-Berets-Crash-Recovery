@@ -10,6 +10,8 @@
 import json, re, os, sys, subprocess, numpy as np, soundfile as sf
 from scipy import signal
 import sherpa_onnx
+try: import pyworld
+except ImportError: pyworld = None
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, 'out')
 K = os.environ.get('KOKORO', os.path.join(HERE, 'models', 'kokoro-multi-lang-v1_0'))
@@ -30,6 +32,18 @@ ROLE = {
   'tech':    (11, 1.04),   # Salvage: am_adam, the enthusiast
   'viewer':  (3,  0.92),   # Oracle: af_heart, calm, tired
   'mind':    (6,  0.82),   # the voices: af_nicole, breathy
+}
+# How the team sounds under pressure: Kokoro reads every line level, so each radio voice gets its intonation widened and lifted
+# after synthesis (see delivery()). (spread of the pitch movement round the speaker's own centre, lift in semitones, speed factor)
+# Stressed but controlled: higher and livelier than a calm read, but never shouting. Roles not listed keep their plain read.
+ACT = {
+  'lead':    (1.45, 1.0, 1.04),   # Actual: urgent, clipped orders
+  'weapons': (1.40, 0.8, 1.04),   # Hammer: heavy, pushing
+  'a1':      (1.50, 1.2, 1.03),   # Bravo-1: quick and animated
+  'a2':      (1.50, 1.6, 1.05),   # Bravo-2: tight, nervous
+  'a3':      (1.35, 0.6, 1.03),   # Bravo-3: low, but keyed up
+  'tech':    (1.50, 1.2, 1.04),   # Salvage: excited, rushing
+  'viewer':  (1.30, 0.6, 1.02),   # Oracle: strained concentration
 }
 NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner']
 
@@ -83,6 +97,26 @@ def trim(x, sr, thr=0.02, keep=0.03):
 def fade(y, sr, a=0.006, b=0.012):
     fa, fb = int(sr * a), int(sr * b); y[:fa] *= np.linspace(0, 1, fa); y[-fb:] *= np.linspace(1, 0, fb); return y
 def norm(y, p): return y / (np.abs(y).max() + 1e-9) * p
+
+def delivery(x, sr, spread, lift, fp=5.0):
+    # Re-voices a clip with WORLD so it moves like someone under pressure: the slow pitch contour (the rise and fall across
+    # words) is widened round the speaker's centre and lifted a little, while the fast detail is kept so the voice stays its own,
+    # and stressed syllables get a touch louder as they go up, the way a tense voice pushes its key words.
+    if pyworld is None or spread == 1 and lift == 0: return x
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    f0, t = pyworld.harvest(x, sr, f0_floor=60, f0_ceil=500, frame_period=fp)
+    sp = pyworld.cheaptrick(x, f0, t, sr); ap = pyworld.d4c(x, f0, t, sr)
+    v = f0 > 0
+    if v.sum() < 8: return x
+    lf = np.full(len(f0), np.nan); lf[v] = np.log2(f0[v]); idx = np.arange(len(f0))
+    li = np.interp(idx, idx[v], lf[v])                                     # bridge the unvoiced gaps
+    sm = signal.filtfilt(*signal.butter(2, 6 / (500 / fp), "low"), li)   # ~6 Hz: the intonation, not the jitter
+    c = np.median(li[v]); dev = sm - c
+    new = c + lift / 12 + dev * spread + (li - sm)
+    f1 = np.where(v, 2 ** new, 0.0)
+    g = 10 ** (np.clip(dev * (spread - 1) * 12, -3, 4) / 20)                # up to +4 dB on the peaks
+    y = pyworld.synthesize(f1, sp * (g ** 2)[:, None], ap, sr, fp)[:len(x)]
+    return norm(y, np.abs(x).max())
 
 def radio(x, sr, lo=300, hi=3400, drive=1.5, hiss=0.006, presence=3.0):
     # a handheld tactical set: telephone band, a presence lift so consonants cut through gunfire, light saturation from the
@@ -171,12 +205,14 @@ def main():
         if ONLY and role not in ONLY: continue
         if not FORCE and key in meta and os.path.exists(os.path.join(OUT, 'vo', key + '.mp3')): continue
         sid, speed = ROLE[role]; sp = spoken(text); wh = role == 'mind' or bool(L.get('whisper'))
+        spread, lift, smul = ACT.get(role, (1, 0, 1)) if not wh and L.get('cat') != 'digit' else (1, 0, 1); speed *= smul
         if wh and role != 'mind': speed *= 0.82   # a radio voice dropped to a whisper
         if not re.search(r'[A-Za-z]', sp): continue
         best = None
         for sp_mul in ((1.0, 0.92, 1.08) if CHECK and L.get('cat') != 'digit' else (1.0,)):
             a = tts.generate(sp, sid=sid, speed=speed * sp_mul); sr = a.sample_rate; x = trim(np.array(a.samples, dtype=np.float64), sr)
             if len(x) < sr * 0.1: continue
+            x = delivery(x, sr, spread, lift)
             y = whisper(x, sr) if wh else chain(role)(x, sr)
             if L.get('cat') == 'digit': y = y[int(sr * 0.02):len(y) - int(sr * 0.04)]
             e = wer(text, hear(y, sr)) if asr and not wh and L.get('cat') != 'digit' else 0.0

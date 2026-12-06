@@ -14,7 +14,7 @@ export default async function (p, errs) {
   const speeds = (process.env.SPEEDS || '1.2,1.5,2.6,3.4,4.4,5.8,7.4').split(',').map(Number);
   const rows = [];
   for (const v of speeds) {
-    const r = await run(`(()=>{const {G,P}=BB,c=G.team[1];for(const m of G.team)m.static=true;
+    const r = await run(`(()=>{const {G,P}=BB,c=G.team[1];for(const m of G.team){if(m._st===undefined)m._st=!!m.static;m.static=true;}
       // flat-ish open patch away from camp
       let bx=0,bz=0,best=1e9;for(let i=0;i<400;i++){const x=(Math.random()-0.5)*1600,z=(Math.random()-0.5)*1600;let r=0;for(let k=0;k<12;k++){r+=Math.abs(BB.heightAt(x+k*5,z)-BB.heightAt(x,z));}if(r<best){best=r;bx=x;bz=z;}}
       BB.teleport(bx-30,bz);c.pos.set(bx,BB.heightAt(bx,bz),bz);c.yaw=Math.PI/2;c.speedNow=0;c.posed=false;c.riding=null;c.hidden=false;c.aim=0;c.crouch=0;
@@ -31,6 +31,6 @@ export default async function (p, errs) {
   // stop: how hard the operator brakes from a run
   const stop = await run(`(()=>{const {G}=BB,c=G.team[1],dt=1/60;const tx=c.pos.x+3,tz=c.pos.z;let acc=0,prev=c.speedNow,t=0,tStop=-1;for(let i=0;i<300;i++){BB.moveChar(c,tx,tz,5,dt,0.6);G.t+=dt;G.dt=dt;BB.step(dt);acc=Math.max(acc,Math.abs(c.speedNow-prev)/dt);prev=c.speedNow;t+=dt;if(tStop<0&&c.speedNow<0.2)tStop=t;}return {stopFromRun:{brake:+acc.toFixed(1),secondsToStop:+tStop.toFixed(2)}}})()`);
   console.log(JSON.stringify(stop));
-  await run(`for(const m of BB.G.team)m.static=false`);
+  await run(`for(const m of BB.G.team){m.static=m._st;delete m._st;}`);
   if (process.env.CRT) console.log('combat rule:', await run(`BB.combatRuleTest().then(r=>r.every(x=>x.pass)?'ALL PASS ('+r.length+' runs)':JSON.stringify(r.filter(x=>!x.pass)))`));
 }
