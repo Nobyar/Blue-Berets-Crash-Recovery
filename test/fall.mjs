@@ -7,7 +7,7 @@ export default async function (p, errs) {
   await run(`BB.debugCmd('ts:0');BB.G.god=true;BB.P.under=false`);
   for (const sp of sps) for (let k = 0; k < reps; k++) {
     await run(`BB.startMission('${sp}')`);
-    const r = await run(`(()=>{const {G,P,heightAt,AREA,LM}=BB;const st=()=>{G.t+=1/60;G.dt=1/60;BB.step(1/60)};for(let i=0;i<60*(8+${k}*4);i++)st();const c=G.craft;c.gone=false;c.g.visible=true;
+    const r = await run(`(()=>{const {G,P,heightAt,AREA,LM}=BB;const st=()=>{G.t+=1/60;G.dt=1/60;BB.step(1/60)};for(let i=0;i<60*(8+${k}*4);i++)st();const c=G.craft;if(c.summon>0)c.summon=1/120;st();c.gone=false;c.g.visible=true;
       let lm=null,pv=c.vel.clone();for(let j=0;j<120;j++){if(Math.hypot(c.vel.x,c.vel.z)>5)lm=c.vel.clone();st();}pv=c.vel.clone();if(Math.hypot(pv.x,pv.z)>5)lm=pv.clone();c.beamT=1;c.dis=100;
       const p0=c.pos.clone(),shot=()=>{const {THREE,scene,renderer,camera}=BB,cam=new THREE.PerspectiveCamera(28,16/9,1,20000),a=Math.atan2(c.vel.z,c.vel.x)+Math.PI/2;cam.position.set(c.pos.x+Math.cos(a)*170,Math.max(c.pos.y-15,heightAt(c.pos.x,c.pos.z)+3),c.pos.z+Math.sin(a)*170);cam.lookAt(c.pos);cam.updateMatrixWorld();renderer.render(scene,cam);return renderer.domElement.toDataURL('image/jpeg',0.7)},alt=c.pos.y-heightAt(c.pos.x,c.pos.z),t0=G.t;let vmax=0;st();
       /* the heading it was flying on just before: the last frame's velocity is already the fall's, so use the craft's own record */
