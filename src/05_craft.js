@@ -102,7 +102,9 @@ function craftMoved(c, shed = 0) { c.moves = (c.moves || 0) + 1; c.heat = 0; c.d
    was, in two straight legs at a right angle, each a blur at `jump` m/s, then hangs dead still again; it sheds `shed` points of disruption. */
 const EV_GREY = { heat: 2.2, turn: [0.7, 1.6], dist: [180, 520], jump: 900, shed: 7 };
 
-const EV_INSECT = null;
+/* Insectoid: the twitchiest. After `heat` s under the beam it scatters: `darts` short zigzag darts of `dartT` s each at `sp` m/s,
+   swinging `zig` m either side, that together carry it to a spot `dist` m from the player and `turn` rad round; it sheds `shed` points. */
+const EV_INSECT = { heat: 1.4, turn: [0.6, 1.4], dist: [200, 480], darts: [4, 6], dartT: [0.3, 0.5], sp: [170, 230], zig: 70, shed: 7 };
 
 const EV_REPT = null;
 
@@ -122,8 +124,10 @@ function craftFly(c, dt) {
     else c.vel.set(0, 0, 0);
     c.g.rotation.y += dt * 1.6; { const lean = clamp(c.vel.length() / 400, 0, 0.3), ya = Math.atan2(c.vel.x, c.vel.z) - c.g.rotation.y; c.g.rotation.x = lerp(c.g.rotation.x, Math.sin(c.t * 0.7) * 0.04 + Math.cos(ya) * lean + (c.dis > 40 ? Math.sin(c.t * 9) * 0.002 * c.dis : 0), Math.min(1, dt * 4)); c.g.rotation.z = lerp(c.g.rotation.z, Math.cos(c.t * 0.9) * 0.04 - Math.sin(ya) * lean, Math.min(1, dt * 4)); }
   } else if (c.species === 'insectoid') { // erratic darting
-    if (ai.t <= 0) { ai.t = hot ? rand(0.6, 1.2) : rand(1.1, 2.4); pickPt(0.2 * AREA.r, 0.8 * AREA.r); ai.sp = rand(40, 80); }
-    const d = T1.subVectors(ai.tgt, c.pos); if (d.length() > 5) d.normalize().multiplyScalar(ai.sp); else d.set(0, 0, 0); c.vel.lerp(d, Math.min(1, dt * 2.2)); c.pos.addScaledVector(c.vel, dt); c.pos.y += Math.sin(c.t * 2.6) * 3.5 * dt;
+    if (c.heat > EV_INSECT.heat && !ai.sc) { ai.sc = Math.round(rand(EV_INSECT.darts[0], EV_INSECT.darts[1])); ai.fin = skySpot(c, EV_INSECT.turn, EV_INSECT.dist, S.alt, ai.fin || v3()); ai.t = 0; craftMoved(c, EV_INSECT.shed); }
+    if (ai.t <= 0) { if (ai.sc) { /* scattering: each dart covers its share of the way to the new spot, swung off to alternate sides */ const n = ai.sc--, fx = ai.fin.x - c.pos.x, fz = ai.fin.z - c.pos.z, fl = Math.hypot(fx, fz) || 1; ai.zz = -(ai.zz || 1); ai.tgt.lerpVectors(c.pos, ai.fin, 1 / n); if (n > 1) { ai.tgt.x += -fz / fl * EV_INSECT.zig * ai.zz; ai.tgt.z += fx / fl * EV_INSECT.zig * ai.zz; ai.tgt.y += rand(-25, 25); } ai.tgt.y = Math.max(ai.tgt.y, heightAt(ai.tgt.x, ai.tgt.z) + S.alt[0]); ai.t = rand(EV_INSECT.dartT[0], EV_INSECT.dartT[1]); ai.sp = rand(EV_INSECT.sp[0], EV_INSECT.sp[1]); }
+      else { ai.t = hot ? rand(0.6, 1.2) : rand(1.1, 2.4); pickPt(0.2 * AREA.r, 0.8 * AREA.r); ai.sp = rand(40, 80); } }
+    const d = T1.subVectors(ai.tgt, c.pos); if (d.length() > 5) d.normalize().multiplyScalar(ai.sp); else d.set(0, 0, 0); c.vel.lerp(d, Math.min(1, dt * (ai.sp > 90 ? 9 : 2.2))); c.pos.addScaledVector(c.vel, dt); c.pos.y += Math.sin(c.t * 2.6) * 3.5 * dt;
     c.g.rotation.y += dt * 2.2; c.g.rotation.z = lerp(c.g.rotation.z, Math.sin(c.t * 2.3) * 0.12, Math.min(1, dt * 3)); c.g.rotation.x = lerp(c.g.rotation.x, Math.cos(c.t * 1.9) * 0.1, Math.min(1, dt * 3));
   } else if (c.species === 'reptilian') { // tic tac: fast level passes, then it is simply somewhere else
     const tp = P.pos, col = S.col, pop = (g) => { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 260); fxSparks(c.pos, 26, 34, col, 0.5); for (let i = 0; i < 14; i++) PA.emit(c.pos.x + rand(-6, 6), c.pos.y + rand(-2, 2), c.pos.z + rand(-6, 6), 0, 0, 0, rand(0.25, 0.5), g ? 5 : 1, g ? 0.5 : 6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxNoise(0.35, g ? 1400 : 180, 0.5 * a, 'bandpass', dd / 343, 1.2, g ? 160 : 1500); sfxTone(g ? 90 : 38, g ? 34 : 96, 0.3, 0.5 * a, 'sine', dd / 343); };
