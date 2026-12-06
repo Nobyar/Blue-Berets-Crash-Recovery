@@ -242,12 +242,15 @@ const markSel = () => { const m = MAPS[selMap]; if (GLOBE.cruise !== selMap) glo
 document.querySelectorAll('#speciesSel button').forEach(b => b.onclick = () => { selSpecies = b.dataset.s; markSel(); }); document.querySelectorAll('#presetSel button').forEach(b => b.onclick = () => { selPreset = b.dataset.p; markSel(); }); document.querySelectorAll('#mapSel button').forEach(b => b.onclick = () => { selMap = b.dataset.m; markSel(); });
 $('deploy').onclick = () => deploy(selSpecies, selPreset, selMap);
 // the briefing: offered on first launch (a click is needed before any sound can play), replayable from the title
-$('introStart').onclick = () => { $('introStart').style.display = 'none'; startIntro(); };
+/* any click, tap or key on the waiting screen begins it (sound needs that first gesture); once it is playing, only Esc or the
+   END BRIEFING button ends it, so the second click of a double-click, or a tap to "continue", cannot throw the briefing away */
+const beginIntro = () => { if (INTRO.on || $('introStart').style.display === 'none') return; $('introStart').style.display = 'none'; startIntro(); };
+$('introStart').onclick = beginIntro;
 $('briefBtn').onclick = () => { $('intro').style.display = 'block'; $('introStart').style.display = 'block'; $('title').style.visibility = 'hidden'; };
-$('introcv').addEventListener('pointerdown', () => { if (INTRO.on) endIntro(); });
+$('introcv').addEventListener('click', beginIntro);
 $('introEnd').onclick = e => { e.stopPropagation(); if (INTRO.on) endIntro(); else { $('intro').style.display = 'none'; $('title').style.visibility = 'visible'; try { localStorage.setItem('bb_intro', '1'); } catch (x) { } } };
-addEventListener('keydown', e => { if (e.code === 'Escape' && INTRO.on) endIntro(); });
-try { if (!localStorage.getItem('bb_intro')) { $('intro').style.display = 'block'; $('title').style.visibility = 'hidden'; } } catch (e) { }
+addEventListener('keydown', e => { if ($('intro').style.display !== 'block' || e.repeat) return; if (e.code === 'Escape') $('introEnd').click(); else if (!INTRO.on && (e.code === 'Enter' || e.code === 'Space')) { e.preventDefault(); beginIntro(); } });
+if (introDue()) { $('intro').style.display = 'block'; $('introStart').style.display = 'block'; $('title').style.visibility = 'hidden'; }
 $('readmeBtn').onclick = () => { $('titleReadme').style.display = $('titleReadme').style.display === 'block' ? 'none' : 'block'; };
 $('titleReadme').innerHTML = $('tab-readme').innerHTML; markSel();
 // a failed asset or a script error should leave a readable note, not a frozen page
