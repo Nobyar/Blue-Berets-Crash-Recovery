@@ -7,12 +7,11 @@ static var _meta := {}
 
 static func meta(id: String) -> Dictionary:
 	if _meta.is_empty():
-		var f := FileAccess.open("res://models/vm.json", FileAccess.READ)
-		_meta = JSON.parse_string(f.get_as_text())
+		_meta = Core.read_json("res://models/vm.json")
 	return _meta.get(id, {})
 
 static func build(id: String) -> Node3D:
-	var g: Node3D = load("res://models/vm_%s.glb" % id).instantiate()
+	var g: Node3D = Core.scene("res://models/vm_%s.glb" % id)
 	var md := meta(id)
 	for mi in g.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D

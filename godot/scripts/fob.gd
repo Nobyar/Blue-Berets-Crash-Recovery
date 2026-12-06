@@ -28,10 +28,9 @@ func build() -> void:
 	var at := func(dx: float, dz: float) -> Vector3: return Vector3(F.x + dx, Core.height_at(F.x + dx, F.z + dz), F.z + dz)
 	truck_spots = [[at.call(8, 16), 2.6], [at.call(14, 10), 2.6], [at.call(26, -4), 2.2]]
 	var mid := Core.map_id
-	var f := FileAccess.open("res://data/world_%s.json" % mid, FileAccess.READ)
-	if f == null: return
-	var W: Dictionary = JSON.parse_string(f.get_as_text())
-	var scn: Node3D = load("res://models/world_%s.glb" % mid).instantiate()
+	var W: Dictionary = Core.read_json("res://data/world_%s.json" % mid)
+	if W.is_empty(): return
+	var scn: Node3D = Core.scene("res://models/world_%s.glb" % mid)
 	add_child(scn)
 	for mi in scn.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D

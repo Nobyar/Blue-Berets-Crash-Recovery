@@ -48,11 +48,33 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--scene": await _scene(args); return
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
 	if args.size() > 0 and args[0] == "--record": _record_test(); return
+	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
 	_build_menu()
 	_load_world(map_sel)
 
 # ---------------------------------------------------------------- world
+## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
+var load_lbl: Label
+func _pack_progress(id: String, f: float) -> void:
+	if load_lbl == null:
+		load_lbl = Label.new()
+		load_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		load_lbl.position += Vector2(-200, -90)
+		load_lbl.custom_minimum_size = Vector2(400, 0)
+		load_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		load_lbl.add_theme_font_size_override("font_size", 16)
+		load_lbl.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
+		layer.add_child(load_lbl)
+	load_lbl.text = "Loading %s … %d%%" % [Core.MAPS[id].name, roundi(f * 100)]
+	load_lbl.visible = f < 1.0
+
+func _ensure_map(id: String) -> void:
+	await Packs.ensure(id, self, _pack_progress)
+	if load_lbl: load_lbl.visible = false
+
 func _load_world(id: String) -> void:
+	await _ensure_map(id)
+	if id != map_sel and G.phase == "menu" and world: return   # another site was picked while this one downloaded
 	if world: world.queue_free(); await get_tree().process_frame
 	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.craft = null; G.player = null; G.mission = null
 	world = load("res://scripts/world.gd").new()
@@ -70,6 +92,7 @@ func _load_world(id: String) -> void:
 	menu_cam.current = true
 
 func _start_game() -> void:
+	await _ensure_map(map_sel)
 	G.phase = "loading"
 	if world: world.queue_free(); await get_tree().process_frame
 	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}
@@ -147,7 +170,7 @@ func _build_menu() -> void:
 	var help := Label.new()
 	help.add_theme_font_size_override("font_size", 12)
 	help.add_theme_color_override("font_color", Color(0.7, 0.72, 0.75))
-	help.text = "WASD move · Shift sprint · Space jump · C/Z crouch/prone · Q/E lean\nLMB fire · RMB aim · R reload · 1-5 weapons (5 = DEW-7 emitter)\nF interact / drive · X psionic assets · N night vision · L light · Esc pause"
+	help.text = "WASD move · Shift sprint · Space jump · C/Z crouch/prone · Q/E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang\nF interact / drive · X psionic assets · N/L night vision/light · Esc pause"
 	v.add_child(help)
 
 # ---------------------------------------------------------------- service record (Profile)
@@ -309,18 +332,100 @@ func _save(path: String) -> void:
 	get_viewport().get_texture().get_image().save_png(path)
 	print("saved ", path)
 
+## One simulated frame of the game loop (test modes), kill cam slow motion included.
+func _tick1(dt: float) -> void:
+	var kc = G.mission.killcam
+	var sd := dt
+	if kc and kc.active():
+		kc.tick(dt); sd = dt * Engine.time_scale
+	else:
+		G.player.tick(dt)
+	G.t += sd
+	world.update_time(sd)
+	G.mission.tick(sd)
+
 func _step(n: int, dt: float = 1.0 / 30.0) -> void:
 	for i in n:
-		var kc = G.mission.killcam
-		var sd := dt
-		if kc and kc.active():
-			kc.tick(dt); sd = dt * Engine.time_scale
-		else:
-			G.player.tick(dt)
-		G.t += sd
-		world.update_time(sd)
-		G.mission.tick(sd)
+		_tick1(dt)
 		if i % 15 == 0: await get_tree().process_frame
+
+## Soak: random play through every phase (god mode off, so the player dies and respawns), with the craft brought down
+## by aim-assisted DEW fire. Reports node, orphan and memory growth, the mission's effect list, and the slowest ticks.
+## Fails on growth that does not level off, on a stuck phase, or on script errors (caught by the runner's log).
+func _soak(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var mins := float(a[3]) if a.size() > 3 else 4.0
+	await _start_game()
+	var P = G.player; var M = G.mission
+	G.god = false
+	var rng := RandomNumberGenerator.new(); rng.seed = 7
+	var keys := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_SHIFT, KEY_C, KEY_Z, KEY_Q, KEY_E]
+	var taps := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_G, KEY_B, KEY_F, KEY_N, KEY_L, KEY_X, KEY_R, KEY_SPACE, KEY_LEFT, KEY_RIGHT]
+	var samples: Array = []
+	var worst: Array = []
+	var deaths := 0
+	var steps := int(mins * 60 * 30)
+	var next_act := 0; var next_tp := 0
+	var was_dead := false
+	for i in steps:
+		if i >= next_act:
+			next_act = i + rng.randi_range(8, 45)
+			for k in keys: P.held[k] = rng.randf() < 0.25
+			if rng.randf() < 0.5: P._pressed[taps[rng.randi() % taps.size()]] = true
+			P._lmb = rng.randf() < 0.45; P._rmb = rng.randf() < 0.3
+			P._mouse = Vector2(rng.randf_range(-300, 300), rng.randf_range(-80, 80))
+		if i >= next_tp:
+			next_tp = i + 30 * 20
+			if P.veh: P.veh.exit_vehicle()
+			var spots: Array = [M.fob.spawn, M.fob.dish_spot]
+			if G.wreck.has("pos"): spots += [G.wreck.pos + Vector3(14, 0, 6), G.wreck.pos + Vector3(-10, 0, -12)]
+			var tp: Vector3 = spots[rng.randi() % spots.size()]
+			P.spawn_at(tp, rng.randf() * TAU)
+		# keep the mission moving: aim the DEW at the craft while it flies, breach and tag when there
+		var c = G.craft
+		if c and c.state == "flying" and c.visible and i % 300 < 150:
+			P.select(4); P._lmb = true
+			P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
+			P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
+		# every 30 s, push the story on a step if random play hasn't: down the craft, breach, tag the tech, walk to the LZ
+		if i % 900 == 450:
+			if c and c.state == "flying" and G.phase == "bringdown" and G.t > 90: c.disable()
+			elif G.wreck.has("pos") and not M.hatch_open and M.charge_t <= 0 and c and c.state != "flying" and G.t > 150:
+				var hp_: Vector3 = c.hatch_p
+				P.spawn_at(hp_ + c.hatch_n * 3.0, Core.yaw_to(-c.hatch_n.x, -c.hatch_n.z)); M.interact()
+			elif G.phase == "secure":
+				for al in M.live_aliens(): if rng.randf() < 0.5: M.damage_char(al, 60, Vector3.FORWARD, "player")
+			elif G.phase == "recover" and M.item:
+				P.spawn_at(M.item.global_position + Vector3(2.5, 0, 0), 0); M.interact()
+			elif G.phase == "extract" and M.lz != Vector3.INF:
+				P.spawn_at(M.lz, 0)
+		var t0 := Time.get_ticks_usec()
+		_tick1(1.0 / 30.0)
+		var us := Time.get_ticks_usec() - t0
+		if i % 10 == 0: await get_tree().process_frame
+		worst.append(us); if worst.size() > 9000: worst = worst.slice(-9000)
+		if P.dead and not was_dead: deaths += 1
+		was_dead = P.dead
+		if i % (30 * 15) == 0:
+			var smp := {"t": G.t, "phase": G.phase, "nodes": Performance.get_monitor(Performance.OBJECT_NODE_COUNT), "orph": Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), "objs": Performance.get_monitor(Performance.OBJECT_COUNT), "mem": Performance.get_monitor(Performance.MEMORY_STATIC) / 1e6, "fx": M.fx.size(), "log": G.combat_log.size()}
+			samples.append(smp)
+			print("soak t=%.0f phase=%s nodes=%d orphans=%d objects=%d mem=%.0fMB fx=%d log=%d hp=%.0f deaths=%d" % [smp.t, smp.phase, smp.nodes, smp.orph, smp.objs, smp.mem, smp.fx, smp.log, P.hp, deaths])
+	for k in keys: P.held[k] = false
+	P._lmb = false
+	worst.sort()
+	var n := worst.size()
+	print("soak tick us: median=%d p99=%d max=%d" % [worst[n / 2], worst[int(n * 0.99)], worst[n - 1]])
+	# growth over the second half (after the world has filled in)
+	var h: Array = samples.slice(samples.size() / 2)
+	var grow_nodes: int = h[-1].nodes - h[0].nodes
+	var grow_orph: int = h[-1].orph - h[0].orph
+	var ok: bool = grow_nodes < 200 and grow_orph < 50 and h[-1].fx < 400 and h[-1].log < 5000
+	var phases := {}
+	for sm in samples: phases[sm.phase] = true
+	ok = ok and phases.has("secure") and phases.has("recover")
+	print("soak growth (2nd half): nodes %+d orphans %+d fx %d phases %s deaths %d" % [grow_nodes, grow_orph, h[-1].fx, phases.keys(), deaths])
+	print("SOAK ", "PASS" if ok else "FAIL")
+	get_tree().quit(0 if ok else 1)
 
 ## Service record check: guest round, sign-up moves it, PIN rules, a second round, reload from disk. Uses a scratch file.
 func _record_test() -> void:
@@ -344,6 +449,16 @@ func _record_test() -> void:
 	Profile.db = {}
 	ok = ok and Profile.user() != null and Profile.rounds().size() == 2
 	print(Profile.page())
+	# a broken file and malformed rows must not break loading or the record page
+	var fw := FileAccess.open(Profile.path, FileAccess.WRITE); fw.store_string("{not json"); fw.close()
+	Profile.db = {}
+	ok = ok and Profile.rounds().is_empty() and Profile.page() != ""
+	fw = FileAccess.open(Profile.path, FileAccess.WRITE)
+	fw.store_string(JSON.stringify({"current": "ghost", "users": {"ace": {"name": "Ace", "rounds": [1, {"time": 3}, {"outcome": "complete", "map": "desert", "species": "alien?", "time": 5, "shots": 0, "hits": 0}]}, "b": 7}, "guest": "x"}))
+	fw.close()
+	Profile.db = {}
+	ok = ok and Profile.user() == null and Profile.rounds().is_empty() and Profile.load_db().users.size() == 1 and Profile.login("Ace", "", false) == "" and Profile.page() != ""
+	print("broken file handled: ", ok)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Profile.path))
 	Profile.path = real
 	print("RECORD ", "PASS" if ok else "FAIL")

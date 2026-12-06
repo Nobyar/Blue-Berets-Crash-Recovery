@@ -13,10 +13,9 @@ var leaf_col: Dictionary
 var door_pos := Vector3.ZERO
 
 func build(map_id: String) -> void:
-	var f := FileAccess.open("res://data/bunker_%s.json" % map_id, FileAccess.READ)
-	if f == null: return
-	BK = JSON.parse_string(f.get_as_text())
-	var scn: Node3D = load("res://models/bunker_%s.glb" % map_id).instantiate()
+	BK = Core.read_json("res://data/bunker_%s.json" % map_id)
+	if BK.is_empty(): return
+	var scn: Node3D = Core.scene("res://models/bunker_%s.glb" % map_id)
 	add_child(scn)
 	for mi in scn.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
