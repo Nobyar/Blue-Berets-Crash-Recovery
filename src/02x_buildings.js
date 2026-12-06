@@ -25,6 +25,41 @@ function drums(K, x, z, n, col = K.olive) { for (let i = 0; i < n; i++) { const 
 function mast(K, x, z, h) { const y = heightAt(x, z); for (const [dx, dz] of [[-0.5, -0.3], [0.5, -0.3], [0, 0.55]]) cyl(0.03, 0.04, h, K.tin, x + dx * (1 - 0.0), y + h / 2, z + dz, world, 6); for (let k = 1; k < h / 2.5; k++) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const P2 = [[-0.5, -0.3], [0.5, -0.3], [0, 0.55]]; const ax = x + P2[a][0], az = z + P2[a][1], bx2 = x + P2[b][0], bz = z + P2[b][1]; const m = cyl(0.012, 0.012, Math.hypot(bx2 - ax, bz - az), K.tin, (ax + bx2) / 2, y + k * 2.5, (az + bz) / 2, world, 4); m.rotation.z = Math.PI / 2; m.rotation.y = -Math.atan2(bz - az, bx2 - ax); } bx(0.25, 0.25, 0.25, mat(0x330000, { emissive: 0xff2010, emissiveIntensity: 3 }), x, y + h + 0.2, z); const d = new THREE.Mesh(new THREE.SphereGeometry(0.9, 14, 8, 0, TAU, 0, 0.8), mat(0xd0d0cc, { side: THREE.DoubleSide, roughness: 0.6 })); d.position.set(x + 0.6, y + h * 0.6, z); d.rotation.z = -1.2; world.add(d); addCollider(x, z, 0.7, 0.7, 0, y - 1, y + h); }
 function container(K, x, z, ry, col) { const y = heightAt(x, z); const g = bx(6.0, 2.5, 2.4, col || K.olive, x, y + 1.25, z, ry); for (let i = -2; i <= 2; i++) { bx(0.08, 2.3, 0.08, K.blk, x + Math.cos(ry) * i * 1.1, y + 1.25, z - Math.sin(ry) * i * 1.1 + Math.cos(ry) * 1.22, ry); } addCollider(x, z, 3.0, 1.2, ry, y - 1, y + 2.6); return g; }
 function tankFarm(K, x, z) { pad(x + 5, z, 12); for (let i = 0; i < 3; i++) { const tx = x + i * 5.2, y = heightAt(tx, z); const t = cyl(2.0, 2.0, 4.6, i === 1 ? K.rust : K.white, tx, y + 2.3, z, world, 18); cyl(2.05, 2.05, 0.3, K.blk, tx, y + 4.55, z, world, 18); for (let k = 0; k < 3; k++) cyl(0.08, 0.08, 4.4, K.rust, tx + 2.1, y + 2.2, z + (k - 1) * 0.9, world, 6); addCollider(tx, z, 2.1, 2.1, 0, y - 1, y + 5); } const y = heightAt(x + 2.6, z + 4); bx(7, 0.08, 0.08, K.rust, x + 5.2, y + 0.9, z + 4, 0); fenceRun(x - 4, z - 4, x + 15, z - 4, 0x6b6b66, 2.2); fenceRun(x + 15, z - 4, x + 15, z + 7, 0x6b6b66, 2.2); }
+// mobile satellite terminal on a two-wheel trailer, parked beside the 4x4s: outriggers down, a 2.4 m reflector on an az/el pedestal with
+// its feed on three struts, a cable run to a rugged case with a laptop, and a small generator on the tongue. The team waits round it
+// until the player mounts up (BLD.dish.slots: one standing spot per teammate, the tech's crouched at the case).
+function satDish(K, x, z, ry, az) {
+  pad(x, z, 5); const y = heightAt(x, z), g = new THREE.Group(), V = (a, b, c) => new THREE.Vector3(a, b, c); g.position.set(x, y, z); g.rotation.y = ry; world.add(g);
+  const dishM = mat(0xdfe3e2, { roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide }), frame = K.olive, steel = mat(0x55575a, { roughness: 0.5, metalness: 0.6 }), tyre = mat(0x1a1a1a, { roughness: 0.9 });
+  const rodG = (a, b, r, m, parent = g, seg = 6) => { const d = new THREE.Vector3().subVectors(b, a), len = d.length(), mm = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), m); mm.position.copy(a).addScaledVector(d, 0.5); mm.quaternion.setFromUnitVectors(UP, d.normalize()); mm.castShadow = mm.receiveShadow = true; parent.add(mm); return mm; };
+  /* trailer: chassis rails, deck, fenders, wheels, A-frame tongue with a jack wheel, four screw outriggers on pads */
+  for (const sx of [-0.7, 0.7]) bx(0.1, 0.14, 2.8, frame, sx, 0.62, 0, 0, g); bx(1.5, 0.05, 2.6, frame, 0, 0.71, 0, 0, g);
+  for (const sx of [-1, 1]) { const w = cyl(0.34, 0.34, 0.24, tyre, sx * 0.88, 0.34, 0.25, g, 16); w.rotation.z = Math.PI / 2; const hub = cyl(0.14, 0.14, 0.26, steel, sx * 0.88, 0.34, 0.25, g, 10); hub.rotation.z = Math.PI / 2; const fe = bx(0.3, 0.03, 0.85, frame, sx * 0.88, 0.76, 0.25, 0, g); fe.rotation.z = -sx * 0.1; }
+  for (const sx of [-0.65, 0.65]) rodG(V(sx, 0.62, -1.35), V(0, 0.6, -2.55), 0.04, frame); cyl(0.07, 0.07, 0.1, steel, 0, 0.6, -2.6, g, 10); rodG(V(0, 0.62, -2.3), V(0, 0.12, -2.3), 0.035, steel); const jw = cyl(0.09, 0.09, 0.06, tyre, 0, 0.09, -2.3, g, 10); jw.rotation.z = Math.PI / 2;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { rodG(V(sx * 0.7, 0.6, sz * 1.3), V(sx * 1.25, 0.06, sz * 1.55), 0.035, steel); cyl(0.14, 0.14, 0.04, steel, sx * 1.25, 0.02, sz * 1.55, g, 10); }
+  /* generator on the tongue, fuel can beside it */
+  bx(0.55, 0.42, 0.42, mat(0x4d5530, { roughness: 0.7, metalness: 0.3 }), 0, 0.96, -1.6, 0, g); bx(0.2, 0.12, 0.3, K.blk, 0.18, 1.22, -1.6, 0, g); cyl(0.025, 0.025, 0.2, K.blk, -0.2, 1.25, -1.48, g, 6);
+  /* pedestal, azimuth turntable, elevation yoke */
+  cyl(0.2, 0.26, 0.7, frame, 0, 1.06, 0.35, g, 14); const azG = new THREE.Group(); azG.position.set(0, 1.42, 0.35); azG.rotation.y = az; g.add(azG); cyl(0.36, 0.36, 0.08, steel, 0, 0.04, 0, azG, 18);
+  for (const sx of [-1, 1]) bx(0.06, 0.62, 0.34, frame, sx * 0.32, 0.36, 0, 0, azG); bx(0.2, 0.3, 0.3, K.blk, 0, 0.23, -0.05, 0, azG);
+  const elG = new THREE.Group(); elG.position.set(0, 0.6, 0); elG.rotation.x = -(Math.PI / 2 - 0.62); azG.add(elG); const ax = cyl(0.05, 0.05, 0.74, steel, 0, 0, 0, elG, 10); ax.rotation.z = Math.PI / 2;
+  /* reflector: a 2.4 m paraboloid (f = 0.8 m), rim, back ribs and hub, the feed horn and LNB held at the focus on three struts */
+  const f = 0.8, R = 1.2, pts = []; for (let i = 0; i <= 14; i++) { const r = 0.06 + (R - 0.06) * i / 14; pts.push(new THREE.Vector2(r, r * r / (4 * f))); }
+  const refl = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), dishM); refl.position.y = 0.22; refl.castShadow = refl.receiveShadow = true; elG.add(refl);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.025, 6, 40).rotateX(Math.PI / 2), dishM); rim.position.y = 0.22 + R * R / (4 * f); elG.add(rim);
+  cyl(0.22, 0.3, 0.24, steel, 0, 0.1, 0, elG, 14); for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, c = Math.cos(a), s2 = Math.sin(a); rodG(V(c * 0.25, 0.16, s2 * 0.25), V(c * 1.0, 0.22 + 1.0 / (4 * f) - 0.05, s2 * 1.0), 0.018, steel, elG, 4); }
+  const fy = 0.22 + f; for (let k = 0; k < 3; k++) { const a = k * TAU / 3 + 0.5; rodG(V(Math.cos(a) * R * 0.97, 0.22 + R * R / (4 * f), Math.sin(a) * R * 0.97), V(0, fy - 0.08, 0), 0.016, steel, elG, 4); }
+  cyl(0.06, 0.09, 0.2, steel, 0, fy - 0.02, 0, elG, 10); bx(0.1, 0.1, 0.16, K.blk, 0, fy - 0.16, 0.08, 0, elG); cyl(0.07, 0.07, 0.015, K.blk, 0, fy + 0.085, 0, elG, 10);
+  /* team slots round the trailer on the side away from the 4x4s; the tech's case and laptop at the near corner with a cable back to the pedestal */
+  const cs = Math.cos(ry), sn = Math.sin(ry), W = (lx, lz) => [x + cs * lx + sn * lz, z - sn * lx + cs * lz], slots = {};
+  [['lead', 3.0, 0.4], ['a1', 2.6, -1.9], ['a2', 2.4, 2.2], ['a3', -0.2, 3.3], ['tech', 1.75, 0.95]].forEach(([r, lx, lz]) => { slots[r] = W(lx, lz); });
+  const cx = 1.25, cz = 1.0, cy = heightAt(...W(cx, cz)) - y; bx(0.62, 0.42, 0.44, mat(0x3b4030, { roughness: 0.75, metalness: 0.2 }), cx, cy + 0.21, cz, 0.3, g); bx(0.36, 0.02, 0.26, K.blk, cx, cy + 0.43, cz, 0.3, g);
+  const scr = bx(0.36, 0.24, 0.015, mat(0x050808, { emissive: 0x58c8ff, emissiveIntensity: 1.1, roughness: 0.4 }), cx + 0.04, cy + 0.55, cz + 0.12, 0.3, g); scr.rotation.x = 0.25;
+  { let a = V(0, 0.75, 0.35); for (const b of [V(0.5, 0.75, 0.6), V(0.78, 0.05, 0.8), V(1.0, cy + 0.03, 0.95), V(cx - 0.22, cy + 0.2, cz)]) { rodG(a, b, 0.012, K.blk, g, 4); a = b; } }
+  const whip = V(-0.55, 0.75, 1.25); rodG(whip, V(-0.55, 3.0, 1.25), 0.008, K.blk); bx(0.3, 0.06, 0.2, K.blk, -0.55, 0.78, 1.25, 0, g);
+  addCollider(x - sn * 0.55, z - cs * 0.55, 0.95, 2.05, ry, y - 1, y + 3.2); /* no collider on the knee-high case: beside the trailer it would make a pocket a teammate can wedge into */
+  return { x, z, y, g, slots };
+}
 function porchHouse(K, x, z, ry, lit) { const g = shed(K, x, z, 9, 6, 3.2, ry, { wall: K.wood, roof: K.wood, pitched: true, chimney: true, lit }); const px = 0, pz = 3.9; bx(9.4, 0.12, 2.4, K.wood, px, 0.25, pz, 0, g); for (const sx of [-4.4, -1.5, 1.5, 4.4]) cyl(0.08, 0.08, 2.4, K.wood, sx, 1.45, pz + 1.1, g, 6); bx(9.6, 0.1, 2.8, K.wood, 0, 2.7, pz + 0.1, 0, g).rotation.x = 0.08; bx(1.4, 0.5, 0.5, K.wood, 3.2, 0.55, pz + 0.3, 0, g); return g; }
 function buildOutbuildings() {
   BLD.windmill = BLD.turbine = null; const K = bldKit(), F = LM.fob, kind = K.kind, toA = v3(AREA.x - F.x, 0, AREA.z - F.z), L = toA.length(); toA.multiplyScalar(1 / L); const side = v3(-toA.z, 0, toA.x);
@@ -35,8 +70,10 @@ function buildOutbuildings() {
     drums(K, p.x + 8.5, p.z - 3.5, 6); container(K, p.x - 3, p.z + 9, 0.08); mast(K, p.x - 3.6, p.z + 12.2, 11); shed(K, p.x + 9, p.z + 9.5, 4, 3, 2.6, -0.1, { wall: K.olive, roof: K.olive, door: true, lit: true, sign: 'COMMS', signBg: '#2a3328', signFg: '#d8e0c8' });
     cyl(1.2, 1.2, 2.2, K.white, p.x + 14, y + 1.1, p.z + 3, world, 14); cyl(0.08, 0.08, 1.2, K.rust, p.x + 14.5, y + 0.6, p.z + 4.3, world, 6); addCollider(p.x + 14, p.z + 3, 1.3, 1.3, 0, y, y + 2.3);
     shed(K, p.x + 16, p.z - 4, 1.4, 1.4, 2.3, 0.3, { wall: K.olive, roof: K.olive, door: true, back: false }); }
+  if (window.BB) window.BB.BLD = BLD; /* for test/dish.mjs */
+  BLD.dish = satDish(K, F.x + 5, F.z + 9.5, 2.6, 0.9); // satellite terminal beside the 4x4s (they park at F + (14, 10) and (8, 16), placeVehicles in 06_game)
   // --- guard post where the road leaves the FOB (no barrier arm across the road) ---
-  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); for (let i = 0; i < 3; i++) bx(0.7, 0.26, 0.42, K.hesco, p.x - 1.9, y + 0.13 + i * 0.26, p.z + 1.8, 0); }
+  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); }
   // --- two abandoned clusters between the FOB and the crash area, by map ---
   const c1 = { x: SITES.c1[0], z: SITES.c1[1] }, c2 = { x: SITES.c2[0], z: SITES.c2[1] };
   if (kind === 'desert') {
@@ -66,4 +103,4 @@ function buildOutbuildings() {
   if (kind === 'ice') for (let i = 0; i < 14; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), s = sr(0.6, 2.2); bx(s, s * 0.6, s * 0.8, mat(0xbfe0f6, { roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.85 }), p.x, y + s * 0.2, p.z, sr(TAU)); if (s > 1.4) addCollider(p.x, p.z, s / 2, s * 0.4, 0, y - 1, y + s); }
   if (kind === 'jungle' || kind === 'tundra') for (let i = 0; i < 12; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), len = sr(3, 7); const lg = cyl(0.22, 0.3, len, K.wood, p.x, y + 0.22, p.z, world, 7); lg.rotation.z = Math.PI / 2; lg.rotation.y = sr(TAU); addCollider(p.x, p.z, len / 2, 0.3, -lg.rotation.y, y - 1, y + 0.6); }
 }
-function updateOutbuildings(dt) { if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }
+function updateOutbuildings(dt) { updateTents(dt); if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }

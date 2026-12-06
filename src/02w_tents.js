@@ -19,6 +19,14 @@ function tentTex() { // built once and shared: canvas weave, stains, panel seams
     for (let s = 0; s < 4; s++) { const x = 20 + rng() * (w - 60), y = h * (0.08 + rng() * 0.8); g.fillStyle = `rgba(${rng() < 0.5 ? '0,0,0,0.1' : '255,255,255,0.08'})`; g.fillRect(x, y, 26 + rng() * 30, 22 + rng() * 26); g.strokeStyle = 'rgba(0,0,0,0.18)'; g.setLineDash([2, 2]); g.strokeRect(x, y, 26, 22); g.setLineDash([]); } // patches
   });
   T.S = S;
+  T.wall = mk(256, 1024, (g, w, h) => { // the side walls: the same canvas plus a screened window in every bay with its storm flap rolled up and tied above it
+    g.drawImage(T.canvas.image, 0, 0); const px = h / S, x0 = 78, x1 = 178;
+    for (const flip of [0, 1]) { const Y = (m) => flip ? (m + 0.2) * px : h - (m + 0.2) * px, ya = Math.min(Y(0.86), Y(1.4)), yb = Math.max(Y(0.86), Y(1.4));
+      g.fillStyle = 'rgb(118,118,118)'; g.fillRect(x0 - 5, ya - 5, x1 - x0 + 10, yb - ya + 10);                                  // binding round the opening
+      g.fillStyle = 'rgb(26,26,26)'; g.fillRect(x0, ya, x1 - x0, yb - ya); g.fillStyle = 'rgba(150,150,150,0.22)'; for (let x = x0; x < x1; x += 3) g.fillRect(x, ya, 1, yb - ya); for (let y = ya; y < yb; y += 3) g.fillRect(x0, y, x1 - x0, 1); // insect mesh
+      const r0 = Math.min(Y(1.43), Y(1.53)), r1 = Math.max(Y(1.43), Y(1.53)), gr = g.createLinearGradient(0, r0, 0, r1); gr.addColorStop(0, 'rgb(90,90,90)'); gr.addColorStop(0.45, 'rgb(215,215,215)'); gr.addColorStop(1, 'rgb(70,70,70)'); g.fillStyle = gr; g.fillRect(x0 - 8, r0, x1 - x0 + 16, r1 - r0); // rolled flap
+      g.fillStyle = 'rgb(60,60,60)'; for (const sx of [x0 + 14, x1 - 18]) g.fillRect(sx, Math.min(r0, ya) - 3, 4, Math.abs(r1 - ya) + 10); } // tie straps
+  });
   T.planks = mk(256, 256, (g, w, h) => { const im = g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const b = (x / 32) | 0, i = (y * w + x) * 4, k = 0.62 + hash2(b, 7) * 0.12 + Math.sin((y + hash2(b, 3) * 300) * 0.09 + Math.sin(x * 0.3) * 0.6) * 0.04 + (hash2(x, y) - 0.5) * 0.06 - (x % 32 < 2 ? 0.2 : 0) - ((y + b * 97) % 256 < 2 ? 0.15 : 0); im.data[i] = im.data[i + 1] = im.data[i + 2] = clamp(k, 0, 1) * 255; im.data[i + 3] = 255; } g.putImageData(im, 0, 0); }, false, 3);
   T.eeg = mk(256, 160, (g, w, h) => { g.fillStyle = '#021512'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(80,255,200,0.12)'; for (let x = 0; x < w; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } const cols = ['#5dffd0', '#5dffd0', '#a0ff80', '#ffd060', '#5dffd0', '#ff7aa0']; cols.forEach((c, k) => { g.strokeStyle = c; g.lineWidth = 1.3; g.beginPath(); const y0 = 18 + k * 24; for (let x = 0; x < w; x++) { const y = y0 + Math.sin(x * (0.12 + k * 0.05)) * 4 + Math.sin(x * 0.53 + k) * 2 + (rng() - 0.5) * (k === 5 && x > 150 ? 18 : 4); x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }); g.fillStyle = '#5dffd0'; g.font = '10px monospace'; g.fillText('SESSION 0417  CH 1-6  256Hz', 6, h - 6); });
   T.scope = mk(160, 128, (g, w, h) => { g.fillStyle = '#0c0718'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(170,130,255,0.6)'; g.lineWidth = 1; for (const r of [18, 34, 50]) { g.beginPath(); g.arc(70, 64, r, 0, 7); g.stroke(); } for (let a = 0; a < 12; a++) { g.beginPath(); g.moveTo(70, 64); g.lineTo(70 + Math.cos(a * 0.524) * 54, 64 + Math.sin(a * 0.524) * 54); g.stroke(); } g.fillStyle = '#ff5ab0'; g.beginPath(); g.arc(98, 40, 4, 0, 7); g.fill(); g.strokeStyle = '#ff5ab0'; g.beginPath(); g.moveTo(70, 64); g.lineTo(98, 40); g.stroke(); g.fillStyle = '#c8b0ff'; g.font = '9px monospace'; g.fillText('BRG 052', 122, 20); g.fillText('CONF .61', 122, 34); g.fillText('JAM  LOW', 122, 48); });
@@ -43,6 +51,23 @@ function tentEndGeo(front) {
   const geo = new THREE.ShapeGeometry(sh), p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + hw) / (L / TENT.nb), (p.getY(i) + 0.2) / S);
   geo.translate(0, 0, front ? L / 2 : -L / 2); return geo;
 }
+const TWIND = { t: { value: 0 }, w: { value: 0.2 } };
+// cloth flutter, in the tent's own frame: the sheet is tied down at the ground, the eaves, the ridge and every frame line, and bellies in between. kind 0 = tent cloth, 1 = camo net (its overhang lifts and drops)
+function windCloth(m, kind) {
+  const L = TENT.L, hw = TENT.hw, he = TENT.he, hr = TENT.hr, f = (v) => v.toFixed(3);
+  const fn = `uniform float uTT, uTW; varying float vTY;
+float tentD(vec3 p, float ph) { float t = uTT, g = 0.55 + 0.45 * sin(t * 0.37 + ph) * sin(t * 0.23 + ph * 1.3), wv = sin(t * 2.3 + p.z * 1.7 + p.y * 1.1 + ph) * 0.6 + sin(t * 5.3 + p.z * 3.3 - p.y * 2.0 + ph * 1.7) * 0.3 + sin(t * 11.0 + p.x * 4.0 + p.z * 5.0) * 0.1;
+${kind ? `float o = max(abs(p.x) - ${f(hw)}, abs(p.z) - ${f(L / 2)}), k = 0.2 + clamp(o / 1.2, 0.0, 1.0); return k * wv * g * (0.03 + uTW * 0.1);` :
+`float fb = sin(3.14159 * fract((p.z + ${f(L / 2)}) / ${f(L / TENT.nb)})), fh = p.y < ${f(he)} ? sin(3.14159 * clamp((p.y + 0.2) / ${f(he + 0.2)}, 0.0, 1.0)) : 0.7 * sin(3.14159 * clamp((p.y - ${f(he)}) / ${f(hr - he)}, 0.0, 1.0)), end = step(${f(L / 2 - 0.02)}, abs(p.z)); return fb * fh * (1.0 - end) * wv * g * (0.012 + uTW * 0.05);`} }`;
+  const mv = (sh) => { sh.uniforms.uTT = TWIND.t; sh.uniforms.uTW = TWIND.w; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + fn).replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat tPh = modelMatrix[3].x * 0.13 + modelMatrix[3].z * 0.071; transformed += normal * tentD(position, tPh); vTY = position.y;'); };
+  m.onBeforeCompile = (sh) => { mv(sh);
+    sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n{ float ph = modelMatrix[3].x * 0.13 + modelMatrix[3].z * 0.071, d0 = tentD(position, ph); vec3 gr = (vec3(tentD(position + vec3(0.05, 0.0, 0.0), ph), tentD(position + vec3(0.0, 0.05, 0.0), ph), tentD(position + vec3(0.0, 0.0, 0.05), ph)) - d0) / 0.05; gr -= objectNormal * dot(gr, objectNormal); objectNormal = normalize(objectNormal - gr); }');
+    if (!kind) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTY;').replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb *= mix(1.0, 1.16, smoothstep(${f(he)}, ${f(hr)}, vTY));`); }; /* sun-faded roof */
+  m.customProgramCacheKey = () => 'tentwind' + kind;
+  const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); if (kind) { d.map = m.map; d.alphaTest = 0.5; } d.onBeforeCompile = mv; d.customProgramCacheKey = () => 'tentwindd' + kind; m.userData.depth = d; return m;
+}
+function windMesh(mesh) { if (mesh.material.userData.depth) mesh.customDepthMaterial = mesh.material.userData.depth; return mesh; }
+function updateTents(dt) { const gu = (typeof AU !== 'undefined' && AU.gust && AU.gust.v) || 0; TWIND.t.value += dt; TWIND.w.value = lerp(TWIND.w.value, clamp(env.wind + gu * 1.2, 0, 1.3), Math.min(1, dt * 1.5)); }
 const tentM = {}; // tent materials, cached per colour (mat() would stringify the canvas textures into its key)
 function tentMat(key, make) { return tentM[key] || (tentM[key] = make()); }
 function rod(a, b, r, m, parent, seg = 6) { const d = T3.subVectors(b, a), len = d.length(), mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), m); mesh.position.copy(a).addScaledVector(d, 0.5); mesh.quaternion.setFromUnitVectors(UP, d.normalize()); mesh.castShadow = len > 0.5 && r > 0.02; mesh.receiveShadow = true; parent.add(mesh); return mesh; }
@@ -52,16 +77,16 @@ function mergeStatic(g) {
   const by = new Map(), drop = [];
   for (const m of g.children) { if (!m.isMesh || m.userData.live) continue; m.updateMatrix(); let geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); geo.applyMatrix4(m.matrix); for (const k of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(k)) geo.deleteAttribute(k); if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2)); if (!by.has(m.material)) by.set(m.material, { geos: [], shadow: false }); const e = by.get(m.material); e.geos.push(geo); e.shadow ||= m.castShadow; drop.push(m); }
   for (const m of drop) { g.remove(m); m.geometry.dispose(); }
-  for (const [material, e] of by) { const mm = new THREE.Mesh(mergeGeometries(e.geos), material); for (const q of e.geos) q.dispose(); mm.castShadow = e.shadow; mm.receiveShadow = true; g.add(mm); }
+  for (const [material, e] of by) { const mm = windMesh(new THREE.Mesh(mergeGeometries(e.geos), material)); for (const q of e.geos) q.dispose(); mm.castShadow = e.shadow; mm.receiveShadow = true; g.add(mm); }
 }
 function buildTent(x, z, ry, col, seed = 1) {
   const { L, hw, he, hr, nb, door, doorH } = TENT, tx = tentTex(), y = heightAt(x, z), g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; world.add(g);
   const cs = Math.cos(ry), sn = Math.sin(ry), gy = (lx, lz) => heightAt(x + cs * lx + sn * lz, z - sn * lx + cs * lz) - y; // local ground height
-  const cloth = tentMat('c' + col, () => new THREE.MeshStandardMaterial({ color: col, map: tx.canvas, bumpMap: tx.canvas, bumpScale: 0.6, roughness: 1, side: THREE.DoubleSide })),
+  const cloth = tentMat('c' + col, () => windCloth(new THREE.MeshStandardMaterial({ color: col, map: tx.wall, bumpMap: tx.wall, bumpScale: 0.6, roughness: 1, side: THREE.DoubleSide }), 0)), clothE = tentMat('e' + col, () => windCloth(new THREE.MeshStandardMaterial({ color: col, map: tx.canvas, bumpMap: tx.canvas, bumpScale: 0.6, roughness: 1, side: THREE.DoubleSide }), 0)),
     pole = tentMat('pole', () => new THREE.MeshStandardMaterial({ color: 0x55574e, roughness: 0.55, metalness: 0.5, map: metalTex })), rope = tentMat('rope', () => new THREE.MeshStandardMaterial({ color: 0xb3a684, roughness: 1 })), steel = tentMat('steel', () => new THREE.MeshStandardMaterial({ color: 0x3a3a36, roughness: 0.5, metalness: 0.6 })),
     cap = tentMat('k' + col, () => new THREE.MeshStandardMaterial({ color: new THREE.Color(col).multiplyScalar(0.72), map: tx.canvas, roughness: 1, side: THREE.DoubleSide }));
-  const shell = new THREE.Mesh(tentShellGeo(seed), cloth); shell.castShadow = shell.receiveShadow = true; g.add(shell);
-  for (const f of [0, 1]) { const e = new THREE.Mesh(tentEndGeo(f), cloth); e.castShadow = e.receiveShadow = true; g.add(e); }
+  const shell = windMesh(new THREE.Mesh(tentShellGeo(seed), cloth)); shell.castShadow = shell.receiveShadow = true; g.add(shell);
+  for (const f of [0, 1]) { const e = windMesh(new THREE.Mesh(tentEndGeo(f), clothE)); e.castShadow = e.receiveShadow = true; g.add(e); }
   const rl = Math.hypot(hw, hr - he), ra = Math.atan2(hr - he, hw); for (const sx of [-1, 1]) slab(0.26, 0.012, L + 0.12, cap, sx * 0.1, hr - 0.02, 0, 0, 0, sx * -ra, g); // ridge storm cap
   slab(door * 2 + 0.1, 0.03, 0.12, cap, 0, doorH + 0.05, L / 2 + 0.03, 0, 0, 0, g); const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, door * 2 + 0.2, 10), cap); roll.rotation.z = Math.PI / 2; roll.position.set(0, doorH + 0.18, L / 2 + 0.1); roll.castShadow = true; g.add(roll); // door flap rolled up over the doorway
   for (const sx of [-0.55, 0.55]) rod(new THREE.Vector3(sx, doorH + 0.32, L / 2 + 0.12), new THREE.Vector3(sx, doorH - 0.1, L / 2 + 0.16), 0.008, rope, g, 4);
@@ -74,24 +99,29 @@ function buildTent(x, z, ry, col, seed = 1) {
   const guy = (a, px, pz) => { const py = gy(px, pz), b = V(px, py + 0.12, pz); rod(a, b, 0.009, rope, g, 4); slab(0.03, 0.24, 0.03, steel, px, py + 0.04, pz, 0, 0, 0, g); slab(0.07, 0.02, 0.03, steel, px, py + 0.14, pz, 0, 0, 0, g); };
   for (let i = 0; i <= nb; i++) { const zz = -L / 2 + L * i / nb; for (const sx of [-1, 1]) guy(V(sx * (hw + 0.02), he, zz), sx * (hw + 2.1), zz + (i === 0 ? -0.6 : i === nb ? 0.6 : 0)); }
   guy(V(0, hr, -L / 2), 0, -L / 2 - 2.6);
+  { // a space heater inside on the left, its flue up through the roof: a roof jack where it passes the canvas, a rain cap on top
+    const px = -1.3, pz = -L / 2 + 2 * L / nb + 0.35, ry0 = he + (hr - he) * (1 - Math.abs(px) / hw), ra = Math.atan2(hr - he, hw), flue = tentMat('flue', () => new THREE.MeshStandardMaterial({ color: 0x8c8b84, roughness: 0.45, metalness: 0.75, map: metalTex }));
+    slab(0.42, 0.46, 0.56, steel, px, 0.29, pz, 0, 0, 0, g); slab(0.3, 0.2, 0.02, tentMat('ember', () => new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 0.8 })), px, 0.28, pz + 0.285, 0, 0, 0, g); for (const [dx, dz] of [[-0.17, -0.23], [0.17, -0.23], [-0.17, 0.23], [0.17, 0.23]]) rod(V(px + dx, 0, pz + dz), V(px + dx, 0.07, pz + dz), 0.015, steel, g, 4);
+    rod(V(px, 0.52, pz), V(px, ry0 + 0.95, pz), 0.065, flue, g, 10); const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.05, 14), flue); jack.position.set(px, ry0 + 0.03, pz); jack.rotation.z = ra; jack.castShadow = true; g.add(jack);
+    const capM = new THREE.Mesh(new THREE.CylinderGeometry(0.0, 0.17, 0.12, 12), flue); capM.position.set(px, ry0 + 1.1, pz); capM.castShadow = true; g.add(capM); addCollider(x + cs * px + sn * pz, z - sn * px + cs * pz, 0.24, 0.3, ry, y, y + 0.6); for (let k = 0; k < 3; k++) rod(V(px + Math.cos(k * 2.1) * 0.06, ry0 + 0.92, pz + Math.sin(k * 2.1) * 0.06), V(px + Math.cos(k * 2.1) * 0.12, ry0 + 1.05, pz + Math.sin(k * 2.1) * 0.12), 0.006, flue, g, 3); }
   for (let k = 0; k < 18; k++) { const sx = k % 2 ? 1 : -1, zz = -L / 2 + 0.2 + (k >> 1) * (L - 0.4) / 8; slab(0.04, 0.16, 0.04, steel, sx * (hw + 0.12), gy(sx * (hw + 0.12), zz) + 0.04, zz, 0, 0, sx * 0.4, g); } // skirt stakes
   addCollider(x - sn * L / 2, z - cs * L / 2, hw, 0.15, ry, y, y + hr);                                               // back wall
   for (const sx of [-1, 1]) { addCollider(x + cs * sx * hw, z - sn * sx * hw, 0.15, L / 2, ry, y, y + he); const c = sx * (hw + door) / 2; addCollider(x + cs * c + sn * L / 2, z - sn * c + cs * L / 2, (hw - door) / 2, 0.12, ry, y, y + he); } // side walls and the front either side of the door
   return g;
 }
-// the psionic asset's tent: camo net on poles, sandbag skirt, mast, generator and cable run; inside a plank floor, desk with live screens, radio, cot, map and sketch board, lantern
+// the psionic asset's tent: camo net on poles, mast, generator and cable run; inside a plank floor, desk with live screens, radio, cot, map and sketch board, lantern
 function furnishPsiTent(vt, ST) {
   const tx = tentTex(), { L, hw, he, hr } = TENT, V = (a, b, c) => new THREE.Vector3(a, b, c), r = mulberry(4242);
-  const pole = tentMat('pole'), rope = tentMat('rope'), steel = tentMat('steel'), bag = mat(0x8a7f62, { roughness: 1, map: groundTex }), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }), ply = mat(0x8c7652, { roughness: 0.9 }),
+  const pole = tentMat('pole'), rope = tentMat('rope'), steel = tentMat('steel'), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }), ply = mat(0x8c7652, { roughness: 0.9 }),
     floor = tentMat('floor', () => new THREE.MeshStandardMaterial({ color: 0x9a8262, map: tx.planks, roughness: 0.9 })), paper = (t) => tentMat('p' + t.uuid, () => new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide })), cork = mat(0x7a5a3a, { roughness: 1 }), olive = mat(0x4f5636, { roughness: 0.8, metalness: 0.25 });
-  for (const sx of [-1, 1]) for (let k = 0; k < 7; k++) bx(0.7, 0.26, 0.42, bag, sx * 3.25, 0.13 + (k % 2) * 0.24, -2.7 + k * 0.9 - (k % 2) * 0.45, sr(-0.1, 0.1), vt); // sandbag skirt (keeps the world's random sequence)
+  for (let k = 0; k < 14; k++) sr(); // the old sandbag skirt's draws: keeps the world's random sequence (and so the map layout) unchanged
   slab(hw * 2 + 0.1, 0.04, L - 0.1, floor, 0, 0.02, 0, 0, 0, 0, vt); slab(1.6, 0.012, 1.2, mat(0x5a2a22, { roughness: 1 }), 0, 0.045, -0.9, 0, 0.1, 0, vt);      // plank floor and a rug under the chair
   // camo net draped over the tent on four poles
   { const nx = 22, nz = 24, X = hw + 1.4, Z = L / 2 + 1.2, pos = [], uv = [], idx = [];
     for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) { const x = -X + 2 * X * i / nx, z = -Z + 2 * Z * j / nz, ax = Math.abs(x), roof = ax < hw ? he + (hr - he) * (1 - ax / hw) : he - (ax - hw) * 0.3, ez = Math.max(0, Math.abs(z) - L / 2) * 0.35, yy = roof + 0.3 - ez + Math.sin(x * 2.1 + z * 1.3) * 0.05 + (r() - 0.5) * 0.06; pos.push(x, yy, z); uv.push(x / 4, z / 4); }
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-    const net = new THREE.Mesh(geo, tentMat('net' + ST.tent2, () => new THREE.MeshStandardMaterial({ color: new THREE.Color(ST.tent2).lerp(new THREE.Color(ST.berm), 0.35), map: tx.net, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide, roughness: 1 }))); net.castShadow = net.receiveShadow = true; net.userData.live = true; vt.add(net);
+    const net = new THREE.Mesh(geo, tentMat('net' + ST.tent2, () => windCloth(new THREE.MeshStandardMaterial({ color: new THREE.Color(ST.tent2).lerp(new THREE.Color(ST.berm), 0.35), map: tx.net, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide, roughness: 1 }), 1))); net.castShadow = net.receiveShadow = true; net.userData.live = true; windMesh(net); vt.add(net);
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const px = sx * X * 0.96, pz = sz * Z * 0.96, top = he - (X * 0.96 - hw) * 0.3 + 0.3 - (Z * 0.96 - L / 2) * 0.35; rod(V(px, 0, pz), V(px, top, pz), 0.03, pole, vt); rod(V(px, top, pz), V(px + sx * 0.9, 0.1, pz + sz * 0.9), 0.008, rope, vt, 4); } }
   // mast with dipole elements, generator, jerrycans and the cable run under the wall
   cyl(0.03, 0.03, 5.5, pole, -3.4, 2.75, -3.9, vt, 6); for (let k = 0; k < 3; k++) cyl(0.012, 0.012, 1.6 - k * 0.4, pole, -3.4, 4.2 + k * 0.5, -3.9, vt, 4).rotation.x = Math.PI / 2; for (const a of [0, 2.1, 4.2]) rod(V(-3.4, 5.2, -3.9), V(-3.4 + Math.cos(a) * 2.2, 0.05, -3.9 + Math.sin(a) * 2.2), 0.006, rope, vt, 4);
@@ -121,4 +151,32 @@ function furnishPsiTent(vt, ST) {
   // lantern hung from the ridge (stays live: it glows at night)
   const lan = cyl(0.08, 0.1, 0.22, mat(0x222222, { emissive: 0xffd080, emissiveIntensity: 1.8 }), 0, 2.85, -0.4, vt, 8); lan.userData.live = true; cyl(0.005, 0.005, hr - 0.08 - 2.96, blk, 0, (hr - 0.08 + 2.96) / 2, -0.4, vt, 4);
   G.viewerScreen = scr;
+}
+
+// supply crates round the FOB tents: nailed plank crates with corner battens, banding, rope handles and a stencil, and olive hard cases with a
+// lid seam, latches and a carry handle. Same spots, sizes and random draws as the plain boxes they replace; all merged into a few meshes.
+function campCrates(F) {
+  const g = new THREE.Group(), tx = tentTex(), V = (a, b, c) => new THREE.Vector3(a, b, c);
+  const wood = tentMat('crW', () => new THREE.MeshStandardMaterial({ color: 0x86714e, map: tx.planks, roughness: 0.9 })), bat = tentMat('crB', () => new THREE.MeshStandardMaterial({ color: 0x5c4b33, map: tx.planks, roughness: 0.95 })),
+    rope = tentMat('rope', () => new THREE.MeshStandardMaterial({ color: 0xb3a684, roughness: 1 })), olive = mat(0x4a5238, { roughness: 0.65, metalness: 0.3 }), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }),
+    sten = tentMat('crS', () => { const c = document.createElement('canvas'); c.width = 256; c.height = 96; const q = c.getContext('2d'); q.fillStyle = 'rgba(230,222,190,0.92)'; q.font = 'bold 34px Impact, sans-serif'; q.textAlign = 'center'; q.fillText('CTG 5.56MM', 128, 40); q.font = 'bold 22px Impact, sans-serif'; q.fillText('1680 RDS  LOT 7-41', 128, 76); q.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 500; k++) { q.fillStyle = `rgba(0,0,0,${Math.random() * 0.8})`; q.fillRect(Math.random() * 256, Math.random() * 96, 1 + Math.random() * 4, 1 + Math.random() * 2); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: 0.25, roughness: 1, depthWrite: false }); });
+  for (let i = 0; i < 9; i++) {
+    const x = F.x + sr(-20, 30), z = F.z + sr(-30, -8), y = heightAt(x, z), s = sr(0.6, 1.1), w = s * 1.4, ry = sr(3), c = new THREE.Group(); c.position.set(x, y, z); c.rotation.y = ry; g.add(c);
+    if (i % 3 !== 2) { /* plank crate */
+      slab(w - 0.04, s - 0.03, s - 0.04, wood, 0, s / 2 - 0.01, 0, 0, 0, 0, c);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) slab(0.07, s, 0.07, bat, sx * (w / 2 - 0.02), s / 2, sz * (s / 2 - 0.02), 0, 0, 0, c);                 // corner battens
+      for (const yy of [0.09, s - 0.09]) { for (const sz of [-1, 1]) slab(w - 0.1, 0.07, 0.025, bat, 0, yy, sz * (s / 2 - 0.005), 0, 0, 0, c); for (const sx of [-1, 1]) slab(0.025, 0.07, s - 0.1, bat, sx * (w / 2 - 0.005), yy, 0, 0, 0, 0, c); } // banding
+      slab(w - 0.1, 0.03, 0.06, bat, 0, s - 0.005, 0, 0, 0, 0, c);                                                                                    // lid cleat
+      for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 4, 10, Math.PI), rope); h.position.set(sx * (w / 2 + 0.005), s * 0.62, 0); h.rotation.set(Math.PI, sx * Math.PI / 2, 0); c.add(h); }
+      const st = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.62, w * 0.62 * 0.375), sten); st.position.set(0, s * 0.5, s / 2 + 0.004); c.add(st);
+    } else { /* olive hard case */
+      slab(w, s * 0.6, s, olive, 0, s * 0.3, 0, 0, 0, 0, c); slab(w, s * 0.36, s, olive, 0, s * 0.81, 0, 0, 0, 0, c); slab(w + 0.03, 0.04, s + 0.03, blk, 0, s * 0.61, 0, 0, 0, 0, c); // body, lid, gasket seam
+      for (const sx of [-0.3, 0.3]) { slab(0.1, 0.12, 0.03, blk, sx * w, s * 0.61, s / 2 + 0.02, 0, 0, 0, c); } for (const sx of [-1, 1]) for (const sz of [-1, 1]) slab(0.05, 0.04, 0.05, blk, sx * (w / 2 - 0.08), 0.02, sz * (s / 2 - 0.08), 0, 0, 0, c); // latches, feet
+      rod(V(-0.14, s + 0.0, 0), V(-0.14, s + 0.05, 0), 0.015, blk, c, 4); rod(V(0.14, s + 0.0, 0), V(0.14, s + 0.05, 0), 0.015, blk, c, 4); rod(V(-0.14, s + 0.05, 0), V(0.14, s + 0.05, 0), 0.018, blk, c, 6); // carry handle
+    }
+    addCollider(x, z, s * 0.7, s * 0.5, ry, y, y + s);
+  }
+  /* bring every part up into the one group, then merge per material */
+  g.updateMatrixWorld(true); const parts = []; for (const c of g.children) for (const m of c.children) parts.push([m, c]); for (const [m, c] of parts) { m.applyMatrix4(c.matrix); c.remove(m); g.add(m); } for (const c of g.children.filter(o => o.isGroup)) g.remove(c);
+  world.add(g); mergeStatic(g); return g;
 }

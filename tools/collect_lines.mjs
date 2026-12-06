@@ -13,11 +13,15 @@ const out = new Map(); const add = (role, text, extra = {}) => { if (typeof text
 
 // 1. dialogue tables
 const lines = fs.readFileSync('src/055_lines.js', 'utf8');
-const T = new Function(lines + '\nreturn { PSI, CALL, OPLINES };')();
+const T = new Function(lines + '\nreturn { PSI, CALL, OPLINES, SUMMON };')();
 const walk = (o, f) => { if (typeof o === 'string') f(o); else if (Array.isArray(o)) o.forEach(x => walk(x, f)); else if (o && typeof o === 'object') Object.values(o).forEach(x => walk(x, f)); };
 walk(T.PSI, t => add('viewer', t)); walk(T.CALL, t => add('lead', t));
 for (const [role, ph] of Object.entries(T.OPLINES)) walk(ph, t => add(role, t));
 for (let i = 0; i < 10; i++) { add('lead', String(i), { cat: 'digit' }); add('viewer', String(i), { cat: 'digit' }); }
+// the summoning (viewer), the team's answers, and the spotters' coordinate calls, which need their own bearing words and digits
+const S = T.SUMMON; for (const k of ['open', 'pull', 'near', 'ping', 'arrive']) walk(S[k], t => add('viewer', t));
+for (const [role, t] of Object.entries(S.ack)) walk(t, x => add(role, x));
+for (const [role, t] of Object.entries(S.spot)) { walk(t, x => add(role, x)); walk(S.tok, x => add(role, x)); for (let i = 0; i < 10; i++) add(role, String(i), { cat: 'digit' }); }
 
 // 2. intro briefing
 const intro = fs.readFileSync('src/067_intro.js', 'utf8').match(/lines: \[([\s\S]*?)\]\] \}/)[1];
