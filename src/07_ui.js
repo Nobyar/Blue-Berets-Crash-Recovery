@@ -58,8 +58,8 @@ function grabLock() { if (G.touch) return; try { const p = canvas.requestPointer
 function releaseLock() { try { document.exitPointerLock(); } catch (e) { } }
 document.addEventListener('pointerlockchange', () => { mouse.locked = document.pointerLockElement === canvas; if (!mouse.locked && G.started && !G.paused && !G.touch && $('debrief').style.display !== 'block' && G.hadLock) openMenu(); if (mouse.locked) G.hadLock = true; });
 addEventListener('mousemove', e => { if (G.paused || G.touch) return; if (mouse.locked || !G.hadLock) { mouse.dx += e.movementX || 0; mouse.dy += e.movementY || 0; } });
-canvas.addEventListener('mousedown', e => { if (G.paused) return; if (!mouse.locked) grabLock(); if (e.button === 0) { mouse.l = true; mouse.lp = true; } if (e.button === 2) mouse.r = true; lastAct = G.t; });
-addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
+canvas.addEventListener('mousedown', e => { if (G.paused) return; if (!mouse.locked) grabLock(); if (e.button === 0) { mouse.l = true; mouse.lp = true; } if (e.button === 2) mouse.r = G.settings.adsMode === 'toggle' ? !mouse.r : true; lastAct = G.t; });
+addEventListener('mouseup', e => { if (e.button === 0) mouse.l = false; if (e.button === 2 && G.settings.adsMode !== 'toggle') mouse.r = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => { if (G.paused || !G.started) return; cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
 // on-screen ◀ ▶ arrows beside the weapon name: click or tap to step through the weapons
@@ -86,7 +86,7 @@ function applySettings(fromPreset) {
 }
 const SET_UI = [['Graphics'], ['preset', 'Quality preset', ['low', 'medium', 'high', 'ultra']], ['shadows', 'Shadows', 'bool'], ['bloom', 'Bloom on alien lights', 'bool'], ['dof', 'Depth blur (aim / psionic)', 'bool'], ['grain', 'Film grain', 'bool'], ['shimmer', 'Heat shimmer', 'bool'], ['scale', 'Render scale', [0.5, 0.7, 0.85, 1, 1.25]], ['drs', 'Dynamic resolution (lowers render scale to hold frame rate)', 'bool'], ['fov', 'Field of view', [65, 75, 85, 95]],
 ['Audio'], ['vol', 'Master volume', [0, 0.25, 0.5, 0.8, 1]], ['samples', 'Recorded gun, explosion and engine samples', 'bool'], ['voices', 'Radio voices (generated voice pack)', 'bool'], ['tts', 'Device speech fallback when a line has no clip', 'bool'],
-['Controls'], ['sens', 'Mouse sensitivity', [0.5, 0.75, 1, 1.5, 2]],
+['Controls'], ['sens', 'Mouse sensitivity', [0.5, 0.75, 1, 1.5, 2]], ['adsSens', 'Aimed sensitivity (all inputs)', [0.6, 0.8, 1, 1.2, 1.5]], ['adsMode', 'Aim with right mouse button', ['hold', 'toggle']],
 ['Accessibility'], ['bob', 'Head bob', [0, 0.5, 1]], ['shake', 'Screen shake', [0, 0.5, 1]], ['flashSafe', 'Reduce flashes / whiteouts', 'bool'], ['horror', 'Horror events & psionic distortion', 'bool']];
 function renderSettings() {
   $('tab-settings').innerHTML = SET_UI.map(r => r.length === 1 ? `<h3>${r[0]}</h3>` : `<div class="srow"><span>${r[1]}</span><span class="opts">${(r[2] === 'bool' ? [true, false] : r[2]).map(v => `<button class="${G.settings[r[0]] === v ? 'sel' : ''}" data-k="${r[0]}" data-v='${JSON.stringify(v)}'>${v === true ? 'On' : v === false ? 'Off' : v}</button>`).join('')}</span></div>`).join('') + '<p class="note">Scatter density (rocks, plants) follows the preset chosen at launch; other settings apply immediately.</p>';
@@ -129,7 +129,7 @@ function debugCmd(cmd) {
   if (k === 'crt') { const out = () => $('crtOut'); combatRuleTest(m => { if (out()) out().textContent = 'Running: ' + m; }).then(() => renderDebug()); return; }
   if (k === 'hfl') { G.settings.hflag = G.settings.hflag === false; applySettings(); return; }
   if (k === 'sp') startMission(v);
-  else if (k === 'cr') { startMission(v); const c = G.craft, f = fwdOf(P.yaw, T1); c.pos.set(P.pos.x + f.x * 260, heightAt(P.pos.x, P.pos.z) + 190, P.pos.z + f.z * 260); c.vel.set(f.x * 20 + rand(-10, 10), 0, f.z * 20 + rand(-10, 10)); G.phase = 'bringdown'; setObjective('BRING IT DOWN'); disableCraft(c); c.vel.x *= 0.45; c.vel.z *= 0.45; }
+  else if (k === 'cr') { startMission(v); const c = G.craft, f = fwdOf(P.yaw, T1); craftArrive(c, true); c.pos.set(P.pos.x + f.x * 260, heightAt(P.pos.x, P.pos.z) + 190, P.pos.z + f.z * 260); c.vel.set(f.x * 20 + rand(-10, 10), 0, f.z * 20 + rand(-10, 10)); G.phase = 'bringdown'; setObjective('BRING IT DOWN'); disableCraft(c); c.vel.x *= 0.45; c.vel.z *= 0.45; }
   else if (k === 'kill') { if (G.craft && G.craft.state === 'flying') { G.phase = 'bringdown'; disableCraft(G.craft); } }
   else if (k === 'over') { const c = G.craft; if (c && c.state === 'flying') { c.pos.set(P.pos.x + 150, heightAt(P.pos.x, P.pos.z) + 220, P.pos.z - 250); c.ai.tgt.copy(c.pos); c.ai.moving = false; c.ai.t = 6; AREA.x = P.pos.x; AREA.z = P.pos.z; } }
   else if (k === 'god') G.god = !G.god; else if (k === 'ammo') { for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = W.mag * 8; } P.frag = P.flash = 6; }

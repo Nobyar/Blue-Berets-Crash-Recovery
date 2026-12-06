@@ -1171,7 +1171,7 @@ function buildBunker() {
   BK.door = { piv, open: false, k: 0, shut: addCollider(cx, cz + ZF - 0.12, 0.76, 0.07, 0, top - 1, top + 2.4), leaf: addCollider(cx + 0.72 - Math.cos(1.85) * 0.72, cz + ZF - 0.12 + Math.sin(1.85) * 0.72, 0.72, 0.06, 1.85, top - 1, top + 2.3), pos: new THREE.Vector3(cx, top + 1.1, cz + ZF - 0.12) }; BK.door.leaf.dead = true;
   const plate = label(cfg.name, 1.5, 0.26, '#1c1f1d', cfg.accent); plate.position.set(cx, top + 2.38, cz + ZF + 0.012); world.add(plate);
   if (G.mapId === 'desert') for (let i = 0; i < 14; i++) { const s = i % 2 ? 1 : -1, row = i / 2 | 0, z = zE + 0.3 + (row % 4) * 1.05, lvl = row > 3 ? 1 : 0; bx(0.52, 0.2, 0.95, mat(0x9c8a66, { map: groundTex }), cx + s * (SW + 0.75 - lvl * 0.12), heightAt(cx + s * 1.7, cz + z) + 0.1 + lvl * 0.2, cz + z + lvl * 0.4, sr(-0.08, 0.08)); }
-  else if (G.mapId === 'antarctic') { for (const [dx, dz] of [[-2.4, 0], [2.4, 0], [-2.4, 5], [2.4, 5]]) { const x = cx + dx, z = cz + S1 + 1 - dz, y = heightAt(x, z); cyl(0.015, 0.02, 2.4, 0x8a7a50, x, y + 1.2, z); const f = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshStandardMaterial({ color: 0xff5a14, side: THREE.DoubleSide, roughness: 0.9 })); f.position.set(x + 0.26, y + 2.2, z); world.add(f); } const dr = new THREE.Mesh(rockGeo(4).scale(3.2, 0.9, 3.6), new THREE.MeshStandardMaterial({ color: 0xf3f7fb, roughness: 0.95 })); dr.position.set(cx, heightAt(cx, cz + zE - 1.5) - 0.1, cz + zE - 1.6); world.add(dr); }
+  else if (G.mapId === 'antarctic') { for (const [dx, dz] of [[-2.4, 0], [2.4, 0], [-2.4, 5], [2.4, 5]]) { const x = cx + dx, z = cz + S1 + 1 - dz, y = heightAt(x, z); cyl(0.015, 0.02, 2.4, 0x8a7a50, x, y + 1.2, z); const f = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshStandardMaterial({ color: 0xff5a14, side: THREE.DoubleSide, roughness: 0.9 })); f.position.set(x + 0.26, y + 2.2, z); world.add(f); } /* (no snow drift over the head-house: it hung down into the stairwell and blocked the way out) */ }
   else if (G.mapId === 'jungle') { const parts = [], r = mulberry(19); for (let i = 0; i < 16; i++) { const z = HD + r() * (S1 - HD), s = r() < 0.5 ? -1 : 1, y = rise + 2.85; put(parts, cardGeo(TILE.broad, 1.5 + r(), 1.3 + r() * 0.8, [0.1, 0.26, 0.09], 1, 0, [0.25, 0.45, 0.14]), v3(s * r() * 0.9, y, z), qDir(v3(s * (0.6 + r()), r() * 0.5 - 0.6, (r() - 0.5)).normalize(), r() * 6)); } const m = new THREE.Mesh(mergeGeometries(parts), leafMat()); m.position.set(cx, fy, cz); m.castShadow = true; world.add(m); }
   else { for (const s of [-1, 1]) { const x = cx + s * 2.6, z = cz + zE + 0.4, y = heightAt(x, z); cyl(0.16, 0.16, 1.5, mat(0x5a3a2a, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 0.75, z, world, 12); cyl(0.3, 0.22, 0.16, mat(0x4a2e22, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 1.56, z, world, 12); } const st = label('★', 0.5, 0.5, '#5a2a22', '#d8b040'); st.position.set(cx, top + 3.05, cz + S1 + 0.3); world.add(st); }
 }
@@ -3124,6 +3124,29 @@ const OPLINES = {
     recall: ['Siberia. I saw the reptilian from the tent before the array did. It looked up at the sky and I felt it look at me. I have not slept a full night since.', 'The greys in the desert put a picture in my head of a house I lived in as a child. The house was empty. I think it was a warning.', 'When the nordic craft came down in Antarctica, the whole session went white. Like snow on every channel. The viewer before me never came back from that white.', 'The hive hull in the Amazon. I counted a hundred minds and then I stopped counting because they started counting me.', 'There was a retrieval I am not allowed to describe. I will tell you only this: the piece they brought back could hear me. It still can.'],
   },
 };
+// The summoning. From the alert until the craft arrives (SUMMON_T in 05_craft.js) the psionic assets are pulling it in and the team
+// waits on them; once it is over the camp the team spots it and calls out its coordinates (bearing, range, elevation).
+// open / pull / near / ping / arrive are the viewer's; ack and spot are keyed by operator. tok is what a spotter needs to read a
+// fix: the bearing and range words and the elevation, spoken with the digit clips.
+const SUMMON = {
+  open: ['Session is open. All three of us are on it. We are reaching out past the weather.', 'We have a mind out there. Very far. We are reaching for it now.', 'Eyes closed, hands on the table. We are calling it in.', 'We have a thread to it. Thin. We are pulling on it.'],
+  ack: {
+    lead: ['Copy, Oracle. All elements, eyes on the sky. Nobody fires until it is here.', 'Copy. Bring it to us, Oracle. Everyone else, quiet on the net.'],
+    a1: ['Bravo One copies. Eyes up on the ridgeline.', 'Bravo One, scanning north to east. Nothing yet.'],
+    weapons: ['Hammer is up. Emitter is warm. Waiting on the tent.', 'Hammer copies. Array is charged. Give me something to shoot.'],
+  },
+  pull: ['It hears us. It does not want to come. We are pulling.', 'It is resisting. Hold the picture. Hold it.', 'We have its attention. It is turning toward the valley.', 'It is fighting the thread. Two of us are holding, one is pulling.', 'It is heavy. Like dragging a boat ashore with our minds.'],
+  near: ['It is close. It is coming through. Any second.', 'Almost here. Watch the sky over the camp.', 'Here it comes. It is crossing over now.', 'It is slipping through. Eyes up, all of you.'],
+  ping: ['Not yet. We are still pulling it in.', 'It is not here yet. Give us a few seconds.', 'We are holding the thread. It is on its way.', 'Wait. The session is working. It is coming.'],
+  arrive: ['That is the one we called.', 'It came through. That is our contact.', 'There. That is the mind we were holding.'],
+  spot: {
+    a1: ['Contact, contact!', 'Eyes on! Bravo One has it.', 'Still on it. Tracking.'],
+    a2: ['Contact! I have it!', 'Bravo Two, eyes on.', 'Moving. Updating.'],
+    a3: ['Contact! There, there!', 'Bravo Three has the craft.', 'It is moving. New fix.'],
+    weapons: ['Hammer has it.', 'Hammer, eyes on. Tracking.', 'Hammer, still on it.'],
+  },
+  tok: ['Bearing', 'Range', 'meters.', 'Low on the horizon.', 'High.', 'Almost overhead.'],
+};
 const pk = x => Array.isArray(x) ? pick(x) : x;
 
 // ===== alien craft, crash physics, debris, structures breaking, vehicles =====
@@ -3191,7 +3214,16 @@ function spawnCraft(species, flyby) {
   if (G.craft && !flyby) { G.craft.dispose(); G.craft = null; }
   const S = SPECIES[species], a = rand(TAU), sx = flyby ? AREA.x : lerp(LM.fob.x, AREA.x, SPOT_FRAC), sz = flyby ? AREA.z : lerp(LM.fob.z, AREA.z, SPOT_FRAC), c = new Craft(species, v3(sx + Math.cos(a) * (flyby ? 900 : 60), 0, sz + Math.sin(a) * (flyby ? 900 : 60)), flyby ? { flyby: true } : {}); // first contact is already inside the band
   c.pos.y = heightAt(c.pos.x, c.pos.z) + rand(S.alt[0], S.alt[1]) + 80; c.ai.tgt.copy(c.pos);
-  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); } return c;
+  if (!flyby) { G.craft = c; G.species = species; setCraftVoice(species); c.summon = SUMMON_T; c.gone = true; c.g.visible = false; for (const d of c.drones) d.g.visible = false; } return c;
+}
+/* The summoning: when the alert goes out the craft is not over the camp yet. For SUMMON_T seconds the psionic assets work to pull
+   it in (the chatter is in SUMMON, 055_lines.js); until then it is hidden, silent and cannot be touched, then it arrives over its
+   first-contact spot. Was 0: the craft was in the sky the moment the mission started. */
+const SUMMON_T = 15;
+function craftArrive(c, quiet) {
+  c.summon = 0; c.gone = false; c.g.visible = true; for (const d of c.drones) d.g.visible = true; c.g.position.copy(c.pos);
+  if (!quiet) { const dd = c.pos.distanceTo(P.pos), a = 1 / (1 + dd / 400), col = c.S.col; fxSparks(c.pos, 40, 45, col, 0.8); for (let i = 0; i < 24; i++) PA.emit(c.pos.x + rand(-c.R, c.R), c.pos.y + rand(-3, 3), c.pos.z + rand(-c.R, c.R), 0, 0, 0, rand(0.4, 0.8), 6, 0.6, col[0] * 2, col[1] * 2, col[2] * 2, 0.5, 0, 0); sfxTone(30, 110, 1.4, 0.55 * a, 'sine', dd / 343); sfxNoise(1.6, 160, 0.45 * a, 'lowpass', dd / 343, 0.8, 50); P.shake = Math.min(1.5, P.shake + 0.4 * a); }
+  if (typeof onCraftArrived === 'function') onCraftArrived(c, quiet);
 }
 // The craft works an area a third of the way from the FOB toward the lake, so the crash lands roughly 300 to 900 m from the bunker
 // instead of 800 to 2,700 m: a short drive, and walkable.
@@ -3242,7 +3274,7 @@ function craftFly(c, dt) {
   if (c.pos.y < ground + 45) c.pos.y += (ground + 45 - c.pos.y) * Math.min(1, dt * 3);
 }
 function disableCraft(c) {
-  if (c.state !== 'flying') return; c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
+  if (c.state !== 'flying') return; if (c.summon > 0) craftArrive(c, true); c.state = 'falling'; c.dis = 100; c.fallT = 0; c.gone = false; c.g.visible = true; c.quat.copy(c.g.quaternion);
   const hs = Math.hypot(c.vel.x, c.vel.z); if (hs < 25) { const a = hs > 1 ? Math.atan2(c.vel.z, c.vel.x) : rand(TAU); c.vel.x = Math.cos(a) * rand(28, 42); c.vel.z = Math.sin(a) * rand(28, 42); } else c.vel.multiplyScalar(Math.min(1, 48 / hs)); // it comes down steeply, within a couple of hundred metres of where it was hit
   // keep the crash inside the map
   const px = c.pos.x + c.vel.x * 8, pz = c.pos.z + c.vel.z * 8; if (Math.abs(px) > EDGE - 200) c.vel.x *= -1; if (Math.abs(pz) > EDGE - 200) c.vel.z *= -1;
@@ -3488,7 +3520,7 @@ function settleWreck(c) {
 }
 function updateCraft(dt) {
   const c = G.craft; if (G.flyby) { craftFly(G.flyby, dt); if (G.flyby) { const fb = G.flyby; fb.g.position.copy(fb.pos); fb.g.rotation.y += dt * 3; fb.light.position.copy(fb.pos); fb.light.position.y -= 12; fb.light.intensity = 220; } }
-  if (!c) return; c.t += dt;
+  if (!c) return; if (c.summon > 0) { c.summon -= dt; if (c.summon > 0) return; craftArrive(c); } c.t += dt;
   if (c.state === 'flying') { craftFly(c, dt); if (c.beamT < -1.5) c.dis = Math.max(0, c.dis - 1.3 * dt); if (c.dis >= 100) disableCraft(c); }
   else if (c.state === 'falling') craftFall(c, dt);
   if (c.state !== 'wrecked') c.g.position.copy(c.pos);
@@ -4573,7 +4605,7 @@ function updateTeam(dt) {
     if (tgt && terrainLOS(c.eye.clone(), tgt.pts[1])) {
       faceChar(c, tgt.pos.x, tgt.pos.z, dt, 9); c.aim = 1; if (!c.called) { c.called = true; radio(c.role, pick(['Contact! Movement at the wreck!', 'Contact front! Engaging!', 'Eyes on. Hostile. Engaging.', 'Tango moving — it is MOVING!', 'Contact, twelve o\'clock, danger close!'])); }
       if (c.cool <= 0 && Math.abs(angDiff(yawTo(tgt.pos.x - c.pos.x, tgt.pos.z - c.pos.z), c.yaw)) < 0.25) { c.burst = (c.burst || 0) + 1; c.cool = c.burst % 3 ? 0.11 : rand(0.7, 1.5); const d = c.pos.distanceTo(tgt.pos), o2 = c.pts[7].clone().setY(c.pts[7].y + 0.03), dir = T3.subVectors(tgt.pts[1], o2).normalize(), sp = 0.03 + d * 0.0004; dir.x += rand(-sp, sp); dir.y += rand(-sp, sp); dir.z += rand(-sp, sp); spawnBullet(o2, dir.normalize(), 880, 14, 'team'); sfxShot(o2.distanceTo(camera.position), 'supp'); PA.emit(o2.x, o2.y, o2.z, 0, 0, 0, 0.05, 0.6, 0.2, 3, 2, 0.8, 0.9); }
-    } else { c.aim = lerp(c.aim, (ph === 'secure' && arrived) ? 1 : 0, dt * 3); c.called = false; c.inCover = false; if (arrived) { const cr = G.craft; if (cr && cr.state !== 'wrecked' && Math.hypot(cr.pos.x - c.pos.x, cr.pos.z - c.pos.z) < 900) { faceChar(c, cr.pos.x, cr.pos.z, dt, 3); if (c.role === 'lead' && cr.state === 'flying') c.pose = 'signal'; } else if (w && (ph === 'secure' || ph === 'recover')) faceChar(c, w.pos.x, w.pos.z, dt, 3); else c.yaw += angDiff(P.yaw, c.yaw) * dt; } }
+    } else { c.aim = lerp(c.aim, (ph === 'secure' && arrived) ? 1 : 0, dt * 3); c.called = false; c.inCover = false; if (arrived) { const cr = G.craft; if (cr && cr.state !== 'wrecked' && !cr.summon && Math.hypot(cr.pos.x - c.pos.x, cr.pos.z - c.pos.z) < 900) { faceChar(c, cr.pos.x, cr.pos.z, dt, 3); if (c.role === 'lead' && cr.state === 'flying') c.pose = 'signal'; } else if (w && (ph === 'secure' || ph === 'recover')) faceChar(c, w.pos.x, w.pos.z, dt, 3); else c.yaw += angDiff(P.yaw, c.yaw) * dt; } }
     if (c.hp < 100) c.hp += dt * 2; updateChar(c, dt);
   }
 }
@@ -4656,14 +4688,33 @@ function clearMission() {
   if (G.craft) G.craft.dispose(); G.craft = null; if (G.flyby) { G.flyby.dispose(); G.flyby = null; }
   const w = G.wreck; LP.site.forEach(freeLight); freeLight(LP.spot); if (w) { if (w.hatchG && w.hatchG.parent) w.hatchG.parent.remove(w.hatchG); for (const o of w.props || []) { scene.remove(o); freeGPU(o); } if (w.pools) w.pools.forEach(p => scene.remove(p)); if (w.fused) w.fused.remove(); } G.wreck = null;
   for (const a of G.aliens.slice()) a.remove(); G.aliens = []; for (const d of G.debris) d.gone = true; updateDebris(0); for (const e of emitters) e.dead = true; if (G.bodyBag) scene.remove(G.bodyBag); G.bodyBag = null; G.bodyBagSrc = null; if (G.lz) scene.remove(G.lz.m); G.lz = null;
-  G.predict = null; G.lastPing = null; G.fix = null; G.blast = null; G.slowT = 0; G.stats = { start: G.t }; env.hush = 0; G.lightsOut = false; G.scares = null; G.finalEv = null; G.burrowSaid = G.warnedFire = G.ringSaid = G.blinkSaid = false; G.flankSaid = -99; G.vanishT = 0; setCraftVoice(null); $('cam').style.display = 'none'; down.pulseCool = 0; down.desCool = 0;
+  G.predict = null; G.lastPing = null; G.fix = null; G.blast = null; G.slowT = 0; G.stats = { start: G.t }; env.hush = 0; G.lightsOut = false; G.scares = null; G.finalEv = null; G.burrowSaid = G.warnedFire = G.ringSaid = G.blinkSaid = false; G.flankSaid = -99; G.summonS = G.spotS = null; G.vanishT = 0; setCraftVoice(null); $('cam').style.display = 'none'; down.pulseCool = 0; down.desCool = 0;
 }
 function startMission(species) {
   clearMission(); G.phase = 'intercept'; const c = spawnCraft(species); G.stats.species = species;
   setObjective('INTERCEPT', P.under ? 'Take the stairs up and open the blast door' : 'Get eyes on the craft: follow the bearing on the compass'); G.surfaced = !P.under;
   radio('lead', 'All stations, this is Actual. Psionic assets have a lock. This is not a drill. Mount up.');
-  { const bd = digits(bearingDeg(c.pos.x - P.pos.x, c.pos.z - P.pos.z)); radio('viewer', `We have it. ${BRIEF[species]} Bearing ${bd}.`, { vo: ['We have it.', BRIEF[species], PSI.brg, ...bd.split('-')], cat: 'bearing', pri: 2 }); fixOn(c.pos, 0); guide.t = 24; guide.onT = 0; guide.lostT = 0; }
-  radio('lead', 'Six, take the emitter and get eyes on it. Call the psionic assets if you lose it. Bring it down close.');
+  G.summonS = { t0: G.t, i: 0 }; G.spotS = null;   // the assets now pull it in for SUMMON_T seconds (05_craft.js); onCraftArrived takes over
+}
+// the summoning chatter, by seconds since the alert: the assets reach, the team answers, the assets pull, then it is nearly through
+const SUMMON_BEATS = [[2.5, 'open'], [6, 'ack'], [9, 'pull'], [12.5, 'near']];
+// once it is over the camp: three spotters call its coordinates, this many seconds after it arrives
+const SPOT_BEATS = [0, 7, 14];
+function onCraftArrived(c, quiet) {
+  G.summonS = null; fixOn(c.pos, 0); guide.t = 24; guide.onT = 0; guide.lostT = 0; if (quiet) return;
+  const sp = ['a1', 'a2', 'a3', 'weapons'].sort(() => Math.random() - 0.5).slice(0, SPOT_BEATS.length); G.spotS = { t0: G.t, i: 0, who: sp };
+  spotCall(c, sp[0], 0); const ar = pick(SUMMON.arrive); radio('viewer', `${ar} ${BRIEF[c.species]}`, { vo: [ar, BRIEF[c.species]], cat: 'bearing', pri: 2 });
+  radio('lead', 'Six, take the emitter and get eyes on it. Call the psionic assets if you lose it. Bring it down close.', { pri: 2 });
+}
+// a spotter's fix on the craft: who saw it, then bearing, range and elevation from the player, spoken with the digit clips
+function spotCall(c, role, k) {
+  const head = SUMMON.spot[role][k], b = brg3(c.pos), r = rngStr(c.pos, 50), e = elevIdx(c.pos), el = SUMMON.tok[3 + e];
+  radio(role, `${head} Bearing ${b.split('').join('-')}. Range ${r} meters. ${el}`, { vo: [head, 'Bearing', ...b.split(''), 'Range', ...r.split(''), 'meters.', el], cat: 'spot', pri: 2 });
+}
+function updateSummon() {
+  const s = G.summonS, c = G.craft; if (s && c && c.summon > 0) { const b = SUMMON_BEATS[s.i]; if (b && G.t - s.t0 >= b[0]) { s.i++;
+    if (b[1] === 'ack') { const r = pick(Object.keys(SUMMON.ack)); radio(r, pick(SUMMON.ack[r])); } else radio('viewer', pick(SUMMON[b[1]]), { cat: 'psi', pri: 2 }); } }
+  const p = G.spotS; if (p && c && c.state === 'flying') { const t = SPOT_BEATS[p.i + 1]; if (t == null) G.spotS = null; else if (G.t - p.t0 >= t) { p.i++; if (!c.gone) spotCall(c, p.who[p.i], p.i); } }
 }
 function onCraftDisabled(c) { G.stress = 16; radio('weapons', pick(['Systems failure! It is coming down!', 'Target is dead in the air. Falling!'])); radio('viewer', 'It is falling. We are tracking the impact.'); G.pingForce = 0.5; }
 function onCraftImpact(c) { env.hush = 1; G.silenceT = Math.max(G.silenceT || 0, 0.8); const pr = G.predict; setTimeout(() => { const bd = digits(bearingDeg(c.pos.x - P.pos.x, c.pos.z - P.pos.z)), rg = String(Math.round(c.pos.distanceTo(P.pos) / 50) * 50); radio('viewer', `Impact. Bearing ${bd}, range ${rg} meters.`, { vo: ['Impact. Bearing', ...bd.split('-'), 'Range', ...rg.split(''), 'meters.'], cat: 'bearing', pri: 2 }); }, 2500); }
@@ -4678,9 +4729,9 @@ function onWreckSettled(w) {
 }
 function allResolved() { return G.aliens.every(a => a.state === 'dead' || a.state === 'gone' || a.captured || a.pose === 'fused' || (a.state === 'ragdoll' && (a.hp <= 0 || a.playDead)) || (a.vanished && a.hidden)); }
 function updateMission(dt) {
-  const c = G.craft, w = G.wreck;
+  const c = G.craft, w = G.wreck; updateSummon();
   if (G.phase === 'intercept' && !G.surfaced && !P.under) { G.surfaced = true; setObjective('INTERCEPT', 'Get eyes on the craft: follow the bearing on the compass'); }
-  if (G.phase === 'intercept' && c) { if (c.dis > 1 || (!P.under && c.pos.distanceTo(P.pos) < 1500 && terrainLOS(camera.position, c.pos))) { G.phase = 'bringdown'; setObjective('BRING IT DOWN', G.touch ? 'Tap the weapon to pick the emitter, then hold FIRE on the craft' : 'Slot 5: hold the emitter on the craft · Slot 6: paint it for a strike · T: pulse array'); radio('lead', 'Six, Actual. You have visual. Weapons free. Bring it down.'); } }
+  if (G.phase === 'intercept' && c && !c.summon) { if (c.dis > 1 || (!P.under && c.pos.distanceTo(P.pos) < 1500 && terrainLOS(camera.position, c.pos))) { G.phase = 'bringdown'; setObjective('BRING IT DOWN', G.touch ? 'Tap the weapon to pick the emitter, then hold FIRE on the craft' : 'Slot 5: hold the emitter on the craft · Slot 6: paint it for a strike · T: pulse array'); radio('lead', 'Six, Actual. You have visual. Weapons free. Bring it down.'); } }
   else if (G.phase === 'bringdown' && c && c.state === 'flying') { const b = (c.dis / 25) | 0; if (b > (c.lastB || 0)) { c.lastB = b; radio('weapons', ['', 'Effect on target. Lights are stuttering.', 'Half its systems are gone. Stay on it.', 'Hull is failing. Stay on it!'][b] || ''); } }
   else if (G.phase === 'secure' && w) {
     const d = P.pos.distanceTo(w.pos); if (d < 70) w.visited = true;
@@ -4733,6 +4784,7 @@ const rngStr = (p, step) => String(Math.max(step, Math.round(Math.hypot(p.x - P.
 function doPing(force) {
   if (psi.cool > 0 && !force) { sfxUi(220); return; } psi.cool = 12; const c = G.craft, w = G.wreck; psi.jam = 0;
   if (G.phase === 'extract' && G.lz) { const p = v3(G.lz.x, heightAt(G.lz.x, G.lz.z), G.lz.z); fixOn(p, 0, 'lz'); psiSay([PSI.lz, PSI.brg, brg3(p), PSI.rng, rngStr(p, 50), PSI.m]); return; }
+  if (c && c.summon > 0) { psiSay([SUMMON.ping]); return; }
   if (c && c.state === 'flying') {
     const jam = c.S.jam, err = jam * 260, p = c.pos.clone().add(v3(rand(-err, err), rand(-err, err) * 0.3, rand(-err, err))); psi.jam = jam; G.lastPing = { p, v: c.vel.clone(), t: G.t, species: c.species }; fixOn(p, jam);
     const far = c.pos.distanceTo(P.pos) > down.range, hint = c.dis >= 60 ? PSI.airHint.fail : far ? PSI.airHint.far : c.beamT > 0 ? PSI.airHint.felt : PSI.airHint.idle;
@@ -4758,7 +4810,7 @@ function doPing(force) {
 // Actual's running guide while the craft is up: a bearing every so often, a word when the player finds it, a nudge when it is in range
 const guide = { t: 14, onT: 0, rangeT: 0, lostT: 0 };
 function updateGuide(dt) {
-  const c = G.craft; if (!c || c.state !== 'flying' || P.dead) return; guide.t -= dt; guide.onT -= dt; guide.rangeT -= dt; guide.lostT += dt;
+  const c = G.craft; if (!c || c.state !== 'flying' || c.summon > 0 || P.dead) return; guide.t -= dt; guide.onT -= dt; guide.rangeT -= dt; guide.lostT += dt;
   const dir = camera.getWorldDirection(T1), to = T2.subVectors(c.pos, camera.position), d = to.length(), ang = Math.acos(clamp(to.dot(dir) / d, -1, 1)), seen = !c.gone && ang < 0.1 && d < 4000 && terrainLOS(camera.position, c.pos);
   if (seen) { guide.lostT = 0; if (guide.onT <= 0 && !G.beamOn) { guide.onT = 45; radio('lead', pk(CALL.on), { cat: 'guide' }); } if (d < down.range && !G.beamOn && guide.rangeT <= 0 && guide.onT < 41) { guide.rangeT = 30; radio('lead', pk(CALL.range), { cat: 'guide' }); } guide.t = Math.max(guide.t, 12); return; }
   if (guide.t > 0 || G.beamOn) return; guide.t = rand(20, 28);
@@ -5137,7 +5189,7 @@ function debugCmd(cmd) {
   if (k === 'crt') { const out = () => $('crtOut'); combatRuleTest(m => { if (out()) out().textContent = 'Running: ' + m; }).then(() => renderDebug()); return; }
   if (k === 'hfl') { G.settings.hflag = G.settings.hflag === false; applySettings(); return; }
   if (k === 'sp') startMission(v);
-  else if (k === 'cr') { startMission(v); const c = G.craft, f = fwdOf(P.yaw, T1); c.pos.set(P.pos.x + f.x * 260, heightAt(P.pos.x, P.pos.z) + 190, P.pos.z + f.z * 260); c.vel.set(f.x * 20 + rand(-10, 10), 0, f.z * 20 + rand(-10, 10)); G.phase = 'bringdown'; setObjective('BRING IT DOWN'); disableCraft(c); c.vel.x *= 0.45; c.vel.z *= 0.45; }
+  else if (k === 'cr') { startMission(v); const c = G.craft, f = fwdOf(P.yaw, T1); craftArrive(c, true); c.pos.set(P.pos.x + f.x * 260, heightAt(P.pos.x, P.pos.z) + 190, P.pos.z + f.z * 260); c.vel.set(f.x * 20 + rand(-10, 10), 0, f.z * 20 + rand(-10, 10)); G.phase = 'bringdown'; setObjective('BRING IT DOWN'); disableCraft(c); c.vel.x *= 0.45; c.vel.z *= 0.45; }
   else if (k === 'kill') { if (G.craft && G.craft.state === 'flying') { G.phase = 'bringdown'; disableCraft(G.craft); } }
   else if (k === 'over') { const c = G.craft; if (c && c.state === 'flying') { c.pos.set(P.pos.x + 150, heightAt(P.pos.x, P.pos.z) + 220, P.pos.z - 250); c.ai.tgt.copy(c.pos); c.ai.moving = false; c.ai.t = 6; AREA.x = P.pos.x; AREA.z = P.pos.z; } }
   else if (k === 'god') G.god = !G.god; else if (k === 'ammo') { for (const W of WEAPONS) if (W.mag) { W.ammo = W.mag; W.res = W.mag * 8; } P.frag = P.flash = 6; }

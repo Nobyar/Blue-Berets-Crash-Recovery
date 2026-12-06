@@ -28,7 +28,7 @@ const G = {
   t: 0, dt: 0, started: false, paused: true, tod: 17.55, timeScale: 40, weather: 'clear',
   phase: 'brief', craft: null, wreck: null, aliens: [], team: [], debris: [], grenades: [], bullets: [],
   vehicles: [], structures: [], god: false, touch: false, stats: {}, species: 'grey', lastPing: null,
-  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, vol: 0.8 },
+  settings: { preset: 'high', shadows: true, bloom: true, grain: true, shimmer: true, scale: 1, view: 9000, tts: true, sens: 1, adsSens: 1, adsMode: 'hold', vol: 0.8 },
 };
 
 // ---------- combat rule: nothing alien may fight back until its craft has crashed ----------
@@ -109,7 +109,7 @@ const MAPS = {
   tundra: { name: 'Siberian Tundra', site: 'SITE TAIGA', lat: 61.5, lon: 101.5, cond: '−19°C · ground fog · low sun', blurb: 'Frozen lake, permafrost and scattered larch around a dead Soviet radar site. Blizzards roll in fast.',
     base: [[0.42, 0.4, 0.26], [0.4, 0.4, 0.43], [0.8, 0.88, 0.95], [0.9, 0.92, 0.96], [0.4, 0.38, 0.34], [0.52, 0.55, 0.55]], rock: [0.42, 0.42, 0.46], strata: 0, snow: 0.5, snowTex: 0, rough: 0.95,
     t: { amp: 0.8, mesa: 0.6, dune: 0.5, can: 0.7, hill: 1.4 }, haze: [0.7, 0.75, 0.8], dust: [0.8, 0.83, 0.86], fogMul: 2.2, shim: 0, pfx: { col: 0xffffff, size: 0.075, fall: 1.6, h: 1 }, wxFog: { heat: 0.0028 },
-    wx: { clear: 'Clear', heat: 'Ground fog', wind: 'Wind + snow', storm: 'Blizzard' }, au: { howl: 0.6, ticks: 0, wind: 0.45, leaf: 0.5, rain: 0, wash: 0, kind: 'tundra' }, aurora: 0.7, cloud: 0.8, tod: 16.4, poles: 'power',
+    wx: { clear: 'Clear', heat: 'Ground fog', wind: 'Wind + snow', storm: 'Blizzard' }, au: { howl: 0.6, ticks: 0, wind: 0.45, leaf: 0.5, rain: 0, wash: 0, kind: 'tundra' }, aurora: 0, cloud: 0.8, tod: 16.4, poles: 'power',
     lm: { fob: 'FOB — Kurgan Ridge', lake: 'Frozen Lake', gas: 'Abandoned Weather Post', canyon: 'Frozen Ravine', bunkers: 'Soviet Radar Site', dunes: 'Snowdrift Field', butte: 'East Tor' },
     words: { lake: 'the frozen lake', lakeShort: 'the ice', road: 'the gravel track', outro: 'None of this leaves the tundra.' },
     st: { tent: 0x4f5540, tent2: 0x5c5a48, berm: 0x8f8f88, bld: 0x7f8a8c, roof: 0x4a5a66, sign: 'ТОПЛИВО', signBg: '#7a2a22', signFg: '#e8e2cf', conc: 0x8a8c88 } },
