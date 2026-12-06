@@ -1,12 +1,20 @@
-// ===== recorded samples (guns, explosions, diesel loops) and generated radio voices, packed in audio.json =====
+// ===== recorded samples (guns, explosions, diesel loops) and generated radio voices, packed by build.py into docs/audio/ =====
 const PACK = { json: false, raw: {}, buf: {}, pend: {}, dur: {}, loops: [], pre: [], ready: false, fail: false, dec: false };
 const vhash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
-// two files: the effects pack is small and comes first; the voice pack is large and arrives in the background, so the game can
+// two packs: the effects pack is small and comes first; the voice pack is large and arrives in the background, so the game can
 // start on a slow link and the radio simply uses the browser's speech voices until the recorded lines are in.
-try { fetch('audio.json').then(r => r.ok ? r.json() : Promise.reject(0)).then(j => { PACK.raw = j.clips; PACK.dur = j.dur; PACK.loops = j.loops; PACK.pre = j.pre; PACK.json = true; if (AU.on) decodePack(); loadVoicePack(); }).catch(() => { PACK.fail = true; }); } catch (e) { PACK.fail = true; }
-function loadVoicePack() { if (PACK.voices !== undefined) return; PACK.voices = false; fetch('voices.json').then(r => r.ok ? r.json() : Promise.reject(0)).then(j => { Object.assign(PACK.raw, j.clips); Object.assign(PACK.dur, j.dur); PACK.voices = true; }).catch(() => { PACK.voices = null; }); }
-function b64buf(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
-function getClip(k) { if (PACK.buf[k]) return Promise.resolve(PACK.buf[k]); if (!PACK.raw[k] || !AU.on) return Promise.resolve(null); return PACK.pend[k] ||= new Promise(res => { try { AU.ctx.decodeAudioData(b64buf(PACK.raw[k]), a => { PACK.buf[k] = a; PACK.raw[k] = 1; res(a); }, () => res(null)); } catch (e) { res(null); } }); }
+// Each pack is a small manifest (audio/sfx.json, audio/voices.json) naming one plain audio file per clip; build.py writes them,
+// with a content hash on every URL so a new version is never mixed with a cached old one. PACK.raw[k] is the clip's URL until
+// its bytes arrive, then its ArrayBuffer, then 1 once decoded into PACK.buf[k].
+const ASSETS = window.BB_ASSETS || { sfx: 'audio/sfx.json', vo: 'audio/voices.json' };
+PACK.get = {};
+function clipBytes(k) { const r = PACK.raw[k]; if (typeof r !== 'string') return Promise.resolve(r || null); return PACK.get[k] ||= fetch(r).then(x => x.ok ? x.arrayBuffer() : null).then(b => { if (b && typeof PACK.raw[k] === 'string') PACK.raw[k] = b; return b; }).catch(() => null); }
+/* fetch a list of clips a few at a time in the background, so they are in memory before they are needed */
+function prefetchClips(keys, n = 6) { let i = 0; const next = () => i < keys.length ? clipBytes(keys[i++]).then(next) : null; return Promise.all(Array.from({ length: Math.min(n, keys.length) }, next)); }
+function packUrls(j) { const o = {}; for (const k in j.files) o[k] = 'audio/' + j.files[k]; return o; }
+try { fetch(ASSETS.sfx).then(r => r.ok ? r.json() : Promise.reject(0)).then(j => { PACK.raw = packUrls(j); PACK.dur = j.dur; PACK.loops = j.loops; PACK.pre = j.pre; PACK.json = true; if (AU.on) decodePack(); prefetchClips(Object.keys(j.files)).then(loadVoicePack); }).catch(() => { PACK.fail = true; }); } catch (e) { PACK.fail = true; }
+function loadVoicePack() { if (PACK.voices !== undefined) return; PACK.voices = false; fetch(ASSETS.vo).then(r => r.ok ? r.json() : Promise.reject(0)).then(j => { const u = packUrls(j); Object.assign(PACK.raw, u); Object.assign(PACK.dur, j.dur); PACK.voices = true; prefetchClips(Object.keys(u)); }).catch(() => { PACK.voices = null; }); }
+function getClip(k) { if (PACK.buf[k]) return Promise.resolve(PACK.buf[k]); if (!PACK.raw[k] || !AU.on) return Promise.resolve(null); return PACK.pend[k] ||= clipBytes(k).then(b => b ? new Promise(res => { try { AU.ctx.decodeAudioData(b, a => { PACK.buf[k] = a; PACK.raw[k] = 1; res(a); }, () => res(null)); } catch (e) { res(null); } }) : null); }
 function decodePack() { if (!PACK.json || PACK.dec || !AU.on) return; PACK.dec = true; Promise.all(PACK.pre.map(getClip)).then(a => { PACK.ready = a.every(Boolean); }); }
 const useSamples = () => PACK.ready && G.settings.samples !== false;
 function mkIR(dur, decay, lp, taps) { const sr = AU.ctx.sampleRate, n = sr * dur | 0, b = AU.ctx.createBuffer(2, n, sr); for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let y = 0; for (let i = 0; i < n; i++) { y += ((Math.random() * 2 - 1) * Math.exp(-i / sr * decay) - y) * lp; d[i] = y * 0.6; } for (const [tt, a] of taps) { const o = (tt + ch * 0.013) * sr | 0; for (let i = 0; i < sr * 0.06 && o + i < n; i++) d[o + i] += (Math.random() * 2 - 1) * a * Math.exp(-i / (sr * 0.014)); } } return b; }

@@ -1,10 +1,10 @@
-// Voice pack check: the briefing officer's lines are in the small pack (audio.json) so the intro never waits on voices.json,
+// Voice pack check: the briefing officer's lines are in the small pack (audio/sfx.json) so the intro never waits on the voice pack,
 // and every radio call the game makes during crashes of each species has a recorded clip (anything listed as missing falls
 // back to the browser's speech voice). node test/run.mjs voice
 export default async function (p, errs) {
   const run = (code) => p.evaluate(code).catch(e => { errs.push('EVAL: ' + e.message.slice(0, 600)); return null; });
   await p.waitForFunction(() => BB.PACK.voices === true || BB.PACK.voices === null, null, { timeout: 120000 }).catch(() => errs.push('voices.json never loaded'));
-  console.log('briefing:', await run(`(async()=>{const a=await (await fetch('audio.json')).json();const vh=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36);};
+  console.log('briefing:', await run(`(async()=>{const a=await (await fetch('audio/sfx.json')).json();const vh=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36);};
     const r=BB.INTRO.lines.map(l=>{const k='brief_'+vh(l[0]);return {k,small:k in a.dur,dur:a.dur[k]||0,fallback:l[1]};});
     return JSON.stringify({lines:r.length,inSmallPack:r.filter(x=>x.small).length,clipTotal:+r.reduce((s,x)=>s+x.dur,0).toFixed(1),fallbackShort:r.filter(x=>x.fallback<x.dur+0.8).length});})()`));
   // play the briefing for a few seconds: it must start on the recorded clips, speak each paragraph once, and go quiet on skip

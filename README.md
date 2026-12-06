@@ -7,7 +7,7 @@ hull, deal with whatever survived, recover the one piece that matters, and get o
 Four sites (Southwest US desert, Antarctic plateau, Amazon basin, Siberian tundra) and four kinds of visitor (Greys,
 Insectoids, Reptilians, Nordics), each with its own craft, behaviour and crash.
 
-**Play:** open `docs/index.html` from any static web server (it loads `audio.json` and `voices.json` from the same folder).
+**Play:** open `docs/index.html` from any static web server (it loads its scripts from `docs/js/` and one audio file per clip from `docs/audio/`).
 With GitHub Pages enabled on the `docs/` folder the game is playable at the Pages URL.
 
 This is a work of fiction. It is not affiliated with, endorsed by, or representative of the U.S. Department of Energy,
@@ -69,9 +69,9 @@ src/            game source, concatenated in name order by build.py
   068_killcam.js  slow-motion kill camera
   069_gamepad.js  controller support
   07_ui.js        frame loop, menus, HUD
-audio.json      recorded sound effects and the briefing officer's lines (base64 MP3)
-voices.json     radio and briefing voice lines (base64 MP3), loaded in the background
-build.py        writes docs/index.html and copies the audio packs
+audio.json      recorded sound effects and the briefing officer's lines (base64 MP3; source pack, unpacked by build.py)
+voices.json     radio and briefing voice lines (base64 MP3; source pack, unpacked by build.py)
+build.py        writes docs/index.html (page + small loader), docs/js/ (one script per src file) and docs/audio/ (one file per clip + manifests), all with ?v=<hash> URLs
 docs/           the built game, ready to serve
 tools/          voice-line generation: collect_lines.mjs, then gen_vo_kokoro.py, then pack.py
 test/           headless checks (mission run, combat rule, structure flatness); need Playwright and a local server

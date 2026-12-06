@@ -240,7 +240,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
-__JS__
+// The game itself is plain scripts in js/ (one per src/ file, in order), sharing one global scope; build.py fills in the list
+// with a content hash on each URL. three.js and its add-ons are handed to them as globals.
+Object.assign(window, { THREE, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass, OutputPass, mergeGeometries, mergeVertices, RoundedBoxGeometry, DecalGeometry });
+window.BB_ASSETS = __ASSETS__;
+for (const src of __SCRIPTS__) { const s = document.createElement('script'); s.src = src; s.async = false; s.onerror = () => console.error('could not load ' + src); document.body.appendChild(s); }
 </script>
 </body>
 </html>
