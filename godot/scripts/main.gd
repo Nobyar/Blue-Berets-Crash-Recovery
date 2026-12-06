@@ -50,6 +50,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--record": _record_test(); return
 	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
+	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -430,7 +431,7 @@ func _soak(a: Array) -> void:
 
 ## Line-up of operators for looking at the character models: idle, walking, running, aiming, kneeling, down.
 ## --ops <map> <out.png> [cam distance] [yaw offset deg]
-func _ops(a: Array) -> void:
+func _ops(a: Array, aliens := false) -> void:
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
 	G.world = world; G.root3d = world
@@ -440,10 +441,14 @@ func _ops(a: Array) -> void:
 	var roles := ["lead", "a1", "a2", "a3", "tech", "a1"]
 	var setups := [[0.0, 0.0, "stand"], [1.4, 0.0, "stand"], [4.5, 0.0, "stand"], [0.0, 1.0, "stand"], [0.0, 0.0, "kneel"], [0.0, 0.0, "stand"]]
 	var cs: Array = []
+	if aliens:
+		roles = ["grey", "insectoid", "reptilian", "nordic", "grey", "reptilian"]
+		setups = [[0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [1.5, 0.0, "stand"], [0.0, 0.0, "plead"]]
 	for i in roles.size():
 		var c := Char.new()
 		world.add_child(c)
-		c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
+		if aliens: c.setup(roles[i], F + Vector3(i * 2.0 - 5.0, 0, 0))
+		else: c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
 		c.yaw = 0.35
 		c.speed_now = setups[i][0]; c.aim = setups[i][1]; c.pose = setups[i][2]
 		cs.append(c)
