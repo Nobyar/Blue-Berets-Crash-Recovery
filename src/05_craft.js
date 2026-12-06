@@ -605,7 +605,7 @@ function driveCamera(dt) {
   if (Math.abs(camera.fov - 70) > 0.1) { camera.fov = 70; camera.updateProjectionMatrix(); }
   seatDriver(v, dt);
   v.input = { t: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0) - ta.y, s: (keys.left ? 1 : 0) - (keys.right ? 1 : 0) - ta.x, hb: !!keys.jump };
-  truckAudio(true, v, v.input, v.type === 'pulse');
+  if (v.type === 'sled') { truckAudio(false); sledAudio(true, v, v.input); } else { sledAudio(false); truckAudio(true, v, v.input, v.type === 'pulse'); }
 }
 // the team's own 4x4 drives itself: it trails the player's vehicle, keeps a gap, and rolls to a stop when the player gets out
 function teamDrive(v, dt) {
@@ -671,7 +671,7 @@ function updateBeamFx(o, e, hit, dt) {
   B.until = G.t + 0.05;
 }
 function hideBeamFx() { if (beamFx && G.t > (beamFx.until || 0)) { beamFx.on = 0; for (const k of ['core', 'sheath', 'halo', 'pulses', 'hot', 'corona', 'flare', 'neckC', 'neckS']) beamFx[k].visible = false; } }
-function updateVehicles(dt) { for (const v of G.vehicles) { v.step(dt, P.veh === v ? v.input : (v.team ? teamDrive(v, dt) : null)); } if (!P.veh) truckAudio(false); }
+function updateVehicles(dt) { for (const v of G.vehicles) { v.step(dt, P.veh === v ? v.input : (v.team ? teamDrive(v, dt) : null)); } if (!P.veh) { truckAudio(false); sledAudio(false); } }
 
 // ground texture under the tyres: a little roughness everywhere, more over rock and scree, almost none on the graded road
 function roughAt(x, z) { const b = biomeAt(x, z), amp = b === 4 ? 0.012 : b === 6 ? 0.03 : b === 1 || b === 5 ? 0.075 : b === 2 ? 0.02 : 0.045; return (vnoise(x * 1.7, z * 1.7) - 0.5) * 2 * amp + (hash2(x * 3 | 0, z * 3 | 0) - 0.5) * amp * 0.4; }
