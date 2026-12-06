@@ -139,6 +139,11 @@ func _build() -> void:
 	var sx := 0.19 * w * H / 1.8
 	var ua := 0.17 * H
 	var fa := 0.15 * H
+	if kind == "soldier" and OpRig.has(role):
+		# the browser game's proportions (poseChar in 04_chars.js): shoulders 0.29 H over the pelvis, 0.105 H out,
+		# upper arm and forearm 0.158 H each; head 0.42 H over the pelvis
+		sh = 0.24 * H; sx = 0.105 * H * w; ua = 0.158 * H; fa = 0.158 * H
+		head.position.y = 0.37 * H
 	var lr := 0.045 * H / 1.8 * (0.7 if kind == "grey" else 1.0) * (1.3 if kind == "reptilian" else 1.0)
 	arm_l = _limb(spine, Vector3(-sx, sh, 0), lr, ua, cloth)
 	arm_r = _limb(spine, Vector3(sx, sh, 0), lr, ua, cloth)
@@ -169,9 +174,19 @@ func _build() -> void:
 		tail.rotation.x = -1.1
 	for mi in find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if kind == "soldier" and OpRig.has(role):
+		# the joints stay as the animation skeleton; the placeholder shapes give way to the browser game's operator
+		for mi in find_children("*", "MeshInstance3D", true, false): mi.free()
+		rig = OpRig.new(); rig.build(self, role, fa, sl)
 
 # ---------------------------------------------------------------- animation
+var rig: OpRig = null
+
 func animate(dt: float) -> void:
+	_animate_joints(dt)
+	if rig: rig.draw(self, dt)
+
+func _animate_joints(dt: float) -> void:
 	var sp := speed_now
 	var run := Core.sstep(2.0, 3.0, sp)
 	var cad := lerpf(1.25 + 0.45 * sp, 2.45 + 0.12 * sp, run) * minf(1.0, sp / 0.3)  # GAIT cadWalk / cadRun (04_chars.js)

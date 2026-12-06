@@ -49,6 +49,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
 	if args.size() > 0 and args[0] == "--record": _record_test(); return
 	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
+	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -426,6 +427,42 @@ func _soak(a: Array) -> void:
 	print("soak growth (2nd half): nodes %+d orphans %+d fx %d phases %s deaths %d" % [grow_nodes, grow_orph, h[-1].fx, phases.keys(), deaths])
 	print("SOAK ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
+
+## Line-up of operators for looking at the character models: idle, walking, running, aiming, kneeling, down.
+## --ops <map> <out.png> [cam distance] [yaw offset deg]
+func _ops(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build(a[1])
+	world.tod = 14.5; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob + Vector3(40, 0, 30)
+	var roles := ["lead", "a1", "a2", "a3", "tech", "a1"]
+	var setups := [[0.0, 0.0, "stand"], [1.4, 0.0, "stand"], [4.5, 0.0, "stand"], [0.0, 1.0, "stand"], [0.0, 0.0, "kneel"], [0.0, 0.0, "stand"]]
+	var cs: Array = []
+	for i in roles.size():
+		var c := Char.new()
+		world.add_child(c)
+		c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
+		c.yaw = 0.35
+		c.speed_now = setups[i][0]; c.aim = setups[i][1]; c.pose = setups[i][2]
+		cs.append(c)
+	for k in 40:
+		G.t += 1.0 / 30.0
+		for c in cs: c.animate(1.0 / 30.0)
+	cs[5].fall_over(Vector3(1, 0, 0))
+	for k in 30:
+		await get_tree().process_frame
+		cs[5].animate(1.0 / 30.0)
+	var cam := Camera3D.new(); cam.fov = 40; add_child(cam)
+	var dist := float(a[3]) if a.size() > 3 else 9.0
+	var yo := deg_to_rad(float(a[4])) if a.size() > 4 else 0.0
+	var ctr := F + Vector3(0, Core.height_at(F.x, F.z) - F.y + 1.0, 0)
+	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
+	cam.look_at(ctr, Vector3.UP)
+	cam.current = true
+	await _save(a[2])
+	get_tree().quit()
 
 ## Service record check: guest round, sign-up moves it, PIN rules, a second round, reload from disk. Uses a scratch file.
 func _record_test() -> void:
