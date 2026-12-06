@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/bunker_antarctic_0.jpg-1adaff32fd772ccbb49c7d
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

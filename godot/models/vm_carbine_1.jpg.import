@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/vm_carbine_1.jpg-f41baab611ddca592922afec3dfc
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

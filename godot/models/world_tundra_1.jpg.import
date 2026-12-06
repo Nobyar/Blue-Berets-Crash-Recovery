@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/world_tundra_1.jpg-c307b73ae6ec6b5758cb20989d
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/vm_emitter_0.jpg-347b3ff8022abc216adcd1b4eded
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

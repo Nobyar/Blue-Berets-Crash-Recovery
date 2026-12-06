@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/bunker_tundra_7.jpg-37be40846a0b01c03b79fb832
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

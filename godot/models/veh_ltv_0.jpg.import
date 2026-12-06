@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/veh_ltv_0.jpg-4a45bdb1d32c0357fd8b4e44a1e03b3
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

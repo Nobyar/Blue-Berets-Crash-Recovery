@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/world_antarctic_5.jpg-30130c3eacbeb640e56c4fe
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

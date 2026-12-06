@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/world_desert_9.jpg-3c716607701c2acef1fbe9456c
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

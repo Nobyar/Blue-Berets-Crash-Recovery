@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/bunker_jungle_6.jpg-349ece28d1489dc1d4e1bd2ad
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

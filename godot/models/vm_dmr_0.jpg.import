@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/vm_dmr_0.jpg-67e48cec99a59f4f0e2f0416d408c6ee
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

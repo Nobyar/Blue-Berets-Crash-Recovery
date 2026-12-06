@@ -18,7 +18,7 @@ dest_files=["res://.godot/imported/world_jungle_2.jpg-eaaa2e7d8837761b29798004ec
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
