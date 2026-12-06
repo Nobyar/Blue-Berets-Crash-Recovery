@@ -587,7 +587,7 @@ function buildPlayerRig() {
     arms(g, -0.26, -0.04, 0.1); g.userData.ads = [0, -0.075, -0.24];
   });
   mk(g => { // sidearm
-    B(g, 0.028, 0.034, 0.19, dark, 0, 0, -0.1, 0.006); B(g, 0.026, 0.024, 0.13, poly, 0, -0.027, -0.085, 0.006); B(g, 0.028, 0.105, 0.046, poly, 0, -0.075, -0.02, 0.01).rotation.x = 0.2; (g.userData.mag = B(g, 0.02, 0.1, 0.032, dark, 0, -0.082, -0.013, 0.004)).rotation.x = 0.2; g.userData.magDrop = 0.1; B(g, 0.004, 0.008, 0.004, steel, 0, 0.021, -0.19, 0.001); B(g, 0.014, 0.008, 0.006, steel, 0, 0.021, -0.012, 0.001); B(g, 0.006, 0.01, 0.05, poly, 0, -0.045, -0.06, 0.002);
+    vmPistol(g, { gm, dark, steel, stip });
     limb(g, [0.13, -0.24, 0.3], [0.01, -0.09, 0.0], 0.042, sleeve); hand(g, 0.0, -0.075, -0.02, 1.05); limb(g, [-0.2, -0.22, 0.26], [-0.03, -0.1, -0.01], 0.04, sleeve); hand(g, -0.02, -0.085, -0.03);
     g.userData.ads = [0, -0.034, -0.3]; g.userData.pistol = 1;
   });
@@ -616,7 +616,6 @@ function buildPlayerRig() {
   // body awareness: legs, boots and plate carrier visible when looking down
   detail(vmModels[0], { rail: [[0, 0.046, -0.3, 0.1]], pins: [[0, -0.02, 0.06], [0, -0.03, 0.14]], grooves: [[0.022, -0.06, 0.1, 5], [-0.022, -0.06, 0.1, 5]] });
   detail(vmModels[1], { rail: [[0, 0.05, -0.34, 0.08]], pins: [[0, -0.02, 0.08]], grooves: [[0.023, -0.06, 0.12, 6], [-0.023, -0.06, 0.12, 6]] });
-  detail(vmModels[2], { rail: [[0, -0.02, -0.08, -0.02]], pins: [[0, -0.01, 0.02]], grooves: [[0.015, -0.02, 0.05, 6], [-0.015, -0.02, 0.05, 6]] });
   bodyRig = new THREE.Group(); scene.add(bodyRig); const leg = mat(0x111214, { roughness: 0.95 }), boot = mat(0x0a0a0b, { roughness: 0.6 }), gear = mat(0x18191b, { roughness: 0.75 });
   bodyRig.userData.legs = [-1, 1].map(s => { const g = new THREE.Group(); g.position.set(s * 0.12, 0.92, 0); const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.72, 4, 10), leg); th.position.y = -0.44; g.add(th); B(g, 0.12, 0.11, 0.3, boot, 0, -0.865, -0.06, 0.035); const kp = new THREE.Mesh(unitSph, boot); kp.scale.set(0.075, 0.085, 0.06); kp.position.set(0, -0.42, -0.07); g.add(kp); B(g, 0.07, 0.2, 0.12, gear, s * 0.105, -0.22, 0, 0.02); bodyRig.add(g); return g; });
   bodyRig.userData.torso = B(bodyRig, 0.42, 0.5, 0.26, gear, 0, 1.15, 0.03, 0.07); for (const px of [-0.11, 0, 0.11]) B(bodyRig.userData.torso, 0.09, 0.15, 0.06, boot, px, -0.12, -0.15, 0.015); B(bodyRig, 0.38, 0.09, 0.26, boot, 0, 0.92, 0.02, 0.03);
