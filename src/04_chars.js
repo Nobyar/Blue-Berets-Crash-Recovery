@@ -82,12 +82,21 @@ class Char {
 }
 const _f = v3(), _r = v3(), _a = v3(), _b = v3();
 const strideOf = c => c.kd.h * (0.12 + 0.15 * clamp(c.speedNow / 3.2, 0, 1.25));
+// Team gait, from how people in kit actually move. Cadence (steps per second) rises slowly with speed: ~110 a minute at a stroll,
+// ~170-200 running; the rest of the speed comes from longer steps. The walk turns into a run between runAt[0] and runAt[1] m/s.
+// duty = share of the cycle a foot is on the ground (over half walking, so both feet are down for a moment; under half running, so
+// there is a moment in the air). roll = how far the ankle travels forward as the foot rolls heel to toe; heel = how high the heel
+// lifts before toe-off; clear/kick/sprintKick = how high the foot comes up in the swing; flex = how much the knees stay bent on
+// the move; bobWalk/bobRun = pelvis rise and fall (highest over the planted foot walking, lowest running); accel/brake in m/s^2.
+const GAIT = { runAt: [2.0, 3.0], cadWalk: [1.25, 0.45], cadRun: [2.45, 0.12], duty: [0.62, 0.36], roll: 0.08, heel: 0.045, heelRun: 0.06, clear: 0.04, kick: 0.1, sprintKick: 0.05, flex: 0.012, flexRun: 0.045, bobWalk: 0.008, bobRun: 0.012, accel: 3.4, brake: 6 };
+const _gt = { run: 0, cad: 0, step: 0, duty: 0.62 };
+function gaitOf(sp) { const g = _gt, run = sstep(GAIT.runAt[0], GAIT.runAt[1], sp); g.run = run; g.cad = lerp(GAIT.cadWalk[0] + GAIT.cadWalk[1] * sp, GAIT.cadRun[0] + GAIT.cadRun[1] * sp, run) * Math.min(1, sp / 0.3); g.step = g.cad > 1e-3 ? sp / g.cad : 0; g.duty = lerp(GAIT.duty[0], GAIT.duty[1], run); return g; }
 function poseChar(c, out) {
-  const k = c.kd, Hh = k.h, w = k.w, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), cr = c.crouch, sp = c.speedNow, amp = clamp(sp / 3.2, 0, 1.25), run = sstep(4.2, 6.6, sp), mv = Math.max(sstep(0.05, 0.7, sp), c.stepT > 0 ? 0.4 : 0), p = ((c.phase % TAU) + TAU) % TAU, bx0 = c.pos.x, by0 = c.pos.y, bz0 = c.pos.z;
+  const k = c.kd, Hh = k.h, w = k.w, f = fwdOf(c.yaw, _f), r = rightOf(c.yaw, _r), cr = c.crouch, sp = c.speedNow, amp = clamp(sp / 3.2, 0, 1.25), hum = c.kind === 'soldier', gt = hum ? gaitOf(sp) : null, run = hum ? gt.run : sstep(4.2, 6.6, sp), mv = Math.max(sstep(0.05, 0.7, sp), c.stepT > 0 ? 0.4 : 0), p = ((c.phase % TAU) + TAU) % TAU, bx0 = c.pos.x, by0 = c.pos.y, bz0 = c.pos.z;
   const set = (i, x, y, z) => out[i].set(bx0 + r.x * x + f.x * z, by0 + y, bz0 + r.z * x + f.z * z);
   const hunch = c.kind === 'insectoid' ? 0.07 : c.kind === 'reptilian' ? 0.1 : c.kind === 'grey' ? 0.02 : 0, sinP = Math.sin(p), cosP = Math.cos(p);
-  const idle = 1 - mv, sway = (-sinP * 0.016 * mv + Math.sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh, bob = (0.5 + 0.5 * Math.cos(2 * p)) * (0.014 + 0.02 * run) * Hh * mv, br = Math.sin(G.t * 1.3 + c.seed) * 0.004;
-  let pelY = Hh * (0.525 - 0.2 * cr - hunch * 0.3 - 0.012 * run) - bob, lean = (0.025 + cr * 0.16 + amp * 0.035 + run * 0.09 + hunch) * Hh, pz = -0.04 * cr * Hh, kneel = c.pose === 'kneel', sit = c.pose === 'sit';
+  const idle = 1 - mv, sway = (-sinP * 0.016 * mv + Math.sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh, bob = hum ? (((1 - run) * GAIT.bobWalk - run * GAIT.bobRun) * -Math.cos(2 * (p - Math.PI * gt.duty)) + GAIT.flex + GAIT.flexRun * run + sstep(5, 7.5, sp) * 0.012) * Hh * mv : (0.5 + 0.5 * Math.cos(2 * p)) * (0.014 + 0.02 * run) * Hh * mv, br = Math.sin(G.t * 1.3 + c.seed) * 0.004;
+  let pelY = Hh * (0.525 - 0.2 * cr - hunch * 0.3 - 0.012 * run) - bob, lean = (0.025 + cr * 0.16 + amp * 0.035 + run * (hum ? 0.06 + 0.04 * sstep(4.5, 7.5, sp) : 0.09) + hunch) * Hh, pz = -0.04 * cr * Hh, kneel = c.pose === 'kneel', sit = c.pose === 'sit';
   if (kneel) pelY = Hh * 0.3; if (sit) { pelY = Hh * 0.3; lean = 0.02; }
   if (c.pose === 'cower') { pelY = Hh * 0.28; lean = Hh * 0.22; }
   if (c.pose === 'fused') { pelY = Hh * 0.36; lean = -0.05; }
@@ -98,6 +107,21 @@ function poseChar(c, out) {
   const st = strideOf(c) * mv, lift = (0.05 + 0.11 * run) * Hh * mv;
   if (kneel || c.pose === 'cower') { set(13, -hx, 0.02, pz - 0.26 * Hh); set(14, hx, 0.02, pz - 0.26 * Hh); set(11, -hx, 0.03, pz + 0.12 * Hh); set(12, hx, 0.03, pz + 0.12 * Hh); }
   else if (sit || c.pose === 'fused') { set(13, -hx, 0.02, pz + 0.42 * Hh); set(14, hx, 0.02, pz + 0.42 * Hh); set(11, -hx, pelY + 0.02, pz + 0.25 * Hh); set(12, hx, pelY + 0.02, pz + 0.25 * Hh); }
+  else if (hum) {
+    // the planted foot stays put (it slides back under the hip at exactly body speed, apart from rolling heel to toe); the swing
+    // foot picks up off the toe, comes through low at a walk and kicks up behind at a run, and reaches forward for the next step
+    const du = gt.duty, D = du * 2 * gt.step, roll = Math.min(GAIT.roll * Hh * (1 - 0.6 * run), D * 0.4), a = (D - roll) / 2, heel = lerp(GAIT.heel, GAIT.heelRun, run) * Hh * mv, clr = (GAIT.clear + GAIT.kick * run + GAIT.sprintKick * sstep(5, 7.5, sp)) * Hh * mv, ex = 0.75 + 0.25 * (1 - run);
+    for (const [ft, ph, sd] of [[13, p, -1], [14, (p + Math.PI) % TAU, 1]]) {
+      const u0 = ph / TAU; let fz, fy;
+      if (u0 < du) { const u = u0 / du, rl = sstep(0.5, 1, u); fz = a - D * u + roll * rl; fy = heel * rl; }
+      else { const u = (u0 - du) / (1 - du), su = Math.pow(u, 1 + 0.35 * run), s2 = su * su * (3 - 2 * su); fz = -a + 2 * a * s2; fy = heel * (1 - sstep(0, 0.3, u)) + clr * Math.sin(Math.PI * Math.pow(u, ex)); }
+      set(ft, sd * hx * (1.25 + cr * 0.6 - 0.4 * run), fy, fz + pz + cr * 0.05 * Hh * sd);
+    }
+    // a leg can only reach so far: if a foot is out of reach, the hips sink instead of the leg stretching
+    const L2 = 0.524 * Hh * 0.965; let sink = 0; for (const [ft, hip] of [[13, 9], [14, 10]]) { const q = out[hip], b = out[ft], dh = Math.hypot(q.x - b.x, q.z - b.z), dy = q.y - b.y; if (dh < L2 && dy > 0) sink = Math.max(sink, dy - Math.sqrt(L2 * L2 - dh * dh)); }
+    if (sink > 0) for (let i = 0; i <= 10; i++) out[i].y -= sink;
+    for (const [ft, hip, kn, sd] of [[13, 9, 11, -1], [14, 10, 12, 1]]) { const L = 0.262 * Hh, d = Math.min(out[hip].distanceTo(out[ft]), L * 1.99), off = Math.sqrt(Math.max(L * L - d * d / 4, 0)); out[kn].copy(out[hip]).add(out[ft]).multiplyScalar(0.5).addScaledVector(f, off).addScaledVector(r, sd * off * 0.12); }
+  }
   else {
     // planted stance half-cycle (foot slides back at body speed), arcing swing half-cycle
     for (const [ft, hip, kn, ph, sd] of [[13, 9, 11, p, -1], [14, 10, 12, (p + Math.PI) % TAU, 1]]) {
@@ -477,10 +501,10 @@ const _pose = Array.from({ length: 15 }, () => v3());
 function updateChar(c, dt) {
   if (c.state === 'gone') return;
   c.flinch = Math.max(0, c.flinch - dt * 3); c.stun = Math.max(0, c.stun - dt);
-  if (c.state === 'alive') { if (c.stepT > 0) { c.stepT -= dt; c.phase += dt * 6.5; } c.phase += c.speedNow * dt * Math.PI / (2 * Math.max(strideOf(c), 0.05));
+  if (c.state === 'alive') { if (c.stepT > 0) { c.stepT -= dt; c.phase += dt * 6.5; } c.phase += c.kind === 'soldier' ? Math.PI * gaitOf(c.speedNow).cad * dt : c.speedNow * dt * Math.PI / (2 * Math.max(strideOf(c), 0.05));
     // pose smoothing: carry the body with the root, then ease each joint toward the new pose, so starts, stops and turns do not snap
     poseChar(c, _pose); const lp = c.lastPos || (c.lastPos = c.pos.clone()), dx = c.pos.x - lp.x, dy = c.pos.y - lp.y, dz = c.pos.z - lp.z, jump = dx * dx + dy * dy + dz * dz > 2.2 || !c.posed, k = jump ? 1 : 1 - Math.exp(-dt * 20); c.posed = true; lp.copy(c.pos);
-    for (let i = 0; i < 15; i++) { const p = c.pts[i]; if (!jump) { p.x += dx; p.y += dy; p.z += dz; } p.lerp(_pose[i], k); } }
+    const kf = c.kind === 'soldier' && !jump ? 1 - Math.exp(-dt * 60) : k; /* a person's feet follow the gait closely, or a planted boot creeps */ for (let i = 0; i < 15; i++) { const p = c.pts[i]; if (!jump) { p.x += dx; p.y += dy; p.z += dz; } p.lerp(_pose[i], i >= 11 ? kf : k); } }
   else if (c.state === 'ragdoll') {
     if (c.sleepT < 1.2) stepRagdoll(c, dt);
     if (c.hp > 0) { c.downT -= dt; if (c.downT <= 0) { c.state = 'getup'; c.blend = 0; c.yaw = yawTo(c.pts[0].x - c.pts[2].x, c.pts[0].z - c.pts[2].z); c.speedNow = 0; } }
@@ -491,9 +515,12 @@ function updateChar(c, dt) {
 }
 function moveChar(c, tx, tz, speed, dt, stopDist = 0.6) {
   const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz);
-  if (d < stopDist) { c.speedNow = lerp(c.speedNow, 0, dt * 8); return true; }
+  const hum = c.kind === 'soldier'; // people speed up and slow down at a human rate, and ease off as they reach the spot instead of stopping dead
+  if (d < stopDist) { if (!hum || c.speedNow < 0.15) { c.speedNow = hum ? 0 : lerp(c.speedNow, 0, dt * 8); return true; } c.speedNow = Math.max(0, c.speedNow - GAIT.brake * dt); fwdOf(c.yaw, T1); c.pos.x += T1.x * c.speedNow * dt; c.pos.z += T1.z * c.speedNow * dt; c.pos.y = heightAt(c.pos.x, c.pos.z); return true; }
   const want = yawTo(dx, dz); c.yaw += clamp(angDiff(want, c.yaw) * Math.min(1, dt * 6), -dt * 5.5, dt * 5.5);
-  const align = Math.max(0, Math.cos(angDiff(want, c.yaw))); c.speedNow = lerp(c.speedNow, speed * align * align * Math.min(1, d / 1.5 + 0.3), dt * 3.2);
+  const align = Math.max(0, Math.cos(angDiff(want, c.yaw)));
+  if (hum) { const tgt = Math.min(speed * align * align, Math.sqrt(2 * GAIT.brake * 0.8 * Math.max(d - stopDist, 0)) + 0.25), dv = tgt - c.speedNow; c.speedNow += clamp(dv, -GAIT.brake * dt, GAIT.accel * dt * (1 - 0.5 * clamp(c.speedNow / 7, 0, 1))); }
+  else c.speedNow = lerp(c.speedNow, speed * align * align * Math.min(1, d / 1.5 + 0.3), dt * 3.2);
   fwdOf(c.yaw, T1); c.pos.x += T1.x * c.speedNow * dt; c.pos.z += T1.z * c.speedNow * dt;
   if (collideCircle(c.pos, 0.4, c.pos.y, c.pos.y + 1.5)) { rightOf(c.yaw, T1); c.pos.x += T1.x * dt * 2 * (c.side || 1); c.pos.z += T1.z * dt * 2 * (c.side || 1); }
   c.pos.x = clamp(c.pos.x, -EDGE, EDGE); c.pos.z = clamp(c.pos.z, -EDGE, EDGE); c.pos.y = heightAt(c.pos.x, c.pos.z); return false;
