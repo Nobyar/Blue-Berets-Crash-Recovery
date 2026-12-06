@@ -149,7 +149,7 @@ function openMenu(tab) { if (!G.started) return; exitArmed = 0; $('exitBtn').tex
 function closeMenu() { G.paused = false; $('menu').style.display = 'none'; rebinding = null; grabLock(); }
 function showTab(t) { document.querySelectorAll('#menu .tab').forEach(e => e.style.display = e.id === 'tab-' + t ? 'block' : 'none'); document.querySelectorAll('#menu nav button').forEach(b => b.classList.toggle('sel', b.dataset.tab === t)); if (t === 'settings') renderSettings(); if (t === 'controls') renderBinds(); if (t === 'debug') renderDebug(); }
 function exitToTitle() {
-  if (P.veh) exitVehicle(); clearMission(); G.started = false; G.paused = true; G.phase = 'brief'; hud.q.length = 0; $('radio').innerHTML = ''; $('head').style.opacity = 0;
+  profOnQuit(); if (P.veh) exitVehicle(); clearMission(); G.started = false; G.paused = true; G.phase = 'brief'; hud.q.length = 0; $('radio').innerHTML = ''; $('head').style.opacity = 0;
   $('menu').style.display = 'none'; $('debrief').style.display = 'none'; $('hud').style.display = 'none'; mapOpen = false; $('mapwrap').style.display = 'none'; $('scope').style.opacity = 0;
   $('title').style.display = 'flex'; $('title').classList.remove('loading'); $('deploy').textContent = 'Deploy'; releaseLock(); for (const k in keys) keys[k] = false; mouse.l = mouse.r = false;
   P.nv = P.light = false; P.w = 0; P.whiteout = 0; psi.t = psi.cool = psi.senseCool = 0; earRing = 0;
