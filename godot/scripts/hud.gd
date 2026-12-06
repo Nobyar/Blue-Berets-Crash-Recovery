@@ -50,7 +50,8 @@ func _process(dt: float) -> void:
 		ov_mat.set_shader_parameter("hurt", p.hurt_flash + (1.0 - p.hp / 100.0) * 0.5)
 		ov_mat.set_shader_parameter("nv", 1.0 if p.nv else 0.0)
 		ov_mat.set_shader_parameter("time_s", G.t)
-		var scope: float = p.ads if p.wdef().id == "dmr" else 0.0
+		var scope: float = p.ads if p.wdef().id == "dmr" or p.wdef().id == "designator" else 0.0
+		ov_mat.set_shader_parameter("white", p.whiteout)
 		ov_mat.set_shader_parameter("scope", scope)
 	queue_redraw()
 
@@ -123,6 +124,22 @@ func _draw() -> void:
 		draw_rect(Rect2(bx, by2, bw * (1.0 - c.dis / 100.0), 8), Color(c.S.light.r, c.S.light.g, c.S.light.b, 0.9))
 		_txt("CRAFT SYSTEMS %d%%" % roundi(100 - c.dis), Vector2(bx, by2 - 6), 12, Color.WHITE)
 		if p.beam_on: _txt("LOCK" if p.on_target else "NO LOCK", Vector2(bx + bw - 80, by2 - 6), 12, NEON if p.on_target else Color(1, 0.4, 0.3), HORIZONTAL_ALIGNMENT_RIGHT, 80)
+	# grenades
+	_txt("FRAG %d   FLASH %d" % [p.frags, p.flashes], Vector2(W - 324, H - 84), 12, Color(0.85, 0.88, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	# LD-3 designator: paint progress, strike, cooldown
+	if wd.id == "designator":
+		var dy := H - 120.0
+		var t := "HOLD THE LASER ON THE CRAFT"
+		var col := Color(0.9, 0.9, 0.9)
+		if p.strike_t >= 0: t = "ARRAY FIRING"; col = Color(0.5, 0.8, 1.0)
+		elif p.des_cool > 0: t = "ARRAY RECHARGING %ds" % ceili(p.des_cool); col = Color(1, 0.6, 0.3)
+		elif p.des > 0: t = "PAINTING %d%%" % roundi(p.des / 3.0 * 100.0); col = NEON if p.des_on_target else Color(1, 0.8, 0.3)
+		_txt(t, Vector2(W / 2 - 200, dy), 14, col, HORIZONTAL_ALIGNMENT_CENTER, 400)
+		if p.des > 0:
+			draw_rect(Rect2(W / 2 - 100, dy + 6, 200, 5), Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(W / 2 - 100, dy + 6, 200 * p.des / 3.0, 5), NEON)
+	# RAD-7
+	if p.radm.on: _rad_panel(p, W, H)
 	# crosshair
 	if p.veh == null and not (p.ads > 0.6 and wd.id in ["carbine", "dmr"]):
 		var g: float = 6.0 + (1.0 - p.ads) * 6.0 + Vector2(p.vel.x, p.vel.z).length() * 1.2
@@ -136,11 +153,60 @@ func _draw() -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and G.phase != "done" and not get_tree().paused:
 		_txt("Click to play", Vector2(W / 2 - 100, H / 2 - 30), 18, NEON, HORIZONTAL_ALIGNMENT_CENTER, 200)
 
+## RAD-7 readout and tracker dial (radDial() in 06_game.js): dose rate, bar, bearing wedge to the hottest untagged source.
+func _rad_panel(p, W: float, H: float) -> void:
+	var r: Dictionary = p.radm
+	var k: float = r.k
+	var col := Color(1.0, 0.31, 0.19) if k > 0.75 else (Color(1.0, 0.69, 0.19) if k > 0.4 else Color(0.35, 1.0, 0.56))
+	var bx := W - 280.0
+	var by := H - 330.0
+	draw_rect(Rect2(bx, by, 250, 220), Color(0.02, 0.04, 0.03, 0.72))
+	var v: float = r.v
+	_txt("RAD-7  %s" % (("%.2f" % v) if v < 10 else (("%.1f" % v) if v < 100 else str(roundi(v)))), Vector2(bx + 12, by + 22), 16, col)
+	draw_rect(Rect2(bx + 12, by + 30, 226, 6), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(bx + 12, by + 30, 226 * k, 6), col)
+	var cx := Vector2(bx + 125, by + 118)
+	var R := 62.0
+	draw_arc(cx, R, 0, TAU, 48, Color(0.91, 0.89, 0.81, 0.25), 2.0)
+	for i in 24:
+		var a := i / 24.0 * TAU
+		var l := 12.0 if i % 6 == 0 else 6.0
+		draw_line(cx + Vector2(sin(a), -cos(a)) * R, cx + Vector2(sin(a), -cos(a)) * (R - l), Color(0.91, 0.89, 0.81, 0.25), 2.0)
+	var td: float = r.td
+	if not r.tgt:
+		_txt("NO FIX", cx + Vector2(-40, 6), 16, Color(0.91, 0.89, 0.81, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 80)
+	elif td < 3.2:
+		var ph := fmod(G.t * 1.5, 1.0)
+		draw_arc(cx, R * (0.2 + 0.7 * ph), 0, TAU, 40, Color(col.r, col.g, col.b, 1.0 - ph), 4.0)
+		draw_circle(cx, 10, Color(col.r, col.g, col.b, 0.9))
+	else:
+		var a: float = -r.dir
+		var spread := clampf(0.12 + td / 600.0, 0.12, 0.7)
+		var close := clampf(1.0 - td / 120.0, 0.15, 1.0)
+		var pts := PackedVector2Array([cx])
+		for i in 13:
+			var aa := a - spread + 2.0 * spread * i / 12.0
+			pts.append(cx + Vector2(sin(aa), -cos(aa)) * (R - 2))
+		draw_colored_polygon(pts, Color(col.r, col.g, col.b, 0.25 + 0.45 * close))
+		var tip := cx + Vector2(sin(a), -cos(a)) * (R - 4)
+		draw_line(cx + Vector2(sin(a), -cos(a)) * R * 0.25, tip, Color(col.r, col.g, col.b, 0.95), 4.0)
+		draw_circle(tip, 6 + 3 * sin(G.t * (4 + 10 * close)), Color(col.r, col.g, col.b, 0.95))
+		_txt("CLOSE" if td < 15 else ("NEAR" if td < 40 else "%d m" % (roundi(td / 10.0) * 10)), cx + Vector2(-40, 6), 14, Color(0.91, 0.89, 0.81, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 80)
+	var band := "AT YOUR FEET" if td < 3.2 else ("CLOSE" if td < 15 else ("NEAR" if td < 40 else "~%d m" % (roundi(td / 10.0) * 10)))
+	var txt := ""
+	if not r.tgt: txt = "NO SOURCE IN RANGE — HEAD FOR THE WRECK" if r.n > 0 else "ALL KEY SOURCES TAGGED"
+	elif td < 3.2: txt = "SOURCE AT YOUR FEET — TAG IT"
+	elif absf(r.dir) < 0.14 + 0.04 * td / 100.0: txt = "▲ SOURCE AHEAD · " + band
+	elif r.dir > 0: txt = "◀ STRONGER LEFT · " + band
+	else: txt = "STRONGER RIGHT ▶ · " + band
+	_txt(txt, Vector2(bx + 8, by + 208), 12, Color(0.91, 0.89, 0.81), HORIZONTAL_ALIGNMENT_CENTER, 234)
+
 func _prompt(p) -> String:
 	var m = G.mission
 	if m == null: return ""
 	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
-	for v in m.trucks:
+	if G.world.bunker and G.world.bunker.can_open(p.pos): return "[F] open blast door"
+	for v in m.trucks + m.sleds:
 		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
 	if G.wreck.has("pos") and G.craft:
 		if not m.hatch_open and m.charge_t < 0 and p.pos.distance_to(G.craft.hatch_p) < 4.5: return "[F] place breaching charge"

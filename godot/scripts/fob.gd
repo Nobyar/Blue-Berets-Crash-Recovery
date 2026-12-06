@@ -32,15 +32,6 @@ func build() -> void:
 	var dark := Mk.mat(Color(0.06, 0.06, 0.07), 0.7)
 	var tc: Array = Core.MAP.tent
 	var tent_col := Color(tc[0], tc[1], tc[2])
-	# bunker head-house: the stairs come up into it from the ops room below
-	var hh := L(0, -26)
-	var bunker := Node3D.new(); add_child(bunker); bunker.position = hh; bunker.rotation.y = face
-	Mk.box(bunker, Vector3(7, 3.6, 6), Mk.rock(Color(0.62, 0.6, 0.55)), Vector3(0, 1.4, 0))
-	Mk.box(bunker, Vector3(7.6, 0.4, 6.6), conc, Vector3(0, 3.3, 0))
-	Mk.box(bunker, Vector3(2.0, 2.4, 0.2), steel, Vector3(0, 1.2, -3.02))     # blast door
-	Mk.box(bunker, Vector3(0.1, 0.4, 0.1), Mk.emissive(Color(1, 0.75, 0.3), 2), Vector3(1.3, 2.5, -3.08))
-	Mk.cyl(bunker, 0.25, 0.25, 1.4, steel, Vector3(2.4, 4.1, 1.5), Vector3.ZERO, 10)   # vent
-	collider(hh, 3.5, 3.0, face, 3.6)
 	spawn = L(0, -21)
 	# tents
 	var tents := [[-26, -18, 0.0], [-26, -34, 0.0], [26, -20, 0.0], [26, -36, 0.05], [-12, -48, 1.5708], [14, -50, 1.5708]]

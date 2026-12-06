@@ -14,6 +14,7 @@ uniform float wet = 0.0;      // jungle mud
 uniform float snow_cover = 0.0;
 uniform float strata = 1.0;
 uniform float litter = 0.0;   // leaf litter / moss patches over grass
+uniform vec4 hole = vec4(1e9, 1e9, 1e9, 1e9);   // stairwell opening down to the bunker: x0, z0, x1, z1
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -24,6 +25,7 @@ void vertex() {
 }
 
 void fragment() {
+	if (wpos.x > hole.x && wpos.x < hole.z && wpos.z > hole.y && wpos.z < hole.w) discard;
 	vec3 base = COLOR.rgb;
 	float bio = floor(COLOR.a * 7.0 + 0.5);
 	vec2 uv = wpos.xz;

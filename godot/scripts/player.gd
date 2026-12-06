@@ -7,7 +7,15 @@ const WEAPONS := [
 	{"id": "pistol", "name": "M17 SIDEARM", "mag": 17, "res": 68, "rpm": 420, "auto": false, "dmg": 25, "ads_fov": 62, "rec": [0.02, 0.008], "spread": 0.004, "hip": 0.018, "rt": 1.4, "snd": "pis", "key": KEY_3},
 	{"id": "knife", "name": "COMBAT KNIFE", "melee": true, "ads_fov": 75, "key": KEY_4},
 	{"id": "emitter", "name": "DEW-7 EMITTER", "tool": true, "ads_fov": 34, "key": KEY_5},
+	{"id": "designator", "name": "LD-3 DESIGNATOR", "tool": true, "ads_fov": 16, "key": KEY_6},
+	{"id": "rad", "name": "RAD-7 SURVEY METER", "tool": true, "ads_fov": 62, "key": KEY_7},
 ]
+## Grenades as throwGrenade() / updateProjectiles() in 04_chars.js: 3 frags (G) and 3 flashbangs (B).
+const FRAG_R := 13.0
+## RAD-7 tracker reach, far falloff and bearing wander per 100 m, as RAD_RANGE / RAD_FAR / RAD_WANDER in 06_game.js.
+const RAD_RANGE := 450.0
+const RAD_FAR := 60.0
+const RAD_WANDER := 0.04
 const RECOIL_PAT := [0, 0.3, -0.2, 0.5, 0.8, 0.3, -0.5, -0.9, -0.4, 0.4, 0.9, 0.5, -0.3, -0.8]
 const DEW_CONE := 0.07
 const DEW_GRACE := 0.65
@@ -56,6 +64,19 @@ var swy := 0.0
 var sp_k := 0.0
 var last_shot := -99.0
 var vm_t := 0.0
+var frags := 3
+var flashes := 3
+var grenades := []
+var whiteout := 0.0
+# designator: paint time, cooldown, strike countdown (down.des / desCool / strikeT in 05_craft.js)
+var des := 0.0
+var des_cool := 0.0
+var strike_t := -1.0
+var des_on_target := false
+# RAD-7 state (radm in 06_game.js)
+var radm := {"on": false, "v": 0.1, "dir": 0.0, "click": 0.0, "tgt": false, "td": 0.0, "tdir": 0.0, "show": 0.0, "k": 0.0, "n": 0}
+var _click: AudioStreamPlayer
+var _pad_lb := false
 
 var cam: Camera3D
 var vm_root: Node3D
@@ -142,7 +163,7 @@ func _flash_tex() -> Texture2D:
 
 func spawn_at(p: Vector3, y: float) -> void:
 	pos = p
-	pos.y = Core.height_at(p.x, p.z)
+	pos.y = ground_at(p.x, p.z, p.y)
 	yaw = y
 	pitch = 0.0
 	hp = 100.0
@@ -179,8 +200,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventKey and e.pressed and not e.echo:
 		_pressed[e.physical_keycode] = true
 
+var held := {}   # keys held down by a test script
 func key(k: Key) -> bool:
-	return Input.is_physical_key_pressed(k)
+	return Input.is_physical_key_pressed(k) or held.get(k, false)
 
 func hit(k: Key) -> bool:
 	return _pressed.get(k, false)
@@ -277,6 +299,9 @@ func _move(dt: float) -> void:
 	bob += spd * dt * (1.4 if sprinting else 1.9)
 
 func ground_at(x: float, z: float, _y: float) -> float:
+	if G.world and G.world.bunker:
+		var b: float = G.world.bunker.ground_for(x, z, _y)
+		if not is_nan(b): return b
 	var h := Core.height_at(x, z)
 	if G.world:
 		for c in G.world.colliders:
@@ -294,6 +319,7 @@ func _collide() -> void:
 	tmp.radius = 0.38
 	tmp.pos = pos
 	for c in G.world.colliders:
+		if c.get("dead", false) or pos.y + 1.7 < c.get("y0", -1e9): continue
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
 		tmp._push_box(c)
@@ -355,7 +381,7 @@ func _viewmodel(dt: float, wd: Dictionary) -> void:
 	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) - sp_k * 0.25 + mel * 0.5,
 		swx * 2.0 * swk + sp_k * 0.75 + rl * 0.3,
 		rl * 0.5 + swx * 1.5 * swk - mel * 0.8)
-	vm_root.visible = veh == null and not dead and not (wd.id == "dmr" and a > 0.85)
+	vm_root.visible = veh == null and not dead and not ((wd.id == "dmr" or wd.id == "designator") and a > 0.85)
 
 func _reload_mag(g: Node3D, ru: float) -> void:
 	var m := Viewmodel.part(g, "mag")
@@ -384,8 +410,17 @@ func _weapons(dt: float) -> void:
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
 	if muzzle_light.light_energy < 0.1: muzzle_flash.visible = false
 	beam_on = false
+	_grenades(dt)
+	_designator(dt, trig and wd.id == "designator" and swap_t <= 0)
+	_rad(dt, wd.id == "rad" and veh == null and not dead)
+	var lb := Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER)
+	if (hit(KEY_G) or (lb and not _pad_lb)) and frags > 0 and veh == null:
+		frags -= 1; _throw("frag")
+	if hit(KEY_B) and flashes > 0 and veh == null:
+		flashes -= 1; _throw("flash")
+	_pad_lb = lb
 	if wd.get("tool", false):
-		beam_on = trig and swap_t <= 0
+		beam_on = trig and swap_t <= 0 and wd.id == "emitter"
 		_dew(dt)
 		return
 	_dew(dt)
@@ -539,6 +574,183 @@ func _dew(dt: float) -> void:
 	beam_light.light_energy = randf_range(1.5, 3.0)
 	shake = maxf(shake, 0.25)
 	if glow: glow.material_override.emission_energy_multiplier = randf_range(3, 8)
+
+# ---------------------------------------------------------------- grenades
+func _throw(type: String) -> void:
+	var d := -cam.global_basis.z
+	var o := cam.global_position + d * 0.5
+	var m := Mk.sphere(G.root3d, 0.05, Mk.mat(Color(0.23, 0.25, 0.19) if type == "frag" else Color(0.54, 0.55, 0.56), 0.6), o)
+	grenades.append({"p": o, "v": d * 17.0 + vel + Vector3(0, 3.5, 0), "fuse": 3.4 if type == "frag" else 2.2, "type": type, "m": m})
+	knife_t = 0.6
+
+func _grenades(dt: float) -> void:
+	whiteout = maxf(0.0, whiteout - dt * 0.6)
+	for i in range(grenades.size() - 1, -1, -1):
+		var g: Dictionary = grenades[i]
+		g.v.y -= 9.81 * dt
+		g.p += g.v * dt
+		var h := Core.height_at(g.p.x, g.p.z) + 0.05
+		if g.p.y < h:
+			g.p.y = h
+			var n := Core.normal_at(g.p.x, g.p.z)
+			var vn: float = g.v.dot(n)
+			if vn < 0:
+				g.v += n * (-1.4 * vn)
+				g.v *= 0.55
+		(g.m as Node3D).global_position = g.p
+		g.fuse -= dt
+		if g.fuse > 0: continue
+		(g.m as Node3D).queue_free()
+		grenades.remove_at(i)
+		if g.type == "frag": _frag(g.p)
+		else: _flashbang(g.p)
+
+func _frag(p: Vector3) -> void:
+	var M = G.mission
+	if M: M.explosion(p, 0.7, false)
+	var rect := Core.deform(p.x, p.z, 9.0, 0.5, 0.5)
+	G.world.refresh_rect(rect, p, 4.0)
+	for a in G.aliens:
+		if a.dead or a.hidden or a.inside: continue
+		var d: float = a.center().distance_to(p)
+		if d < FRAG_R and M: M.damage_char(a, 170.0 * pow(1.0 - d / FRAG_R, 1.5), (a.center() - p).normalized(), "player")
+	var dp := pos.distance_to(p)
+	if dp < FRAG_R: hurt(110.0 * pow(1.0 - dp / FRAG_R, 1.5), "frag")
+
+func _flashbang(p: Vector3) -> void:
+	var l := OmniLight3D.new()
+	l.light_color = Color.WHITE; l.omni_range = 60; l.light_energy = 12
+	G.root3d.add_child(l); l.global_position = p + Vector3(0, 1, 0)
+	if G.mission:
+		G.mission.fx.append({"kind": "flash", "node": l, "t": 0.0})
+		G.mission.spark_burst(p, Color(1, 1, 1), 20)
+	G.sfx("exp2", p, -4.0, 1.8, 600)
+	for a in G.aliens:
+		if not a.dead and not a.hidden and a.center().distance_to(p) < 16.0: a.stun = 7.0
+	var d := p.distance_to(pos)
+	if d < 25.0 and (p - cam.global_position).normalized().dot(-cam.global_basis.z) > 0.2:
+		whiteout = maxf(whiteout, 1.2 * (1.0 - d / 25.0))
+		shake = maxf(shake, 0.5 * (1.0 - d / 25.0))
+
+# ---------------------------------------------------------------- LD-3 designator
+## Hold the laser on the craft for 3 s and an off-map array strikes it: +55 disruption, 24 s cooldown (05_craft.js).
+func _designator(dt: float, on: bool) -> void:
+	des_cool = maxf(0.0, des_cool - dt)
+	des_on_target = false
+	var c = G.craft
+	var fl: bool = c != null and c.state == "flying" and c.summon <= 0
+	if on and des_cool <= 0 and strike_t < 0:
+		var hit_ := false
+		if fl:
+			var from := cam.global_position
+			var to: Vector3 = c.global_position - from
+			var d := to.length()
+			var ang := acos(clampf(to.dot(-cam.global_basis.z) / d, -1, 1))
+			hit_ = d < 3600.0 and ang < 0.02 + float(c.S.R) / d and Core.terrain_los(from, c.global_position)
+		des_on_target = hit_
+		des = des + dt if hit_ else maxf(0.0, des - dt * 2.0)
+		if des >= 3.0:
+			des = 0.0; strike_t = 2.4; des_cool = 24.0
+			G.radio("weapons", "Good paint. Off-map array firing — two seconds.")
+	elif not on:
+		des = maxf(0.0, des - dt)
+	if strike_t >= 0:
+		strike_t -= dt
+		if strike_t < 0 and fl: _strike(c)
+
+func _strike(c) -> void:
+	var cp: Vector3 = c.global_position
+	var top := cp + Vector3(randf_range(-300, 300), 2500, randf_range(-300, 300))
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(0.6, 0.85, 1.0, 0.9)
+	m.emission_enabled = true; m.emission = Color(0.5, 0.8, 1.0); m.emission_energy_multiplier = 8
+	var cy := CylinderMesh.new(); cy.top_radius = 2.5; cy.bottom_radius = 2.5; cy.height = 1.0; cy.radial_segments = 10
+	var bolt := Mk.inst(G.root3d, cy, m, (top + cp) * 0.5)
+	bolt.look_at(cp, Vector3.RIGHT)
+	bolt.rotate_object_local(Vector3.RIGHT, -PI / 2)
+	bolt.scale = Vector3(1, top.distance_to(cp), 1)
+	var tw := bolt.create_tween()
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.6)
+	tw.tween_callback(bolt.queue_free)
+	if G.mission:
+		var l := OmniLight3D.new(); l.light_color = Color(0.5, 0.78, 1.0); l.omni_range = 900; l.light_energy = 12
+		G.root3d.add_child(l); l.global_position = cp
+		G.mission.fx.append({"kind": "flash", "node": l, "t": 0.0})
+		G.mission.spark_burst(cp, Color(0.6, 0.8, 1.0), 80)
+	var d := cp.distance_to(pos)
+	get_tree().create_timer(d / 343.0).timeout.connect(func(): G.sfx("exp1", cp, 8.0, 0.7, 6000))
+	shake = maxf(shake, clampf(3.0 / (1.0 + d / 400.0), 0.2, 1.5))
+	c.dis = minf(100.0, c.dis + 55.0)
+	c.beam_t = 1.5
+	if c.dis >= 100.0: c.disable()
+
+# ---------------------------------------------------------------- RAD-7 survey meter
+## Dose rate read by the probe (strongest where it points) and a tracker that finds the hottest untagged source out to
+## RAD_RANGE, as updateRad() in 06_game.js.
+func _rad(dt: float, on: bool) -> void:
+	radm.on = on
+	if not on: return
+	var fw := -cam.global_basis.z
+	var cp := cam.global_position
+	var fy := atan2(-fw.x, -fw.z)
+	var total := 0.09 + randf() * 0.03
+	var ts := 0.0
+	radm.tgt = false
+	var srcs := []
+	var M = G.mission
+	if M and M.item and is_instance_valid(M.item): srcs.append([M.item.global_position, 6.0 if M.tagged else 95.0, 5.0, not M.tagged])
+	if G.wreck.has("pos"): srcs.append([G.wreck.pos, 14.0, 30.0, false])
+	if G.craft and G.craft.state != "wrecked" and G.craft.summon <= 0: srcs.append([G.craft.global_position, 40.0, 120.0, false])
+	for sv in srcs:
+		var to: Vector3 = sv[0] - cp
+		var d := to.length()
+		if d > RAD_RANGE: continue
+		var dot := to.dot(fw) / maxf(d, 0.001)
+		var gain := 0.18 + 0.82 * pow(maxf(0.0, dot), 3.0)
+		var sx: float = sv[1] / (1.0 + pow(d / sv[2], 2.0)) * gain
+		total += sx
+		if sv[3]:
+			total += sv[1] * 0.06 / (1.0 + pow(d / RAD_FAR, 2.0)) * gain
+			var s2: float = sv[1] / (1.0 + pow(d / RAD_FAR, 2.0))
+			if s2 > ts:
+				ts = s2; radm.tgt = true; radm.td = d
+				radm.tdir = Core.ang_diff(atan2(-to.x, -to.z), fy)
+	radm.n = 1 if M and M.item and not M.tagged else 0
+	radm.v = lerpf(radm.v, total * (1.0 + randf_range(-0.08, 0.08)), 1.0 - exp(-dt * 7.0))
+	radm.click -= dt
+	var rate := clampf(1.5 + radm.v * 1.4, 1.5, 70.0)
+	if radm.click <= 0:
+		radm.click = -log(randf() + 1e-6) / rate
+		_tick_click()
+	var k := clampf(log(1.0 + radm.v) / log(10.0) / 2.0, 0.0, 1.0)
+	radm.k = k
+	var g: Node3D = vms[6]
+	var needle := Viewmodel.part(g, "needle")
+	if needle: needle.rotation.y = 1.0 - k * 2.0 + randf_range(-0.04, 0.04) * (0.3 + k)
+	var lamp := Viewmodel.part(g, "lamp") as MeshInstance3D
+	if lamp and lamp.material_override:
+		var lm := lamp.material_override as BaseMaterial3D
+		lm.emission_enabled = true; lm.emission = Color(1.0, 0.19, 0.06)
+		lm.emission_energy_multiplier = 0.0 if radm.click > 0 and randf() < 0.5 else k * 6.0
+	if radm.tgt:
+		var want: float = radm.tdir + sin(G.t * 0.7) * RAD_WANDER * radm.td / 100.0
+		radm.dir = Core.ang_diff(radm.dir + Core.ang_diff(want, radm.dir) * (1.0 - exp(-dt * 5.0)) if radm.show > 0.05 else want, 0.0)
+	radm.show = lerpf(radm.show, 1.0 if radm.tgt else 0.0, 1.0 - exp(-dt * 4.0))
+
+func _tick_click() -> void:
+	if _click == null:
+		_click = AudioStreamPlayer.new()
+		var wav := AudioStreamWAV.new()
+		wav.format = AudioStreamWAV.FORMAT_8_BITS; wav.mix_rate = 22050
+		var b := PackedByteArray(); b.resize(120)
+		for i in 120: b[i] = int(clampf(randf_range(-1, 1) * exp(-i / 18.0) * 110.0, -127, 127)) & 0xff
+		wav.data = b
+		_click.stream = wav; _click.volume_db = -8
+		add_child(_click)
+	_click.pitch_scale = randf_range(0.9, 1.15)
+	_click.play()
 
 func hurt(dmg: float, _src: String = "") -> void:
 	if dead or G.god: return

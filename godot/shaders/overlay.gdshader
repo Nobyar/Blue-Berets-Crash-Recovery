@@ -1,9 +1,11 @@
-// Full-screen overlay: damage vignette, night-vision tube (green, grain, vignette) and the marksman scope mask.
+// Full-screen overlay: damage vignette, night-vision tube (green, grain, vignette), the marksman / designator scope mask
+// and the flashbang whiteout.
 shader_type canvas_item;
 uniform float hurt = 0.0;
 uniform float nv = 0.0;
 uniform float scope = 0.0;
 uniform float time_s = 0.0;
+uniform float white = 0.0;   // flashbang whiteout
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time_s * 7.0) * 43758.5453); }
 void fragment() {
@@ -24,5 +26,6 @@ void fragment() {
 		col *= smoothstep(0.42, 0.40, rr);
 		col = mix(col, vec3(0.0), step(abs(c.x), 0.0012) * step(rr, 0.4) + step(abs(c.y), 0.0012) * step(rr, 0.4));
 	}
+	col = mix(col, vec3(1.0), clamp(white, 0.0, 1.0));
 	COLOR = vec4(col, 1.0);
 }

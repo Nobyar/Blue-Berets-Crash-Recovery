@@ -223,7 +223,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			paused = not paused
 			if paused:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				hud.show_panel("[center][font_size=24]PAUSED[/font_size][/center]\n\nWASD move · Shift sprint · Space jump · C crouch · Z prone · Q/E lean\nLMB fire · RMB aim · R reload · 1 carbine · 2 marksman · 3 sidearm · 4 knife · 5 DEW-7\nF interact / drive / breach / tag / restrain · X psionic assets\nN night vision · L flashlight · F1 debug (god mode + combat-rule test)\n\n[center]Esc to resume[/center]")
+				hud.show_panel("[center][font_size=24]PAUSED[/font_size][/center]\n\nWASD move · Shift sprint · Space jump · C crouch · Z prone · Q/E lean\nLMB fire · RMB aim · R reload · 1 carbine · 2 marksman · 3 sidearm · 4 knife · 5 DEW-7 · 6 designator · 7 RAD-7 · G frag · B flashbang\nF interact / drive / breach / tag / restrain · X psionic assets\nN night vision · L flashlight · F1 debug (god mode + combat-rule test)\n\n[center]Esc to resume[/center]")
 			else:
 				hud.hide_panel(); Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		if e.physical_keycode == KEY_F1:
@@ -284,6 +284,50 @@ func _scene(a: Array) -> void:
 	print("t=%.1f phase=%s player=%s" % [G.t, G.phase, P.pos])
 	P.pitch = -0.05
 	await _step(10)
+	await _save(out + "/01_bunker.png")
+	# walk out of the bunker: up the stairs, open the blast door, out onto the surface
+	var B = G.world.bunker
+	if B and not B.BK.is_empty():
+		var bx: float = B.BK.x
+		var bz: float = B.BK.z
+		var goal := Vector3(bx, 0, bz + float(B.BK.s1) - 0.6)
+		var ks := 0
+		P.held[KEY_W] = true
+		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.8:
+			var tgt_ := goal
+			if P.pos.z - bz < float(B.BK.hc) - 1.0: tgt_ = Vector3(bx, 0, bz + float(B.BK.hc))  # through the hall to the stair foot first
+			P.yaw = Core.yaw_to(tgt_.x - P.pos.x, tgt_.z - P.pos.z)
+			await _step(1); ks += 1
+			if ks == 150: await _save(out + "/01b_stairs.png")
+		P.held[KEY_W] = false
+		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.8, ks, P.pos, B.under, B.can_open(P.pos)])
+		M.interact()
+		await _step(int(2.2 * 30))
+		P.held[KEY_W] = true
+		for i in 90:
+			P.yaw = Core.yaw_to(0, 1)
+			await _step(1)
+		P.held[KEY_W] = false
+		print("t=%.1f out: pos=%s under=%s door_open=%s ground=%.2f terrain=%.2f" % [G.t, P.pos, B.under, B.door_open, P.pos.y, Core.height_at(P.pos.x, P.pos.z)])
+		P.yaw = Core.yaw_to(0, -1); P.pitch = -0.1
+		await _step(5)
+		await _save(out + "/01c_headhouse.png")
+	# Antarctic: ride a snowmobile for a few seconds
+	if M.sleds.size() > 0:
+		var sv = M.sleds[0]
+		P.spawn_at(sv.driver_door(), sv.yaw)
+		M.interact()
+		print("sled: in=%s" % [P.veh == sv])
+		P.held[KEY_W] = true; P.held[KEY_A] = true
+		await _step(int(4 * 30))
+		await _save(out + "/01d_sled.png")
+		P.held[KEY_A] = false
+		await _step(int(2 * 30))
+		P.held[KEY_W] = false
+		print("sled: speed=%.1f m/s moved=%.0f m" % [sv.speed, Vector2(sv.pos.x - Core.LM.fob.x - 19, sv.pos.z - Core.LM.fob.z - 21).length()])
+		sv.exit_vehicle()
+		print("sled: out=%s" % [P.veh == null])
+	P.pitch = -0.05
 	await _save(out + "/01_fob.png")
 	# walk out to the team at the dish
 	P.yaw = Core.yaw_to(M.fob.dish_spot.x - P.pos.x, M.fob.dish_spot.z - P.pos.z)
@@ -298,6 +342,22 @@ func _scene(a: Array) -> void:
 	P.select(4)
 	await _step(12)
 	await _save(out + "/03_contact.png")
+	# paint it with the LD-3 designator until the off-map array fires (3 s paint + 2.4 s)
+	P.select(5)
+	await _step(20)
+	var dis0: float = c.dis
+	var kd := 0
+	while c.state == "flying" and kd < 300 and P.des_cool <= 0:
+		P._lmb = true; P._rmb = true
+		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
+		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
+		await _step(1); kd += 1
+		if kd == 45: await _save(out + "/03b_designator.png")
+	P._lmb = false; P._rmb = false
+	await _step(int(2.6 * 30))
+	print("t=%.1f designator: cooldown=%.0f dis %.0f -> %.0f" % [G.t, P.des_cool, dis0, c.dis])
+	P.select(4)
+	await _step(12)
 	# hold the DEW-7 on it (aim assist: track the craft)
 	var k := 0
 	while c.state == "flying" and k < 2400:
@@ -341,6 +401,20 @@ func _scene(a: Array) -> void:
 	P.select(0)
 	await _step(int(3 * 30))
 	await _save(out + "/08_occupants.png")
+	# a flashbang and a frag into the occupants
+	var la: Array = M.live_aliens().filter(func(x): return not x.hidden and not x.inside)
+	if la.size() > 0:
+		var tg: Vector3 = la[0].pos
+		var from: Vector3 = tg + (P.pos - tg).normalized() * 18.0
+		P.spawn_at(from, Core.yaw_to(tg.x - from.x, tg.z - from.z))
+		P.pitch = 0.12
+		P._throw("flash")
+		await _step(int(2.4 * 30))
+		print("flashbang: stunned=%d" % M.live_aliens().filter(func(x): return x.stun > 0).size())
+		var k0: int = G.stats.killed
+		P._throw("frag")
+		await _step(int(3.6 * 30))
+		print("frag: killed %d, player hp %.0f" % [G.stats.killed - k0, P.hp])
 	# clear the site: shoot each live occupant / restrain the pleading
 	k = 0
 	while M.live_aliens().size() > 0 and k < 900:
@@ -355,6 +429,14 @@ func _scene(a: Array) -> void:
 	print("t=%.1f phase=%s killed=%d captured=%d" % [G.t, G.phase, G.stats.killed, G.stats.captured])
 	if M.item:
 		var ip: Vector3 = M.item.global_position
+		# find it with the RAD-7 from 30 m off
+		P.select(6)
+		var rs: Vector3 = ip + Vector3(30, 0, 0)
+		P.spawn_at(rs, Core.yaw_to(-30, 8))
+		P.pitch = -0.1
+		await _step(45)
+		print("rad: v=%.2f tgt=%s td=%.0f dir=%.2f" % [P.radm.v, P.radm.tgt, P.radm.td, P.radm.dir])
+		await _save(out + "/09a_rad.png")
 		P.spawn_at(ip + Vector3(2.5, 0, 0), Core.yaw_to(-2.5, 0))
 		P.pitch = -0.5
 		await _step(5)

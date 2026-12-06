@@ -32,6 +32,7 @@ var think := 0.0
 var down_t := 0.0
 var in_vehicle: Node3D = null
 var static_spot := false
+var stun := 0.0          # seconds dazed by a flashbang
 
 # joints
 var hips: Node3D
@@ -264,6 +265,7 @@ func collide() -> void:
 			pos.x = w.x + n.x * r; pos.z = w.z + n.y * r
 
 func _push_box(c: Dictionary) -> void:
+	if c.get("dead", false): return
 	var dx: float = pos.x - c.x
 	var dz: float = pos.z - c.z
 	if absf(dx) > c.rad + radius or absf(dz) > c.rad + radius: return

@@ -1,0 +1,239 @@
+{
+ "ltv": {
+  "names": [
+   "wheel_0",
+   "wheel_1",
+   "wheel_2",
+   "wheel_3",
+   "hl_0",
+   "hl_1",
+   "hl_2"
+  ],
+  "wheels": [
+   {
+    "lp": [
+     -0.92,
+     0,
+     -1.45
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     0.92,
+     0,
+     -1.45
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     -0.92,
+     0,
+     1.45
+    ],
+    "front": false,
+    "drive": false
+   },
+   {
+    "lp": [
+     0.92,
+     0,
+     1.45
+    ],
+    "front": false,
+    "drive": false
+   }
+  ],
+  "half": [
+   1.02,
+   0,
+   2.2
+  ],
+  "K": {
+   "len": 0.72,
+   "spring": 54000,
+   "damp": 5600,
+   "mu": 1.05,
+   "side": 0.32,
+   "fwdF": 3100,
+   "revF": 2000,
+   "vTop": 30,
+   "brake": 6500,
+   "roll": 55,
+   "drag": 1,
+   "drag0": 25,
+   "vMax": 45,
+   "steerHi": 0.52,
+   "steerLo": 0.1,
+   "steerV": 24,
+   "steerRate": 7,
+   "bodyH": 1.6,
+   "hitR": 0.95,
+   "wheelR": 0.42,
+   "upright": 0
+  },
+  "mass": 1900
+ },
+ "pulse": {
+  "names": [
+   "wheel_0",
+   "wheel_1",
+   "wheel_2",
+   "wheel_3",
+   "hl_0",
+   "hl_1",
+   "hl_2"
+  ],
+  "wheels": [
+   {
+    "lp": [
+     -1,
+     0,
+     -1.9
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     1,
+     0,
+     -1.9
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     -1,
+     0,
+     1.9
+    ],
+    "front": false,
+    "drive": false
+   },
+   {
+    "lp": [
+     1,
+     0,
+     1.9
+    ],
+    "front": false,
+    "drive": false
+   }
+  ],
+  "half": [
+   1.1,
+   0,
+   2.65
+  ],
+  "K": {
+   "len": 0.72,
+   "spring": 54000,
+   "damp": 5600,
+   "mu": 1.05,
+   "side": 0.32,
+   "fwdF": 3100,
+   "revF": 2000,
+   "vTop": 30,
+   "brake": 6500,
+   "roll": 55,
+   "drag": 1,
+   "drag0": 25,
+   "vMax": 45,
+   "steerHi": 0.52,
+   "steerLo": 0.1,
+   "steerV": 24,
+   "steerRate": 7,
+   "bodyH": 1.6,
+   "hitR": 0.95,
+   "wheelR": 0.42,
+   "upright": 0
+  },
+  "mass": 3400
+ },
+ "sled": {
+  "names": [
+   "body",
+   "belt",
+   "bar",
+   "tail",
+   "ski_0",
+   "ski_1",
+   "hl_0"
+  ],
+  "wheels": [
+   {
+    "lp": [
+     -0.52,
+     0,
+     -1.05
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     0.52,
+     0,
+     -1.05
+    ],
+    "front": true,
+    "drive": false
+   },
+   {
+    "lp": [
+     -0.22,
+     0,
+     0.7
+    ],
+    "front": false,
+    "drive": true
+   },
+   {
+    "lp": [
+     0.22,
+     0,
+     0.7
+    ],
+    "front": false,
+    "drive": true
+   }
+  ],
+  "half": [
+   0.62,
+   0,
+   1.65
+  ],
+  "seatY": -0.4,
+  "camBack": 5.4,
+  "camHigh": 2.3,
+  "K": {
+   "len": 0.6,
+   "spring": 46000,
+   "damp": 5000,
+   "mu": 1,
+   "side": 0.4,
+   "fwdF": 6200,
+   "revF": 2400,
+   "vTop": 40,
+   "brake": 6000,
+   "roll": 12,
+   "drag": 0.25,
+   "drag0": 6,
+   "vMax": 40,
+   "steerHi": 0.62,
+   "steerLo": 0.15,
+   "steerV": 26,
+   "steerRate": 9,
+   "bodyH": 1.15,
+   "hitR": 0.62,
+   "wheelR": 0.2,
+   "upright": 0.55
+  },
+  "mass": 420
+ }
+}

@@ -26,6 +26,7 @@ var fob: Node3D
 var player: Node3D
 var craft: Node3D
 var trucks: Array = []
+var sleds: Array = []
 var bolts: Array = []
 var fx: Array = []
 var summon_s := {}
@@ -87,12 +88,26 @@ func start(w: Node3D, sp: String) -> void:
 		var s: Array = fob.truck_spots[i]
 		v.setup(s[0], s[1], tc.get(Core.map_id, Color(0.5, 0.5, 0.45)))
 		trucks.append(v)
-	G.vehicles = trucks
 	trucks[1].ai = false
+	G.vehicles = trucks.duplicate()
+	# two snowmobiles parked beside the 4x4 line on the Antarctic map, as SLED_PARK in 05b_sled.js
+	if Core.map_id == "antarctic":
+		var F: Vector3 = Core.LM.fob
+		for sp_ in [[19.0, 21.0, 2.6], [22.5, 18.5, 2.6]]:
+			var sv = load("res://scripts/vehicle.gd").new()
+			world.add_child(sv)
+			sv.setup(Vector3(F.x + sp_[0], 0, F.z + sp_[1]), sp_[2], Color.WHITE, "sled")
+			sleds.append(sv)
+			G.vehicles.append(sv)
 	player = load("res://scripts/player.gd").new()
 	G.player = player
 	world.add_child(player)
-	player.spawn_at(fob.spawn, fob.face)
+	if world.bunker and not world.bunker.BK.is_empty():
+		var sp_: Array = world.bunker.spawn_point()
+		world.bunker.reset_door()
+		player.spawn_at(sp_[0], sp_[1])
+	else:
+		player.spawn_at(fob.spawn, fob.face)
 	_build_team()
 	craft = load("res://scripts/craft.gd").new()
 	world.add_child(craft)
@@ -130,7 +145,7 @@ func tick(dt: float) -> void:
 		player.pos = player.veh.pos
 		player.position = player.veh.position
 		player.veh.chase_cam(player.cam, player.vyaw, player.pitch, dt)
-	for tr in trucks:
+	for tr in trucks + sleds:
 		if tr != player.veh and tr.ai: tr.tick(dt)
 		elif tr != player.veh: tr._place(dt)
 	_team(dt)
@@ -138,6 +153,13 @@ func tick(dt: float) -> void:
 	_bolts(dt)
 	_fx(dt)
 	fob.tick(dt, world.is_night())
+	if world.bunker:
+		world.bunker.tick(dt)
+		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
+	world.under_k = lerpf(world.under_k, 1.0 if world.bunker and world.bunker.under else 0.0, minf(1.0, dt * 2.5))
+	if G.phase == "intercept" and objective == "INTERCEPT":
+		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
+		if objsub != want and (objsub.begins_with("Take the stairs") or objsub.begins_with("Get eyes")): objsub = want
 	world.update_grass(player.pos)
 	if lz_node: lz_node.get_child(0).material_override.albedo_color.a = 0.25 + 0.15 * sin(G.t * 4.0)
 	if hatch_mark: hatch_mark.visible = not hatch_open and arrived
@@ -353,6 +375,10 @@ func _alien_ai(a: Char, dt: float) -> void:
 			var hp_: Vector3 = craft.hatch_p
 			a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
 			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		return
+	if a.stun > 0:  # flashbanged: stands dazed, no moving or shooting
+		a.stun -= dt
+		a.vel = Vector3.ZERO
 		return
 	var tgt := _nearest_human(a.pos)
 	var tp: Vector3 = tgt[1]
@@ -571,8 +597,11 @@ func _team(dt: float) -> void:
 
 # ---------------------------------------------------------------- player actions
 func interact() -> void:
+	if world.bunker and world.bunker.can_open(player.pos):
+		world.bunker.open_door()
+		return
 	# vehicles
-	for v in trucks:
+	for v in trucks + sleds:
 		if v.ai: continue
 		if player.pos.distance_to(v.driver_door()) < 3.0 or player.pos.distance_to(v.pos) < 3.2:
 			player.veh = v
@@ -681,6 +710,7 @@ func on_player_dead() -> void:
 
 func respawn() -> void:
 	var p: Vector3 = fob.spawn
+	if world.bunker and not world.bunker.BK.is_empty(): p = world.bunker.spawn_point()[0]
 	if G.wreck.has("pos"): p = lz if lz != Vector3.INF else p
 	player.spawn_at(p, player.yaw)
 	player.eye = 1.68

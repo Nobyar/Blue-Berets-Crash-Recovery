@@ -14,6 +14,8 @@ var chunks := []
 var tod := 17.55
 var time_s := 0.0
 var plants: Node3D
+var bunker: Node3D
+var under_k := 0.0   # 1 while the player is underground: sky light and sun fade out
 var colliders := []   # [center Vector3, half extents Vector3, yaw] boxes for props that block movement
 
 func build(map_id: String) -> void:
@@ -26,6 +28,9 @@ func build(map_id: String) -> void:
 	plants = load("res://scripts/plants.gd").new()
 	add_child(plants)
 	plants.build(map_id); print("plants ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
+	bunker = load("res://scripts/bunker.gd").new()
+	add_child(bunker)
+	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
 
 # ---------------------------------------------------------------- environment, sky, light
 func _build_env() -> void:
@@ -115,7 +120,8 @@ func update_time(dt: float) -> void:
 	sun.visible = sun.light_energy > 0.01
 	moon.look_at_from_position(Vector3.ZERO, -md, Vector3.UP)
 	moon.light_energy = 0.22 * (1.0 - day)
-	env.ambient_light_energy = lerpf(0.55, 1.0, day)
+	env.ambient_light_energy = lerpf(0.55, 1.0, day) * (1.0 - under_k * 0.85)
+	sun.light_energy *= 1.0 - under_k
 	var hz: Array = Core.MAP.haze
 	var fogc := Color(hz[0], hz[1], hz[2])
 	fogc = fogc.lerp(Color(1.0, 0.6, 0.38), warm * 0.45 * day)
