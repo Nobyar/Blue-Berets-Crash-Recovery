@@ -297,7 +297,7 @@ function buildStructures() {
   const vl = new THREE.PointLight(0x40ffd8, 0, 14, 2); vl.position.set(0, 1.5, -1); vt.add(vl); nightLights.push({ l: vl, i: 6 });
   for (const g of vt.children.filter(o => o.isGroup)) mergeStatic(g); mergeStatic(vt); mergeStatic(tent(F.x + 22, F.z - 26, -0.3, ST.tent, 2)); mergeStatic(tent(F.x + 34, F.z - 14, -0.9, ST.tent2, 3)); // one mesh per material per tent
   cyl(0.06, 0.08, 14, 0x555555, F.x - 36, fy + 7, F.z - 26); bx(0.04, 0.04, 3, 0x555555, F.x - 36, fy + 13, F.z - 26);
-  for (let i = 0; i < 9; i++) { const x = F.x + sr(-20, 30), z = F.z + sr(-30, -8), y = heightAt(x, z), s = sr(0.6, 1.1); bx(s * 1.4, s, s, pick([0x4a5238, 0x5b4e36, 0x3f4438]), x, y + s / 2, z, sr(3)); addCollider(x, z, s * 0.7, s * 0.5, 0, y, y + s); }
+  campCrates(F);                                                                                                                  // supply crates and hard cases round the tents (02w_tents.js)
   const fl = cyl(0.07, 0.09, 6, 0x444444, F.x + 6, fy + 3, F.z - 22); const flL = new THREE.SpotLight(0xffe2b0, 0, 70, 0.9, 0.6, 1.5); flL.position.set(F.x + 6, fy + 6, F.z - 22); flL.target.position.set(F.x + 4, fy, F.z - 4); world.add(flL, flL.target); nightLights.push({ l: flL, i: 260 });
   bx(0.5, 0.25, 0.3, mat(0xfff2cc, { emissive: 0xffe2b0, emissiveIntensity: 1.1 }), F.x + 6, fy + 6, F.z - 22);
   // --- gas station ---

@@ -152,3 +152,31 @@ function furnishPsiTent(vt, ST) {
   const lan = cyl(0.08, 0.1, 0.22, mat(0x222222, { emissive: 0xffd080, emissiveIntensity: 1.8 }), 0, 2.85, -0.4, vt, 8); lan.userData.live = true; cyl(0.005, 0.005, hr - 0.08 - 2.96, blk, 0, (hr - 0.08 + 2.96) / 2, -0.4, vt, 4);
   G.viewerScreen = scr;
 }
+
+// supply crates round the FOB tents: nailed plank crates with corner battens, banding, rope handles and a stencil, and olive hard cases with a
+// lid seam, latches and a carry handle. Same spots, sizes and random draws as the plain boxes they replace; all merged into a few meshes.
+function campCrates(F) {
+  const g = new THREE.Group(), tx = tentTex(), V = (a, b, c) => new THREE.Vector3(a, b, c);
+  const wood = tentMat('crW', () => new THREE.MeshStandardMaterial({ color: 0x86714e, map: tx.planks, roughness: 0.9 })), bat = tentMat('crB', () => new THREE.MeshStandardMaterial({ color: 0x5c4b33, map: tx.planks, roughness: 0.95 })),
+    rope = tentMat('rope', () => new THREE.MeshStandardMaterial({ color: 0xb3a684, roughness: 1 })), olive = mat(0x4a5238, { roughness: 0.65, metalness: 0.3 }), blk = mat(0x1e2022, { roughness: 0.6, metalness: 0.3 }),
+    sten = tentMat('crS', () => { const c = document.createElement('canvas'); c.width = 256; c.height = 96; const q = c.getContext('2d'); q.fillStyle = 'rgba(230,222,190,0.92)'; q.font = 'bold 34px Impact, sans-serif'; q.textAlign = 'center'; q.fillText('CTG 5.56MM', 128, 40); q.font = 'bold 22px Impact, sans-serif'; q.fillText('1680 RDS  LOT 7-41', 128, 76); q.globalCompositeOperation = 'destination-out'; for (let k = 0; k < 500; k++) { q.fillStyle = `rgba(0,0,0,${Math.random() * 0.8})`; q.fillRect(Math.random() * 256, Math.random() * 96, 1 + Math.random() * 4, 1 + Math.random() * 2); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: 0.25, roughness: 1, depthWrite: false }); });
+  for (let i = 0; i < 9; i++) {
+    const x = F.x + sr(-20, 30), z = F.z + sr(-30, -8), y = heightAt(x, z), s = sr(0.6, 1.1), w = s * 1.4, ry = sr(3), c = new THREE.Group(); c.position.set(x, y, z); c.rotation.y = ry; g.add(c);
+    if (i % 3 !== 2) { /* plank crate */
+      slab(w - 0.04, s - 0.03, s - 0.04, wood, 0, s / 2 - 0.01, 0, 0, 0, 0, c);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) slab(0.07, s, 0.07, bat, sx * (w / 2 - 0.02), s / 2, sz * (s / 2 - 0.02), 0, 0, 0, c);                 // corner battens
+      for (const yy of [0.09, s - 0.09]) { for (const sz of [-1, 1]) slab(w - 0.1, 0.07, 0.025, bat, 0, yy, sz * (s / 2 - 0.005), 0, 0, 0, c); for (const sx of [-1, 1]) slab(0.025, 0.07, s - 0.1, bat, sx * (w / 2 - 0.005), yy, 0, 0, 0, 0, c); } // banding
+      slab(w - 0.1, 0.03, 0.06, bat, 0, s - 0.005, 0, 0, 0, 0, c);                                                                                    // lid cleat
+      for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 4, 10, Math.PI), rope); h.position.set(sx * (w / 2 + 0.005), s * 0.62, 0); h.rotation.set(Math.PI, sx * Math.PI / 2, 0); c.add(h); }
+      const st = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.62, w * 0.62 * 0.375), sten); st.position.set(0, s * 0.5, s / 2 + 0.004); c.add(st);
+    } else { /* olive hard case */
+      slab(w, s * 0.6, s, olive, 0, s * 0.3, 0, 0, 0, 0, c); slab(w, s * 0.36, s, olive, 0, s * 0.81, 0, 0, 0, 0, c); slab(w + 0.03, 0.04, s + 0.03, blk, 0, s * 0.61, 0, 0, 0, 0, c); // body, lid, gasket seam
+      for (const sx of [-0.3, 0.3]) { slab(0.1, 0.12, 0.03, blk, sx * w, s * 0.61, s / 2 + 0.02, 0, 0, 0, c); } for (const sx of [-1, 1]) for (const sz of [-1, 1]) slab(0.05, 0.04, 0.05, blk, sx * (w / 2 - 0.08), 0.02, sz * (s / 2 - 0.08), 0, 0, 0, c); // latches, feet
+      rod(V(-0.14, s + 0.0, 0), V(-0.14, s + 0.05, 0), 0.015, blk, c, 4); rod(V(0.14, s + 0.0, 0), V(0.14, s + 0.05, 0), 0.015, blk, c, 4); rod(V(-0.14, s + 0.05, 0), V(0.14, s + 0.05, 0), 0.018, blk, c, 6); // carry handle
+    }
+    addCollider(x, z, s * 0.7, s * 0.5, ry, y, y + s);
+  }
+  /* bring every part up into the one group, then merge per material */
+  g.updateMatrixWorld(true); const parts = []; for (const c of g.children) for (const m of c.children) parts.push([m, c]); for (const [m, c] of parts) { m.applyMatrix4(c.matrix); c.remove(m); g.add(m); } for (const c of g.children.filter(o => o.isGroup)) g.remove(c);
+  world.add(g); mergeStatic(g); return g;
+}
