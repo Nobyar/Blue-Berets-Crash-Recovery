@@ -264,6 +264,20 @@ function heatMap() { // metal still glowing at the torn edge: white-hot at the r
   g.strokeStyle = 'rgba(255,110,30,0.45)'; g.filter = 'blur(1px)'; for (let i = 0; i < 10; i++) { let a = r() * TAU, d = H * 0.56; g.lineWidth = 1 + r(); g.beginPath(); g.moveTo(H + Math.cos(a) * d, H + Math.sin(a) * d); for (let k = 0; k < 5; k++) { d += H * (0.02 + r() * 0.04); a += (r() - 0.5) * 0.25; g.lineTo(H + Math.cos(a) * d, H + Math.sin(a) * d); } g.stroke(); }
   heatTex = new THREE.CanvasTexture(cv); heatTex.colorSpace = THREE.SRGBColorSpace; return heatTex;
 }
+/* the breach point as the team marks it: a ring of hi-vis orange spray paint round the seam and an arrow under it, plus a
+   green chemlight on the ground below. Hidden until the team reaches the wreck and calls it out. */
+const MARK_COL = 0xff6a12, MARK_GLOW = 0.8;    /* paint colour, and how much it glows so it still reads at dusk and at night */
+const MARK_SHOW_M = 90;                        /* the on-screen BREACH marker shows inside this range, until the charge is on */
+let paintTex = null, glowSprTex = null;
+function glowSpriteTex() { if (glowSprTex) return glowSprTex; const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S); return (glowSprTex = new THREE.CanvasTexture(cv)); }
+function paintMap() { // white where the paint is: a sprayed ring with overspray and a couple of runs, and a chevron under it
+  if (paintTex) return paintTex; const S = 512, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d'), r = mulberry(71); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const spray = (x, y, w) => { g.globalAlpha = 0.9; g.beginPath(); g.arc(x, y, w, 0, TAU); g.fill(); g.globalAlpha = 0.18; for (let k = 0; k < 6; k++) { const a = r() * TAU, d = w * (1 + r() * 1.6); g.fillRect(x + Math.cos(a) * d, y + Math.sin(a) * d, 2, 2); } g.globalAlpha = 1; };
+  g.fillStyle = '#fff'; for (let i = 0; i < 260; i++) { const a = i / 260 * TAU * 1.04, rx = 168 + Math.sin(a * 3) * 4, ry = 196 + Math.cos(a * 2) * 5; spray(256 + Math.cos(a) * rx, 236 + Math.sin(a) * ry, 13 + r() * 3); }  // the ring, closed with a little overlap
+  for (const [x0, y0] of [[256 - 70, 452], [256 + 40, 446]]) for (let y = 0; y < 30 + r() * 30; y += 2) spray(x0 + Math.sin(y * 0.2) * 1.5, y0 - 30 + y, 3.2 - y / 30);       // paint runs
+  g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#fff'; g.lineWidth = 22; g.beginPath(); g.moveTo(196, 500); g.lineTo(256, 448); g.lineTo(316, 500); g.stroke();             // chevron pointing up at it
+  paintTex = new THREE.CanvasTexture(cv); return paintTex;
+}
 function buildHatch(c, w) {
   const S = c.S, hullMeshes = c.g.userData.hull || [], spot = findHatchSpot(c), pt = spot.p, n = spot.n, hm = spot.m ? spot.m.material : new THREE.MeshStandardMaterial({ color: 0x333333 }), base = spot.base;
   // hatch frame of reference: +Z out of the hull, +Y as near to "up" as the skin allows
@@ -302,6 +316,12 @@ function buildHatch(c, w) {
     holeCut(burn, HU); holeCut(heat, HU); for (const [sz, m, ro] of [[3.4, burn, 2], [2.1, heat, 3]]) { const d = hullDecal(hullMeshes, pt, q, sz * sc, sz * 1.12 * sc, Math.min(1.2, thick * 1.6 + 0.2), m); d.traverse(o => o.renderOrder = ro); breach.attach(d); } w.heatM = heat; }
   w.holeU = HU;
   { const hm = c.g.userData.hull || []; c.g.updateMatrixWorld(true); const fc = FIRECOL[c.species] || FIRE_DEF; let made = 0; for (let k = 0; k < 40 && made < 7; k++) { const a = rand(TAU); _ray.set(T1.set(c.pos.x + Math.cos(a) * c.R * 0.2, c.pos.y + c.R, c.pos.z + Math.sin(a) * c.R * 0.2).add(T2.set(rand(-c.R, c.R) * 0.7, 0, rand(-c.R, c.R) * 0.7)), T3.set(0, -1, 0)); _ray.far = c.R * 2.5; const hs = _ray.intersectObjects(hm, false); if (!hs.length) continue; const hp = hs[0].point; if (hp.y < heightAt(hp.x, hp.z) + 0.3) continue; made++; addEmitter({ type: 'fire', pos: hp.clone(), rate: rand(5, 9), size: rand(0.5, 1), t: rand(160, 320), col: Math.random() < 0.5 ? FIRE_DEF : fc }); addEmitter({ type: 'smoke', pos: hp.clone(), rate: 1.2, size: 0.9, t: 400, long: 1 }); } } // small fires burning on torn sections of the hull
+  { const paint = decalMat({ color: MARK_COL, emissive: MARK_COL, emissiveIntensity: MARK_GLOW, alphaMap: paintMap(), opacity: 0.95, roughness: 0.7 }); holeCut(paint, HU);
+    const mk = new THREE.Group(); mk.visible = false; g.add(mk); const pd = hullDecal(hullMeshes, pt, q, 3 * sc, 3 * sc, 0.9, paint); pd.traverse(o => o.renderOrder = 2); mk.attach(pd);
+    const fa = Math.atan2(n.z, n.x), hx = n.x * n.x + n.z * n.z > 0.01 ? fa : base; let lx = pt.x + Math.cos(hx) * 1.1, lz = pt.z + Math.sin(hx) * 1.1; if (G.wreck && G.wreck.grid && typeof wreckGridPush === 'function') { const lp = v3(lx, 0, lz); wreckGridPush(lp, 0.3); lx = lp.x; lz = lp.z; }
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), new THREE.MeshStandardMaterial({ color: 0x0a2a10, emissive: 0x4dff6a, emissiveIntensity: 3 })); stick.rotation.z = Math.PI / 2; stick.position.y = 0.02;   // lying on the ground
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSpriteTex(), color: 0x4dff6a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })); halo.scale.setScalar(1.4); halo.position.y = 0.12;
+    const cm = new THREE.Group(); cm.add(stick, halo); cm.position.set(lx, heightAt(lx, lz) + 0.01, lz); cm.rotation.y = rand(TAU); cm.visible = false; scene.add(cm); w.props.push(cm); w.mark = { g: mk, chem: cm, halo, paint, glyph }; }
   w.hatchG = g; w.hatchBreach = breach; w.hatchDoor = door; w.hatchInner = inner; w.hatchGlyph = glyph; w.hatchSrc = spot.src; w.hatchN = n.clone(); w.hatchP = pt.clone().addScaledVector(n, 0.45); const hn = T2.set(n.x, 0, n.z); w.hatchA = hn.lengthSq() > 0.01 ? Math.atan2(n.z, n.x) : base;
   // where occupants step out: on the ground just outside the door
   const ox = pt.x + Math.cos(w.hatchA) * 1.6, oz = pt.z + Math.sin(w.hatchA) * 1.6; w.exitP = v3(ox, heightAt(ox, oz), oz);
@@ -314,6 +334,19 @@ function placeCharge(w) {
   const led = add(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshStandardMaterial({ color: 0x200000, emissive: 0xff2010, emissiveIntensity: 2 }), 0.1, 0.02, 0.092);
   w.charge = { t: 5, pack, led, tick: 0 }; P.tagAnim = 1; sfxNoise(0.09, 1800, 0.12, 'bandpass', 0, 2); sfxNoise(0.05, 600, 0.2, 'lowpass', 0.12, 1);
   radio('lead', 'Charge is on the hatch. Everybody back.', { pri: 3 }); setTimeout(() => { if (G.wreck === w && w.charge) radio('a1', 'Fire in the hole!', { pri: 3 }); }, 2600);
+}
+// the breach point once the team reaches the wreck: paint and chemlight shown, called out on the radio, and a small BREACH
+// marker on screen inside MARK_SHOW_M until the charge is on
+let breachMk = null;
+function updateHatchMark(w, dt) {
+  const mk = w.mark; if (!mk) return;
+  if (w.arrived && !mk.on) { mk.on = true; mk.g.visible = true; mk.chem.visible = true; setTimeout(() => { if (G.wreck === w && !w.charge && !w.hatch) radio('a1', 'Hatch seam is on this side. Marked it orange, chemlight under it.', { pri: 2 }); }, 6500); }
+  if (mk.on) mk.halo.material.opacity = 0.5 + 0.08 * Math.sin(G.t * 3.3) * Math.sin(G.t * 1.7);
+  if (!breachMk) { breachMk = document.createElement('div'); breachMk.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:6;font:11px "Share Tech Mono",monospace;color:#ff8a3a;text-align:center;text-shadow:0 0 3px #000,0 0 2px #000;display:none;white-space:nowrap;letter-spacing:1px';
+    breachMk.innerHTML = '<div style="width:11px;height:11px;border:2px solid #ff8a3a;box-shadow:0 0 3px #000;transform:rotate(45deg);margin:0 auto 5px"></div><span></span>'; document.body.appendChild(breachMk); }
+  const d = P.pos.distanceTo(w.hatchP), hud = document.getElementById('objsub'), on = mk.on && !w.charge && !w.hatch && G.phase === 'secure' && !P.dead && !P.veh && d < MARK_SHOW_M && d > 2.4 && hud && hud.offsetParent !== null;
+  let vis = false; if (on) { const v = T4.copy(w.hatchP).project(camera); if (v.z < 1 && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02) { const r = renderer.domElement.getBoundingClientRect(); breachMk.style.left = (r.left + (v.x + 1) / 2 * r.width) + 'px'; breachMk.style.top = (r.top + (1 - v.y) / 2 * r.height) + 'px'; breachMk.style.transform = 'translate(-50%,-9px)'; breachMk.style.opacity = String(clamp((d - 2.4) / 4, 0, 1) * 0.9); breachMk.lastChild.textContent = 'BREACH ' + Math.round(d) + ' m'; vis = true; } }
+  breachMk.style.display = vis ? 'block' : 'none';
 }
 function updateBreach(w, dt) {
   const ch = w.charge; if (!ch) return; if (ch.done) { if (w.heatM && w.heatT < 60) { w.heatT += dt; w.heatM.opacity = Math.max(0, 1 - w.heatT / 60) ** 1.6 * (0.9 + 0.1 * Math.sin(G.t * 23) * Math.sin(G.t * 7)); } return; } ch.t -= dt; ch.tick -= dt; ch.led.material.emissiveIntensity = (ch.t * (ch.t < 1.5 ? 6 : 2)) % 1 < 0.5 ? 3 : 0.1;
@@ -390,7 +423,7 @@ function updateCraft(dt) {
     const cool = Math.max(0.04, 1 - w.t / 150); for (let i = 0; i < w.decals.length; i++) w.decals[i].material.emissiveIntensity = cool * (0.32 + Math.sin(G.t * 2 + i * 1.7) * 0.1);
     const nd = w.pos.distanceTo(P.pos); if (nd < 140 && Math.random() < dt * 22) PS.emit(camera.position.x + rand(-18, 18), camera.position.y + rand(2, 9), camera.position.z + rand(-18, 18), env.windDir.x * 1.5, -rand(0.4, 1.2), env.windDir.z * 1.5, rand(4, 8), 0.07, 0.05, 0.25, 0.24, 0.23, 0.8, 0.2, 0);
   }
-  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
+  if (w) { w.t += dt; w.fireL.intensity = (w.fl || 0) * 0.55 * (0.7 + 0.3 * Math.sin(G.t * 19) * Math.sin(G.t * 7.7) + rand(-0.1, 0.1)) * (1 + w.power * 1.5) * Math.max(0.25, 1 - w.t / 300); w.fireL.color.setHex(c.species === 'reptilian' ? 0xff7a30 : 0xff8a40); w.fireL.position.x = w.pos.x + Math.sin(G.t * 11) * 0.6; w.fireL.position.z = w.pos.z + Math.cos(G.t * 9) * 0.6; if (w.hatchGlyph) w.hatchGlyph.emissiveIntensity = w.hatch ? 0.15 : 0.45 + 0.3 * Math.sin(G.t * 2); if (w.hatchInner) w.hatchInner.emissiveIntensity = w.hatch ? 0.06 + 0.03 * Math.sin(G.t * 3.1) : 0; updateBreach(w, dt); updateHatchMark(w, dt); if (w.pools) for (const pl of w.pools) { const lit = P.light && pl.position.distanceTo(P.pos) < 25 && T1.subVectors(pl.position, camera.position).normalize().dot(camera.getWorldDirection(T2)) > 0.85; pl.material.emissiveIntensity = lerp(pl.material.emissiveIntensity, lit ? 3 + Math.sin(G.t * 20) * 1 : 0.7 + Math.sin(G.t * 1.5 + pl.position.x) * 0.5, 0.1); if (lit) pl.scale.setScalar(1 + Math.sin(G.t * 14) * 0.04); } }
 }
 // ---------- UFO-downing weapons ----------
 // DEW-7 lock: base half-angle of the aim cone (radians, before the craft's own size and the disruption bonus are added),
