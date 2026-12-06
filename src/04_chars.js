@@ -572,11 +572,7 @@ function buildPlayerRig() {
   const arms = (g, lz = -0.2, ly = -0.035, rz = 0.09) => { limb(g, [-0.2, -0.2, 0.22], [-0.03, ly - 0.02, lz + 0.04], 0.04, sleeve); hand(g, -0.012, ly, lz); limb(g, [0.13, -0.22, 0.34], [0.02, -0.1, rz + 0.03], 0.042, sleeve); hand(g, 0.006, -0.085, rz, 1.05); };
   const mk = f => { const g = new THREE.Group(); f(g); vm.add(g); vmModels.push(g); g.visible = false; return g; };
   mk(g => { // carbine
-    B(g, 0.042, 0.072, 0.21, dark, 0, 0, 0.02, 0.008); C(g, 0.027, 0.025, 0.27, poly, 0, 0.004, -0.22, 8); B(g, 0.016, 0.01, 0.46, dark, 0, 0.04, -0.12, 0.002); C(g, 0.0095, 0.0095, 0.17, steel, 0, 0.004, -0.42); C(g, 0.014, 0.012, 0.055, steel, 0, 0.004, -0.52, 10);
-    g.userData.rear = [C(g, 0.016, 0.016, 0.2, dark, 0, 0.006, 0.22), B(g, 0.04, 0.085, 0.15, poly, 0, -0.012, 0.3, 0.012), B(g, 0.042, 0.115, 0.022, poly, 0, -0.018, 0.385, 0.008)]; // buffer tube and stock: at the cheek when aimed, so they drop out of view instead of being cut by the near plane
-    B(g, 0.03, 0.1, 0.044, poly, 0, -0.082, 0.092, 0.01).rotation.x = -0.3; (g.userData.mag = B(g, 0.026, 0.16, 0.06, dark, 0, -0.105, -0.02, 0.008)).rotation.x = 0.17; B(g, 0.006, 0.01, 0.07, dark, 0, -0.05, 0.045, 0.002);
-    const ot = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.075, 20, 1, true).rotateX(Math.PI / 2), mat(0x101112, { roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide })); ot.position.set(0, 0.068, -0.02); g.add(ot); B(g, 0.03, 0.012, 0.05, dark, 0, 0.037, -0.02, 0.003); const lens = new THREE.Mesh(new THREE.CircleGeometry(0.023, 20), new THREE.MeshBasicMaterial({ color: 0x406080, transparent: true, opacity: 0.06, depthWrite: false })); lens.position.set(0, 0.068, -0.055); g.add(lens);
-    g.userData.dot = B(g, 0.003, 0.003, 0.001, new THREE.MeshBasicMaterial({ color: 0xff2200 }), 0, 0.068, -0.04, 0.0005); C(g, 0.014, 0.016, 0.09, dark, 0.036, 0.006, -0.3, 10); B(g, 0.012, 0.014, 0.05, dark, 0.024, 0.012, 0.03, 0.003);
+    vmCarbine(g, { gm, dark, poly, steel, stip });
     arms(g); g.userData.ads = [0, -0.068, -0.3];
   });
   mk(g => { // marksman rifle
@@ -587,7 +583,7 @@ function buildPlayerRig() {
     arms(g, -0.26, -0.04, 0.1); g.userData.ads = [0, -0.075, -0.24];
   });
   mk(g => { // sidearm
-    B(g, 0.028, 0.034, 0.19, dark, 0, 0, -0.1, 0.006); B(g, 0.026, 0.024, 0.13, poly, 0, -0.027, -0.085, 0.006); B(g, 0.028, 0.105, 0.046, poly, 0, -0.075, -0.02, 0.01).rotation.x = 0.2; (g.userData.mag = B(g, 0.02, 0.1, 0.032, dark, 0, -0.082, -0.013, 0.004)).rotation.x = 0.2; g.userData.magDrop = 0.1; B(g, 0.004, 0.008, 0.004, steel, 0, 0.021, -0.19, 0.001); B(g, 0.014, 0.008, 0.006, steel, 0, 0.021, -0.012, 0.001); B(g, 0.006, 0.01, 0.05, poly, 0, -0.045, -0.06, 0.002);
+    vmPistol(g, { gm, dark, steel, stip });
     limb(g, [0.13, -0.24, 0.3], [0.01, -0.09, 0.0], 0.042, sleeve); hand(g, 0.0, -0.075, -0.02, 1.05); limb(g, [-0.2, -0.22, 0.26], [-0.03, -0.1, -0.01], 0.04, sleeve); hand(g, -0.02, -0.085, -0.03);
     g.userData.ads = [0, -0.034, -0.3]; g.userData.pistol = 1;
   });
@@ -614,9 +610,7 @@ function buildPlayerRig() {
   muzzleLight = new THREE.PointLight(0xffc070, 0, 18, 2); muzzleLight.position.set(0.15, -0.1, -0.9); camera.add(muzzleLight);
   flashlight = new THREE.SpotLight(0xf2f6ff, 0, 150, 0.5, 0.7, 0.95); flashlight.position.set(0.16, -0.12, -0.62); flashlight.target.position.set(0.02, -0.02, -8); camera.add(flashlight, flashlight.target); flashlight.shadow.mapSize.set(1024, 1024); flashlight.shadow.camera.near = 0.6; flashlight.shadow.bias = -0.002;
   // body awareness: legs, boots and plate carrier visible when looking down
-  detail(vmModels[0], { rail: [[0, 0.046, -0.3, 0.1]], pins: [[0, -0.02, 0.06], [0, -0.03, 0.14]], grooves: [[0.022, -0.06, 0.1, 5], [-0.022, -0.06, 0.1, 5]] });
   detail(vmModels[1], { rail: [[0, 0.05, -0.34, 0.08]], pins: [[0, -0.02, 0.08]], grooves: [[0.023, -0.06, 0.12, 6], [-0.023, -0.06, 0.12, 6]] });
-  detail(vmModels[2], { rail: [[0, -0.02, -0.08, -0.02]], pins: [[0, -0.01, 0.02]], grooves: [[0.015, -0.02, 0.05, 6], [-0.015, -0.02, 0.05, 6]] });
   bodyRig = new THREE.Group(); scene.add(bodyRig); const leg = mat(0x111214, { roughness: 0.95 }), boot = mat(0x0a0a0b, { roughness: 0.6 }), gear = mat(0x18191b, { roughness: 0.75 });
   bodyRig.userData.legs = [-1, 1].map(s => { const g = new THREE.Group(); g.position.set(s * 0.12, 0.92, 0); const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.72, 4, 10), leg); th.position.y = -0.44; g.add(th); B(g, 0.12, 0.11, 0.3, boot, 0, -0.865, -0.06, 0.035); const kp = new THREE.Mesh(unitSph, boot); kp.scale.set(0.075, 0.085, 0.06); kp.position.set(0, -0.42, -0.07); g.add(kp); B(g, 0.07, 0.2, 0.12, gear, s * 0.105, -0.22, 0, 0.02); bodyRig.add(g); return g; });
   bodyRig.userData.torso = B(bodyRig, 0.42, 0.5, 0.26, gear, 0, 1.15, 0.03, 0.07); for (const px of [-0.11, 0, 0.11]) B(bodyRig.userData.torso, 0.09, 0.15, 0.06, boot, px, -0.12, -0.15, 0.015); B(bodyRig, 0.38, 0.09, 0.26, boot, 0, 0.92, 0.02, 0.03);
@@ -637,8 +631,13 @@ function updateShells(dt) { if (!shellIM) return; let any = false; for (let i = 
 function hurtPlayer(d, src) { if (src === 'alien' && !hostileGate('damage_player')) return; if (G.god || P.dead) return; padRumble(0.8, 0.4, 180); P.hp -= d; P.lastHurt = G.t; P.hurt = Math.min(1, P.hurt + d / 40); P.shake = Math.min(1.5, P.shake + d / 30); sfxNoise(0.12, 500, 0.3); if (P.hp <= 0) { P.hp = 0; P.dead = true; P.deadT = 0; if (P.veh) exitVehicle(); radio('lead', pick(['Six is down! Six is down!', 'Man down! Medic on Six, now!'])); } }
 function shakeAt(pos, power) { const d = pos.distanceTo(P.pos); P.shake = Math.min(2.5, P.shake + power / (1 + (d / 60) ** 2)); }
 function touchAxis() { const t = G.touchMove; return PAD.on && (PAD.move.x || PAD.move.y) ? (t && (t.x || t.y) ? t : PAD.move) : t || { x: 0, y: 0 }; }
+// look speed in radians per mouse count. Aimed, it follows the true zoom of the sight (the tangent of half the view angle, not the
+// angle itself), so a mouse count moves the picture the same distance through every sight as from the hip, and the 'Aimed
+// sensitivity' setting scales it from there. Controllers and touch feed mouse counts too, so they get the same scaling.
+const ADS_SWAY = 0.15; /* share of the hip gun swing left when fully aimed, so the sights stay on the crosshair while turning */
+function lookScale() { const base = G.settings.fov || 75, z = Math.tan(camera.fov * Math.PI / 360) / Math.tan(base * Math.PI / 360); return 0.0021 * (G.settings.sens || 1) * (base / 75) * z * lerp(1, G.settings.adsSens || 1, P.ads || 0); }
 function updatePlayer(dt) {
-  const sens = 0.0021 * G.settings.sens * (camera.fov / 75);
+  const sens = lookScale();
   if (P.frozen > 0) { P.frozen -= dt; mouse.dx *= 0.04; mouse.dy *= 0.04; }
   if (!P.dead) { if (P.veh) P.vyaw = clamp(P.vyaw - mouse.dx * sens, -2.6, 2.6); else P.yaw -= mouse.dx * sens; P.pitch = clamp(P.pitch - mouse.dy * sens, -1.5, 1.5); }
   P.swx = lerp(P.swx, clamp(mouse.dx * 0.0006, -0.05, 0.05), dt * 8); P.swy = lerp(P.swy, clamp(mouse.dy * 0.0006, -0.05, 0.05), dt * 8);
@@ -688,8 +687,8 @@ function updateViewmodel(dt, W) {
   const scoped = W.scope && a > 0.85 || (W.id === 'designator' && a > 0.85); $('scope').style.opacity = scoped ? 1 : 0; vm.visible = !scoped && !P.veh;
   const sp = P.sprinting ? 1 : 0; P.spK = lerp(P.spK || 0, sp, dt * 8); P.swap = Math.max(0, (P.swap || 0) - dt * 3.5); P.tagAnim = Math.max(0, P.tagAnim - dt * 1.4); P.melee = Math.max(0, (P.melee || 0) - dt * 3.5);
   const ru = P.reload > 0 ? clamp(1 - P.reload / W.rt, 0, 1) : -1, rl = ru >= 0 ? Math.sin(Math.min(1, ru / 0.85) * Math.PI) * 0.7 : 0, seat = ru > 0.7 && ru < 0.8 ? Math.sin((ru - 0.7) / 0.1 * Math.PI) : 0; reloadMag(g, ru, W); const idle = Math.sin(G.t * 1.4) * 0.003, bobx = Math.cos(P.bob) * 0.008 * (1 - a), boby = Math.abs(Math.sin(P.bob)) * 0.008 * (1 - a), kick = Math.max(0, 1 - (G.t - P.lastShot) * 9);
-  g.position.set(lerp(0.2, ad[0], a) + bobx + P.swx * (1 - a * 0.7) - P.spK * 0.07, lerp(-0.2, ad[1], a) - boby + idle + P.swy * (1 - a * 0.7) - rl * 0.16 + seat * 0.012 - P.swap * 0.3 - P.spK * 0.05 - P.tagAnim * 0.25 - Math.sin(P.land * Math.PI) * 0.03, lerp(-0.42, ad[2], a) + kick * 0.035 - P.melee * 0.25);
-  g.rotation.set(rl * 0.6 + P.swy * 2 - kick * 0.04 * (1 - a * 0.6) - P.spK * 0.25 + P.melee * 0.5, P.swx * 2 + P.spK * 0.75 + rl * 0.3, rl * 0.5 + P.swx * 1.5 - P.melee * 0.8);
+  const swk = 1 - a * (1 - ADS_SWAY); g.position.set(lerp(0.2, ad[0], a) + bobx + P.swx * swk - P.spK * 0.07, lerp(-0.2, ad[1], a) - boby + idle + P.swy * swk - rl * 0.16 + seat * 0.012 - P.swap * 0.3 - P.spK * 0.05 - P.tagAnim * 0.25 - Math.sin(P.land * Math.PI) * 0.03, lerp(-0.42, ad[2], a) + kick * 0.035 - P.melee * 0.25);
+  g.rotation.set(rl * 0.6 + P.swy * 2 * swk - kick * 0.04 * (1 - a * 0.6) - P.spK * 0.25 + P.melee * 0.5, P.swx * 2 * swk + P.spK * 0.75 + rl * 0.3, rl * 0.5 + P.swx * 1.5 * swk - P.melee * 0.8);
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 500); if (flashM) flashM.visible = G.t - P.lastShot < 0.045 && !P.veh;
   const fl = P.light && !P.veh ? 1 : 0, fli = G.flick > 0 ? (hash2(G.t * 30 | 0, 9) > 0.5 ? 0.1 : 1) : 1; flashlight.intensity = lerp(flashlight.intensity, 62 * fl * fli, 0.4);
 }

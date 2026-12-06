@@ -73,7 +73,7 @@ function buildOutbuildings() {
   if (window.BB) window.BB.BLD = BLD; /* for test/dish.mjs */
   BLD.dish = satDish(K, F.x + 5, F.z + 9.5, 2.6, 0.9); // satellite terminal beside the 4x4s (they park at F + (14, 10) and (8, 16), placeVehicles in 06_game)
   // --- guard post where the road leaves the FOB (no barrier arm across the road) ---
-  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); for (let i = 0; i < 3; i++) bx(0.7, 0.26, 0.42, K.hesco, p.x - 1.9, y + 0.13 + i * 0.26, p.z + 1.8, 0); }
+  { const p = { x: SITES.guard[0], z: SITES.guard[1] }, y = heightAt(p.x, p.z); shed(K, p.x, p.z, 2.4, 2.4, 2.6, 0, { wall: K.olive, roof: K.olive, door: true, lit: true, back: false }); }
   // --- two abandoned clusters between the FOB and the crash area, by map ---
   const c1 = { x: SITES.c1[0], z: SITES.c1[1] }, c2 = { x: SITES.c2[0], z: SITES.c2[1] };
   if (kind === 'desert') {
@@ -103,4 +103,4 @@ function buildOutbuildings() {
   if (kind === 'ice') for (let i = 0; i < 14; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), s = sr(0.6, 2.2); bx(s, s * 0.6, s * 0.8, mat(0xbfe0f6, { roughness: 0.3, metalness: 0.1, transparent: true, opacity: 0.85 }), p.x, y + s * 0.2, p.z, sr(TAU)); if (s > 1.4) addCollider(p.x, p.z, s / 2, s * 0.4, 0, y - 1, y + s); }
   if (kind === 'jungle' || kind === 'tundra') for (let i = 0; i < 12; i++) { const p = at(sr(100, L), sr(-300, 300)), y = heightAt(p.x, p.z), len = sr(3, 7); const lg = cyl(0.22, 0.3, len, K.wood, p.x, y + 0.22, p.z, world, 7); lg.rotation.z = Math.PI / 2; lg.rotation.y = sr(TAU); addCollider(p.x, p.z, len / 2, 0.3, -lg.rotation.y, y - 1, y + 0.6); }
 }
-function updateOutbuildings(dt) { if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }
+function updateOutbuildings(dt) { updateTents(dt); if (BLD.windmill) BLD.windmill.rotation.z += dt * (0.4 + env.wind * 1.5); if (BLD.turbine) BLD.turbine.rotation.z += dt * (0.6 + env.wind * 2); }
