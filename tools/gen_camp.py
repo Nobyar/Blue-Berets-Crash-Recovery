@@ -28,7 +28,9 @@ for role, text in lines:
     if key in vj['clips'] and '--force' not in sys.argv: continue
     sid, speed = V.ROLE[role]
     a = tts.generate(V.spoken(text), sid=sid, speed=speed * 0.97); sr = a.sample_rate
-    y = open_air(V.trim(np.array(a.samples, dtype=np.float64), sr), sr)
+    # the radio voices' tense delivery (V.ACT), eased off a little: they are talking face to face between jobs, still on edge
+    spread, lift, _ = V.ACT.get(role, (1, 0, 1))
+    y = open_air(V.delivery(V.trim(np.array(a.samples, dtype=np.float64), sr), sr, 1 + (spread - 1) * 0.6, lift * 0.5), sr)
     with tempfile.TemporaryDirectory() as td:
         w, m = os.path.join(td, 'a.wav'), os.path.join(td, 'a.mp3'); sf.write(w, y, sr)
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', w, '-ac', '1', '-ar', '22050', '-c:a', 'libmp3lame', '-b:a', '32k', m], check=True)

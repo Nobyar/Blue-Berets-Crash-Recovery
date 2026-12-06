@@ -4,10 +4,10 @@
 // textures and lighting baked into vertex colours, so the rooms look the same on every quality preset and cost no extra lights.
 const BK = { on: false }, holeU = { value: new THREE.Vector4(1e9, 1e9, 1e9, 1e9) };
 const BUNK = {
-  desert: { name: 'SHELTER 3 · MESA RIDGE', wall: ['#b6a78b', '#8d7e66'], floor: '#77705f', accent: '#c8742a', blanket: '#6b6a45', style: 'concrete', photos: ['ir', 'disc', 'star', 'radar', 'ir2', 'sky'] },
-  antarctic: { name: 'ICECUBE ANNEX · VAULT B', wall: ['#dde4e8', '#e8762c'], floor: '#525b66', accent: '#e8641c', blanket: '#b8451f', style: 'panel', photos: ['lunar', 'star', 'ir', 'aurora', 'radar', 'disc'] },
-  jungle: { name: 'POSTO 9 · ABRIGO', wall: ['#8e9b84', '#5f6f58'], floor: '#50554a', accent: '#d6c53a', blanket: '#3f5a3a', style: 'damp', photos: ['ocean', 'ir2', 'disc', 'sky', 'star', 'radar'] },
-  tundra: { name: 'OBJEKT 7 · UBEZHISHCHE', wall: ['#d6d3c0', '#5c7a66'], floor: '#786d5f', accent: '#b32a22', blanket: '#5a6470', style: 'soviet', photos: ['sky', 'ir', 'ocean', 'star', 'lunar', 'ir2'] },
+  desert: { name: 'SHELTER 3 · MESA RIDGE', wall: ['#b6a78b', '#8d7e66'], floor: '#77705f', accent: '#c8742a', blanket: '#6b6a45', style: 'concrete', step: '#857e70', mud: [104, 78, 50], wet: 0.35, dust: 1, photos: ['ir', 'disc', 'star', 'radar', 'ir2', 'sky'] },
+  antarctic: { name: 'ICECUBE ANNEX · VAULT B', wall: ['#dde4e8', '#e8762c'], floor: '#525b66', accent: '#e8641c', blanket: '#b8451f', style: 'panel', step: '#646b72', mud: [78, 64, 50], wet: 1, snow: 1, photos: ['lunar', 'star', 'ir', 'aurora', 'radar', 'disc'] },
+  jungle: { name: 'POSTO 9 · ABRIGO', wall: ['#8e9b84', '#5f6f58'], floor: '#50554a', accent: '#d6c53a', blanket: '#3f5a3a', style: 'damp', step: '#62665c', mud: [62, 46, 30], wet: 0.9, photos: ['ocean', 'ir2', 'disc', 'sky', 'star', 'radar'] },
+  tundra: { name: 'OBJEKT 7 · UBEZHISHCHE', wall: ['#d6d3c0', '#5c7a66'], floor: '#786d5f', accent: '#b32a22', blanket: '#5a6470', style: 'soviet', step: '#7c756a', mud: [76, 60, 42], wet: 0.7, photos: ['sky', 'ir', 'ocean', 'star', 'lunar', 'ir2'] },
 };
 { const groundShade = terrainMat.onBeforeCompile; terrainMat.onBeforeCompile = s => { groundShade(s); // cut the stairwell opening out of the ground (on top of the ground shading in 02_world)
   s.uniforms.uHole = holeU; s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vWp = transformed;');
@@ -49,6 +49,49 @@ function bkTex(kind, cfg, seed = 1) {
   else { g.fillStyle = '#1b1d1f'; g.fillRect(0, 0, S, S); speck(5000, 0.05); blot(10, 'rgba(255,255,255,A)', 120, 0.05); } // 'dark': plastics, rubber, housings
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
 }
+// the stair flight: plain concrete treads with a steel nosing, worn and dirtied by boots coming down from outside. 'tread' is one
+// top-down map of the whole flight (landing + every tread, about 160 px per metre); 'riser' is one strip shared by every riser.
+// Mud is heaviest at the top, where boots come in off the surface, and thins out on the way down.
+function stairTex(kind, cfg, seed, F) {
+  const r = mulberry(seed * 131 + kind.length), tread = kind === 'tread', W = tread ? 256 : 512, Hc = tread ? 1024 : 64, c = document.createElement('canvas'); c.width = W; c.height = Hc; const g = c.getContext('2d');
+  const [mr, mg, mb] = cfg.mud, mud = a => `rgba(${mr},${mg},${mb},${a})`, dmud = a => `rgba(${mr * 0.55 | 0},${mg * 0.55 | 0},${mb * 0.55 | 0},${a})`;
+  const X = x => (x + F.sw) / (2 * F.sw) * W, pxm = tread ? W / (2 * F.sw) : W / (2 * F.sw);
+  const blob = (x, y, rx, ry, col, n = 9) => { g.fillStyle = col; g.beginPath(); for (let k = 0; k <= n; k++) { const a = k / n * TAU, q = 0.7 + r() * 0.5; k ? g.lineTo(x + Math.cos(a) * rx * q, y + Math.sin(a) * ry * q) : g.moveTo(x + Math.cos(a) * rx * q, y + Math.sin(a) * ry * q); } g.closePath(); g.fill(); };
+  const splat = (x, y, n, sp, a) => { for (let k = 0; k < n; k++) { const d = sp * Math.pow(r(), 1.6), t = r() * TAU, q = 0.6 + r() * 2.2; g.fillStyle = mud(a * (0.5 + r() * 0.5)); g.beginPath(); g.ellipse(x + Math.cos(t) * d, y + Math.sin(t) * d * 0.8, q, q * (0.6 + r() * 0.4), t, 0, TAU); g.fill(); } };
+  const grain = n => { for (let i = 0; i < n; i++) { const v = r() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${0.03 + r() * 0.04})`; g.fillRect(r() * W, r() * Hc, 1 + r() * 1.5, 1 + r() * 1.5); } };
+  g.fillStyle = cfg.step; g.fillRect(0, 0, W, Hc); grain(tread ? 9000 : 2500);
+  for (let i = 0; i < 10; i++) { const x = r() * W, y = r() * Hc, q = 40 + r() * 90, gr = g.createRadialGradient(x, y, 0, x, y, q); gr.addColorStop(0, `rgba(0,0,0,${0.03 + r() * 0.04})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - q, y - q, q * 2, q * 2); }
+  if (!tread) { // riser: boot scuffs and splashes low down, a few drips running from the nosing
+    g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 0, W, Hc); g.filter = 'blur(1px)'; for (let i = 0; i < 7; i++) { const x = W * (0.2 + r() * 0.6), y = Hc * (0.6 + r() * 0.35); g.strokeStyle = `rgba(20,18,16,${0.1 + r() * 0.15})`; g.lineWidth = 1 + r() * 2; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 8 + r() * 14, y - 3 + r() * 6, x + 16 + r() * 30, y + (r() - 0.5) * 6); g.stroke(); }
+    for (let i = 0; i < 9; i++) splat(r() * W, Hc * (0.7 + r() * 0.3), 14, 30, 0.45);
+    for (let i = 0; i < 1 + cfg.wet * 4; i++) { const x = r() * W, L = Hc * (0.3 + r() * 0.7), gr = g.createLinearGradient(0, 0, 0, L); gr.addColorStop(0, `rgba(25,28,30,${0.12 + r() * 0.12})`); gr.addColorStop(1, 'rgba(25,28,30,0)'); g.fillStyle = gr; g.fillRect(x, 0, 2 + r() * 4, L); } g.filter = 'none';
+    const gr = g.createLinearGradient(0, Hc * 0.75, 0, Hc); gr.addColorStop(0, dmud(0)); gr.addColorStop(1, dmud(0.35)); g.fillStyle = gr; g.fillRect(0, Hc * 0.75, W, Hc * 0.25);
+  } else {
+    const Y = z => (1 - (z - F.za) / F.len) * Hc, my = Hc / F.len;
+    // worn lanes: up on the right, down on the left, polished a shade lighter
+    for (const lx of [-0.3, 0.3]) { const gr = g.createLinearGradient(X(lx - 0.28), 0, X(lx + 0.28), 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.07)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, Hc); }
+    // dirt packed against both walls
+    for (const s of [0, 1]) { const gr = g.createLinearGradient(s ? W : 0, 0, s ? W - 22 : 22, 0); gr.addColorStop(0, dmud(0.45)); gr.addColorStop(1, dmud(0)); g.fillStyle = gr; g.fillRect(s ? W - 22 : 0, 0, 22, Hc); }
+    g.filter = 'blur(6px)'; for (const lx of [-0.3, 0.3]) for (let k = 0; k < 14; k++) { const t = r(), y = Hc * t * t; blob(X(lx + (r() - 0.5) * 0.25), y, (0.06 + r() * 0.08) * pxm, (0.05 + r() * 0.12) * my, mud(0.12 + (1 - t) * 0.2), 8); } g.filter = 'none'; /* trodden-in mud along both lanes */
+    const top = n => F.s0 + F.tr * n;
+    for (let i = -1; i < F.nst; i++) { const z0 = i < 0 ? F.za : top(i), z1 = i < 0 ? F.s0 : top(i + 1), y0 = Y(z1), y1 = Y(z0), m = 0.3 + 0.7 * Math.max(0, i + 1) / F.nst; // y0 = back of the tread, y1 = nosing
+      g.save(); g.beginPath(); g.rect(0, y0, W, y1 - y0); g.clip();
+      { const gr = g.createLinearGradient(0, y0, 0, y0 + 10); gr.addColorStop(0, dmud(0.4 * m + 0.15)); gr.addColorStop(1, dmud(0)); g.fillStyle = gr; g.fillRect(0, y0, W, 10); } // grit in the back corner
+      { const gr = g.createLinearGradient(0, y1 - 9, 0, y1); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.16)'); g.fillStyle = gr; g.fillRect(0, y1 - 9, W, 9); } // edge wear behind the nosing
+      // wet patches: meltwater and rain brought in on boots, darker with a faint sheen on one edge
+      if (r() < 0.25 + cfg.wet * 0.55) for (let k = 0, n = 1 + (r() * 2.5 * cfg.wet | 0); k < n; k++) { const x = X((r() - 0.5) * 1.2), y = y0 + r() * (y1 - y0), rx = (0.08 + r() * 0.22) * pxm, ry = (0.05 + r() * 0.1) * my; g.filter = 'blur(5px)'; for (let q = 0; q < 3; q++) blob(x + (r() - 0.5) * rx, y + (r() - 0.5) * ry, rx * (0.5 + r() * 0.5), ry * (0.5 + r() * 0.5), `rgba(18,22,26,${0.12 + r() * 0.1})`, 11); g.filter = 'blur(1px)'; g.strokeStyle = 'rgba(235,240,245,0.1)'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x - rx * 0.2, y - ry * 0.25, rx * 0.6, ry * 0.45, 0, Math.PI * 1.1, Math.PI * 1.7); g.stroke(); g.filter = 'none'; }
+      // boot prints: the forefoot lands on the tread, toe up-stairs; lug marks in dried and fresh mud
+      for (const lane of [-0.3, 0.3]) if (r() < 0.25 + m * 0.7) { const x = X(lane + (r() - 0.5) * 0.16), yT = y0 + (y1 - y0) * (0.05 + r() * 0.2), Lp = Math.min(0.24 * my, (y1 - y0) * 0.95), wp = 0.105 * pxm, a = 0.35 + m * 0.5, ang = (r() - 0.5) * 0.25;
+        g.save(); g.translate(x, yT); g.rotate(ang); g.filter = 'blur(1.5px)'; g.fillStyle = mud(a); g.beginPath(); g.ellipse(0, Lp * 0.45, wp * 0.5, Lp * 0.5, 0, 0, TAU); g.fill(); g.filter = 'none';
+        g.fillStyle = dmud(a * 0.9); for (let ly = Lp * 0.08; ly < Lp * 0.9; ly += 6) for (let lx = -wp * 0.38; lx < wp * 0.38; lx += 6) if (r() < 0.75) g.fillRect(lx + (ly / 6 % 2) * 3, ly, 3.2, 2.4);
+        g.restore(); splat(x, yT + Lp * 0.5, 8 + m * 26 | 0, 0.2 * pxm, 0.5 * m + 0.15); }
+      if (cfg.snow && i > F.nst - 5 && r() < 0.8) for (let k = 0; k < 3; k++) blob(X((r() - 0.5) * 1.1), y0 + r() * (y1 - y0), (0.03 + r() * 0.05) * pxm, (0.02 + r() * 0.03) * my, `rgba(236,242,248,${0.55 + r() * 0.3})`, 7); // packed snow off the boot cleats
+      if (cfg.dust) { g.fillStyle = `rgba(196,170,128,${0.08 + m * 0.12})`; g.fillRect(0, y0, W, y1 - y0); } // desert grit blown down the stairwell
+      g.restore(); }
+    for (let i = 0; i < 40; i++) splat(r() * W, r() * Hc * 0.5, 6, 0.15 * pxm, 0.35); // loose flecks, mostly on the upper half
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
 // drawn stand-ins for the photographs on the case board (the real files could not be downloaded into this build)
 function bkPhoto(g, kind, x, y, w, h, r) {
   g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); const cx = x + w * (0.4 + r() * 0.2), cy = y + h * (0.4 + r() * 0.2), grain = (a) => { for (let i = 0; i < 900; i++) { const v = r() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},${a})`; g.fillRect(x + r() * w, y + r() * h, 1.5, 1.5); } };
@@ -87,7 +130,7 @@ function buildBunker() {
   let zE = HD; while (zE < S1 && cl(zE) < heightAt(cx, cz + zE) - fy - 0.05) zE += 0.1;
   Object.assign(BK, { on: true, x: cx, z: cz, fy, top, gmin, hw: HW, z0: -HD, z1: HD, s0: S0, s1: S1, sw: SW, zE }); holeU.value.set(cx - SW - 0.06, cz + zE - 0.5, cx + SW + 0.06, cz + S1 + 0.12);
   for (const [dx, dz] of [[-4, 4], [4, 4], [-4, 12], [4, 12], [0, 8]]) BIO[gi(clamp(Math.round((cx + dx + HALF) / CELL), 0, N), clamp(Math.round((cz + dz + HALF) / CELL), 0, N))] = 4; // keep ground dressing out of the entrance
-  const T = {}, tex = k => T[k] || (T[k] = bkTex(k, cfg, seed)), bins = {}, grp = new THREE.Group(); grp.position.set(cx, fy, cz); world.add(grp);
+  const T = {}, tex = k => T[k] || (T[k] = k === 'tread' || k === 'riser' ? stairTex(k, cfg, seed, BK.flight) : bkTex(k, cfg, seed)), bins = {}, grp = new THREE.Group(); grp.position.set(cx, fy, cz); world.add(grp);
   const sm = (S1 + HD) / 2, lamps = [{ p: [-1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [1.6, 2.5, 0], i: 1.25, r: 2.6, c: [1, 0.98, 0.93] }, { p: [-7, 2.5, 0], i: 1.5, r: 2.7, c: [0.9, 1, 1.04] }, { p: [7, 2.5, -0.4], i: 0.95, r: 2.5, c: [1.06, 0.9, 0.7] }, { p: [0, cl(sm) - 0.3, sm], i: 0.8, r: 2.2, c: [1, 0.97, 0.9] }, { p: [0, rise + 1.6, S1 + 0.8], i: 1.5, r: 3, c: [0.92, 0.97, 1.06] }];
   const bake = g => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, n = g.attributes.normal, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); let r = 0.13, gg = 0.135, b = 0.15; for (const L of lamps) { const dx = L.p[0] - x, dy = L.p[1] - y, dz = L.p[2] - z, d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2) || 1, nl = Math.max(0.3, (n.getX(i) * dx + n.getY(i) * dy + n.getZ(i) * dz) / d), k = L.i * nl / (1 + d2 / (L.r * L.r)); r += k * L.c[0]; gg += k * L.c[1]; b += k * L.c[2]; } const ao = 0.72 + 0.28 * clamp(Math.min(y, H - y) / 0.5, 0, 1) * (y < rise + 3 ? 1 : 1); c[i * 3] = Math.min(1.3, r * ao); c[i * 3 + 1] = Math.min(1.3, gg * ao); c[i * 3 + 2] = Math.min(1.3, b * ao); } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
   const add = (k, g) => { (bins[k] = bins[k] || []).push(bake(g)); }, M = new THREE.Matrix4();
@@ -107,7 +150,10 @@ function buildBunker() {
     for (const dz of [-0.62, 0.62]) box('metal', 0.26, 2.15, 0.08, px, 1.075, dz); box('metal', 0.26, 0.08, 1.32, px, 2.19, 0); } // door frames
   for (const dx of [-SW - 0.02, SW + 0.02]) box('metal', 0.08, 2.15, 0.3, dx, 1.075, HD); box('metal', 1.72, 0.08, 0.3, 0, 2.19, HD);
   // ---- stairs up to the hood ----
-  const nst = Math.max(8, Math.round(rise / 0.19)), tr = (S1 - S0) / nst, rs = rise / nst; for (let i = 0; i < nst; i++) box('floor', SW * 2, rs + 0.02, tr + 0.02, 0, rs * (i + 0.5), S0 + tr * (i + 0.5), 0, 0.012); slab(-SW, HD, SW, S0, 0.001, true, 'floor');
+  const nst = Math.max(8, Math.round(rise / 0.19)), tr = (S1 - S0) / nst, rs = rise / nst, za = HD; BK.flight = { sw: SW, s0: S0, tr, nst, za, len: S1 - za };
+  { const tuv = (g, y0) => { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + SW) / (2 * SW) + (y0 < 0 ? 0 : y0 * 7.31 % 1), y0 < 0 ? (p.getZ(i) - za) / (S1 - za) : (p.getY(i) - y0) / rs); return g; }; /* treads map onto one top-down picture of the flight; risers share one strip, slid sideways per step */
+    const tread = (z0, z1, y) => { const g = new THREE.PlaneGeometry(SW * 2, z1 - z0, 4, Math.max(1, Math.ceil((z1 - z0) / 0.4))); g.rotateX(-Math.PI / 2); g.translate(0, y, (z0 + z1) / 2); add('tread', tuv(g, -1)); };
+    tread(HD, S0, 0.001); for (let i = 0; i < nst; i++) { tread(S0 + tr * i, S0 + tr * (i + 1), rs * (i + 1)); const g = new THREE.PlaneGeometry(SW * 2, rs, 4, 1); g.rotateY(Math.PI); g.translate(0, rs * (i + 0.5), S0 + tr * i); add('riser', tuv(g, rs * i)); box('dark', SW * 2 - 0.02, 0.014, 0.05, 0, rs * (i + 1) + 0.004, S0 + tr * i + 0.022, 0, 0.004); } } /* steel anti-slip nosing on every step */
   for (const s of [-1, 1]) { const g = new THREE.PlaneGeometry(S1 - HD + 0.4, rise + 2.6, 14, 14); g.rotateY(-s * Math.PI / 2); g.translate(s * SW, (rise + 2.6) / 2, (S1 + HD + 0.4) / 2); { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) / (rise + 2.6) * cl(p.getZ(i))); } add('wall', wuv(g)); rod('metal', 0.022, Math.hypot(S1 - S0, rise), s * (SW - 0.07), rise / 2 + 0.95, (S0 + S1) / 2, Math.atan2(S1 - S0, rise)); addCollider(cx + s * (SW + 0.14), cz + (HD + S1) / 2 + 0.1, 0.14, (S1 - HD) / 2 + 0.2, 0, fy - 1, fy + rise + 3); }
   { const L = Math.hypot(S1 + 0.3 - HD, cl(S1 + 0.3) - H), g = new THREE.PlaneGeometry(SW * 2, L, 4, 14); g.rotateX(Math.PI / 2 - Math.atan2(cl(S1 + 0.3) - H, S1 + 0.3 - HD)); g.translate(0, (H + cl(S1 + 0.3)) / 2, (HD + S1 + 0.3) / 2); add('ceil', wuv(g)); }
   // ---- lights, pipes, vents ----
@@ -163,7 +209,7 @@ function buildBunker() {
   BK.door = { piv, open: false, k: 0, shut: addCollider(cx, cz + ZF - 0.12, 0.76, 0.07, 0, top - 1, top + 2.4), leaf: addCollider(cx + 0.72 - Math.cos(1.85) * 0.72, cz + ZF - 0.12 + Math.sin(1.85) * 0.72, 0.72, 0.06, 1.85, top - 1, top + 2.3), pos: new THREE.Vector3(cx, top + 1.1, cz + ZF - 0.12) }; BK.door.leaf.dead = true;
   const plate = label(cfg.name, 1.5, 0.26, '#1c1f1d', cfg.accent); plate.position.set(cx, top + 2.38, cz + ZF + 0.012); world.add(plate);
   if (G.mapId === 'desert') for (let i = 0; i < 14; i++) { const s = i % 2 ? 1 : -1, row = i / 2 | 0, z = zE + 0.3 + (row % 4) * 1.05, lvl = row > 3 ? 1 : 0; bx(0.52, 0.2, 0.95, mat(0x9c8a66, { map: groundTex }), cx + s * (SW + 0.75 - lvl * 0.12), heightAt(cx + s * 1.7, cz + z) + 0.1 + lvl * 0.2, cz + z + lvl * 0.4, sr(-0.08, 0.08)); }
-  else if (G.mapId === 'antarctic') { for (const [dx, dz] of [[-2.4, 0], [2.4, 0], [-2.4, 5], [2.4, 5]]) { const x = cx + dx, z = cz + S1 + 1 - dz, y = heightAt(x, z); cyl(0.015, 0.02, 2.4, 0x8a7a50, x, y + 1.2, z); const f = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshStandardMaterial({ color: 0xff5a14, side: THREE.DoubleSide, roughness: 0.9 })); f.position.set(x + 0.26, y + 2.2, z); world.add(f); } const dr = new THREE.Mesh(rockGeo(4).scale(3.2, 0.9, 3.6), new THREE.MeshStandardMaterial({ color: 0xf3f7fb, roughness: 0.95 })); dr.position.set(cx, heightAt(cx, cz + zE - 1.5) - 0.1, cz + zE - 1.6); world.add(dr); }
+  else if (G.mapId === 'antarctic') { for (const [dx, dz] of [[-2.4, 0], [2.4, 0], [-2.4, 5], [2.4, 5]]) { const x = cx + dx, z = cz + S1 + 1 - dz, y = heightAt(x, z); cyl(0.015, 0.02, 2.4, 0x8a7a50, x, y + 1.2, z); const f = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshStandardMaterial({ color: 0xff5a14, side: THREE.DoubleSide, roughness: 0.9 })); f.position.set(x + 0.26, y + 2.2, z); world.add(f); } /* (no snow drift over the head-house: it hung down into the stairwell and blocked the way out) */ }
   else if (G.mapId === 'jungle') { const parts = [], r = mulberry(19); for (let i = 0; i < 16; i++) { const z = HD + r() * (S1 - HD), s = r() < 0.5 ? -1 : 1, y = rise + 2.85; put(parts, cardGeo(TILE.broad, 1.5 + r(), 1.3 + r() * 0.8, [0.1, 0.26, 0.09], 1, 0, [0.25, 0.45, 0.14]), v3(s * r() * 0.9, y, z), qDir(v3(s * (0.6 + r()), r() * 0.5 - 0.6, (r() - 0.5)).normalize(), r() * 6)); } const m = new THREE.Mesh(mergeGeometries(parts), leafMat()); m.position.set(cx, fy, cz); m.castShadow = true; world.add(m); }
   else { for (const s of [-1, 1]) { const x = cx + s * 2.6, z = cz + zE + 0.4, y = heightAt(x, z); cyl(0.16, 0.16, 1.5, mat(0x5a3a2a, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 0.75, z, world, 12); cyl(0.3, 0.22, 0.16, mat(0x4a2e22, { map: metalTex, roughness: 0.8, metalness: 0.5 }), x, y + 1.56, z, world, 12); } const st = label('★', 0.5, 0.5, '#5a2a22', '#d8b040'); st.position.set(cx, top + 3.05, cz + S1 + 0.3); world.add(st); }
 }
