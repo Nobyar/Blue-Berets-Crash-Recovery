@@ -313,8 +313,9 @@ func _scene(a: Array) -> void:
 		await _step(5)
 		await _save(out + "/01c_headhouse.png")
 	# Antarctic: ride a snowmobile for a few seconds
-	if M.sleds.size() > 0:
-		var sv = M.sleds[0]
+	var sl_: Array = M.parked.filter(func(v): return v.kind == "sled")
+	if sl_.size() > 0:
+		var sv = sl_[0]
 		P.spawn_at(sv.driver_door(), sv.yaw)
 		M.interact()
 		print("sled: in=%s" % [P.veh == sv])

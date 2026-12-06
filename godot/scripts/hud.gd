@@ -206,7 +206,7 @@ func _prompt(p) -> String:
 	if m == null: return ""
 	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
 	if G.world.bunker and G.world.bunker.can_open(p.pos): return "[F] open blast door"
-	for v in m.trucks + m.sleds:
+	for v in m.trucks + m.parked:
 		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
 	if G.wreck.has("pos") and G.craft:
 		if not m.hatch_open and m.charge_t < 0 and p.pos.distance_to(G.craft.hatch_p) < 4.5: return "[F] place breaching charge"

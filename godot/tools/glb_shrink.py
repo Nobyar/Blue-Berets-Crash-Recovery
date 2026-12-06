@@ -4,6 +4,39 @@ import io, json, struct, sys
 from PIL import Image
 
 
+def _acc(j, binb, i):
+    a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]
+    n = {'VEC3': 3, 'VEC4': 4}[a['type']]
+    off = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    st = v.get('byteStride', 4 * n)
+    return [struct.unpack_from('<%df' % n, binb, off + k * st) for k in range(a['count'])]
+
+
+def expand_instancing(j, binb):
+    """Godot has no EXT_mesh_gpu_instancing importer: each instance becomes a plain child node with the mesh."""
+    for node in list(j['nodes']):
+        ext = node.get('extensions', {}).pop('EXT_mesh_gpu_instancing', None)
+        if not ext: continue
+        at = ext['attributes']
+        T = _acc(j, binb, at['TRANSLATION']) if 'TRANSLATION' in at else None
+        R = _acc(j, binb, at['ROTATION']) if 'ROTATION' in at else None
+        S = _acc(j, binb, at['SCALE']) if 'SCALE' in at else None
+        cnt = len(T or R or S)
+        mesh = node.pop('mesh')
+        kids = node.setdefault('children', [])
+        for k in range(cnt):
+            c = {'mesh': mesh}
+            if T: c['translation'] = list(T[k])
+            if R: c['rotation'] = list(R[k])
+            if S: c['scale'] = list(S[k])
+            j['nodes'].append(c); kids.append(len(j['nodes']) - 1)
+        if not node['extensions']: node.pop('extensions')
+    for key in ('extensionsUsed', 'extensionsRequired'):
+        if key in j:
+            j[key] = [e for e in j[key] if e != 'EXT_mesh_gpu_instancing']
+            if not j[key]: j.pop(key)
+
+
 def shrink(path):
     b = open(path, 'rb').read()
     jl = struct.unpack('<I', b[12:16])[0]
@@ -11,6 +44,7 @@ def shrink(path):
     bin_off = 20 + jl + 8
     binb = b[bin_off:bin_off + struct.unpack('<I', b[20 + jl:24 + jl])[0]]
     views = j['bufferViews']
+    expand_instancing(j, binb)
     new_img = {}
     for im in j.get('images', []):
         v = views[im['bufferView']]

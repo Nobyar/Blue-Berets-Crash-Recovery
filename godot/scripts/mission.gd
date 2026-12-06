@@ -26,7 +26,7 @@ var fob: Node3D
 var player: Node3D
 var craft: Node3D
 var trucks: Array = []
-var sleds: Array = []
+var parked: Array = []   # vehicles parked at the FOB for the player: pulse-array truck, Antarctic snowmobiles
 var bolts: Array = []
 var fx: Array = []
 var summon_s := {}
@@ -90,6 +90,13 @@ func start(w: Node3D, sp: String) -> void:
 		trucks.append(v)
 	trucks[1].ai = false
 	G.vehicles = trucks.duplicate()
+	# the pulse-array truck parks beside them (drivable)
+	if fob.truck_spots.size() > 2:
+		var pv = load("res://scripts/vehicle.gd").new()
+		world.add_child(pv)
+		pv.setup(fob.truck_spots[2][0], fob.truck_spots[2][1], Color.WHITE, "pulse")
+		parked.append(pv)
+		G.vehicles.append(pv)
 	# two snowmobiles parked beside the 4x4 line on the Antarctic map, as SLED_PARK in 05b_sled.js
 	if Core.map_id == "antarctic":
 		var F: Vector3 = Core.LM.fob
@@ -97,7 +104,7 @@ func start(w: Node3D, sp: String) -> void:
 			var sv = load("res://scripts/vehicle.gd").new()
 			world.add_child(sv)
 			sv.setup(Vector3(F.x + sp_[0], 0, F.z + sp_[1]), sp_[2], Color.WHITE, "sled")
-			sleds.append(sv)
+			parked.append(sv)
 			G.vehicles.append(sv)
 	player = load("res://scripts/player.gd").new()
 	G.player = player
@@ -122,7 +129,7 @@ func _build_team() -> void:
 	var roles := ["lead", "a1", "a2", "a3", "tech"]
 	for i in roles.size():
 		var a := TAU * i / roles.size()
-		var p: Vector3 = fob.dish_spot + Vector3(cos(a) * 2.2, 0, sin(a) * 2.2)
+		var p: Vector3 = fob.dish_slots.get(roles[i], fob.dish_spot + Vector3(cos(a) * 2.2, 0, sin(a) * 2.2))
 		var c := Char.new()
 		world.add_child(c)
 		c.setup("soldier", p, {"role": roles[i], "hp": 150.0})
@@ -145,7 +152,7 @@ func tick(dt: float) -> void:
 		player.pos = player.veh.pos
 		player.position = player.veh.position
 		player.veh.chase_cam(player.cam, player.vyaw, player.pitch, dt)
-	for tr in trucks + sleds:
+	for tr in trucks + parked:
 		if tr != player.veh and tr.ai: tr.tick(dt)
 		elif tr != player.veh: tr._place(dt)
 	_team(dt)
@@ -601,7 +608,7 @@ func interact() -> void:
 		world.bunker.open_door()
 		return
 	# vehicles
-	for v in trucks + sleds:
+	for v in trucks + parked:
 		if v.ai: continue
 		if player.pos.distance_to(v.driver_door()) < 3.0 or player.pos.distance_to(v.pos) < 3.2:
 			player.veh = v
