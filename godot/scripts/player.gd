@@ -173,6 +173,9 @@ func spawn_at(p: Vector3, y: float) -> void:
 func wdef() -> Dictionary:
 	return WEAPONS[w]
 
+func cycle(d: int) -> void:
+	select((w + d + WEAPONS.size()) % WEAPONS.size())
+
 func select(i: int) -> void:
 	if i < 0 or i >= WEAPONS.size(): return
 	w = i
@@ -245,6 +248,9 @@ func tick(dt: float) -> void:
 	if hit(KEY_L): light_on = not light_on
 	flash_light.visible = light_on
 	if (hit(KEY_X) or hit(KEY_V)) and G.mission: G.mission.ping()
+	if hit(KEY_M) and G.hud: G.hud.tacmap.toggle()
+	if hit(KEY_T) and veh == null and G.mission: G.mission.pulse(false)
+	if veh and veh.kind == "pulse" and (_lmb_pressed or (G.controls and G.controls.fire_pressed)) and G.mission: G.mission.pulse(true)
 	if veh:
 		if hit(KEY_F): veh.exit_vehicle()
 		_pressed.clear()
