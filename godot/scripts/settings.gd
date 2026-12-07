@@ -37,7 +37,9 @@ static func defaults() -> Dictionary:
 		var p: Dictionary = PRESETS.medium
 		d.preset = "medium"; d.scale = p.scale; d.shadows = p.shadows; d.bloom = p.bloom; d.dens = p.dens
 	if FileAccess.file_exists(path):
-		var s = JSON.parse_string(FileAccess.get_file_as_string(path))
+		# a damaged or half-written file (a tab closed mid-save) falls back to the defaults quietly
+		var js := JSON.new()
+		var s = js.data if js.parse(FileAccess.get_file_as_string(path)) == OK else null
 		if s is Dictionary:
 			for k in s:
 				if d.has(k) and (typeof(s[k]) == typeof(d[k]) or (d[k] is float and s[k] is int) or (d[k] is int and s[k] is float)): d[k] = s[k]

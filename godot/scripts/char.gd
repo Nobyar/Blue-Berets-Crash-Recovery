@@ -245,10 +245,14 @@ func _animate_joints(dt: float) -> void:
 func fall_over(dir: Vector3) -> void:
 	dead = true
 	var tw := create_tween()
-	var axis := Vector3(dir.z, 0, -dir.x).normalized() if dir.length() > 0.01 else Vector3.RIGHT
+	# fall along the flat part of the push; a straight-up one (a swarm drone burning out) falls backwards
+	var h := Vector3(dir.x, 0, dir.z)
+	if h.length() < 0.01: h = -Core.fwd_of(yaw)
+	h = h.normalized()
+	var axis := Vector3(h.z, 0, -h.x)
 	var b := Basis(axis, PI / 2 * 0.95) * Basis(Vector3.UP, yaw)
 	tw.tween_property(self, "basis", b, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.parallel().tween_property(self, "position", pos + Vector3(0, 0.15, 0) + dir * 0.4, 0.55)
+	tw.parallel().tween_property(self, "position", pos + Vector3(0, 0.15, 0) + h * 0.4, 0.55)
 
 # ---------------------------------------------------------------- movement
 func move_toward(goal: Vector3, max_speed: float, dt: float, stop_at: float = 0.5) -> void:

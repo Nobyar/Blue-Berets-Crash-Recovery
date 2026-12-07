@@ -500,6 +500,7 @@ func _seg_near(a: Vector3, b: Vector3, p: Vector3, r: float) -> bool:
 
 func _hurt_human(h: Variant, dmg: float) -> void:
 	if h == null: return
+	if G.phase == "done": return   # wheels up: the debrief is on screen and the sortie is already recorded
 	if h == player: player.hurt(dmg, "alien"); return
 	var c: Char = h
 	c.hp -= dmg
