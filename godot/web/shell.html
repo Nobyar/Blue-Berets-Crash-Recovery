@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#03050a">
+<title>$GODOT_PROJECT_NAME</title>
+<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+/* Loading screen: replaces Godot's splash. A saucer the player can drag about while the game downloads, plus crash lore. */
+#ld { position: fixed; inset: 0; z-index: 10; background: radial-gradient(ellipse at 50% 120%, #0b1a24 0%, #03050a 60%); font-family: 'Courier New', ui-monospace, monospace; transition: opacity .6s; cursor: grab; }
+#ld.grab { cursor: grabbing; }
+#ld.out { opacity: 0; pointer-events: none; }
+#ldc { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ldt { position: absolute; top: max(4vh, env(safe-area-inset-top)); left: 0; right: 0; text-align: center; pointer-events: none; }
+#ldt h1 { margin: 0; font-size: clamp(20px, 4.6vw, 40px); letter-spacing: .18em; color: #e8f6ff; text-shadow: 0 0 18px #46f59a55; font-weight: 700; }
+#ldt div { margin-top: .5em; font-size: clamp(10px, 1.6vw, 13px); letter-spacing: .3em; color: #46f59a; opacity: .8; }
+#ldhint { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font-size: 12px; letter-spacing: .2em; color: #8ab; opacity: .7; pointer-events: none; transition: opacity 1s; }
+#ldb { position: absolute; left: 50%; bottom: max(3vh, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(640px, 92vw); }
+#lore { background: #07121acc; border: 1px solid #46f59a44; border-left: 3px solid #46f59a; padding: 12px 14px 10px; margin-bottom: 14px; min-height: 96px; box-shadow: 0 0 24px #0008; }
+#lore .h { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; letter-spacing: .22em; color: #46f59a; }
+#lore .h button { background: none; border: 1px solid #46f59a66; color: #46f59a; font: inherit; letter-spacing: .15em; padding: 3px 9px; cursor: pointer; }
+#lore .t { margin: 8px 0 4px; font-size: clamp(14px, 2.4vw, 17px); color: #fff; letter-spacing: .05em; }
+#lore .x { font-size: clamp(12px, 2vw, 14px); line-height: 1.45; color: #b9cfd8; }
+#lore .f { margin-top: 6px; font-size: 12px; color: #ffd27a; letter-spacing: .04em; }
+#lore.fade .t, #lore.fade .x, #lore.fade .f { opacity: 0; }
+#lore .t, #lore .x, #lore .f { transition: opacity .35s; }
+#bar { height: 6px; background: #0e2229; border: 1px solid #46f59a55; overflow: hidden; }
+#bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #1d8f5a, #46f59a); box-shadow: 0 0 12px #46f59a; transition: width .25s; }
+#bar.busy i { width: 30% !important; animation: busy 1.2s ease-in-out infinite; }
+@keyframes busy { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+#st { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; letter-spacing: .2em; color: #8fb; }
+#err { display: none; margin-top: 10px; padding: 10px; background: #3a1b22; border: 1px solid #9b3943; color: #f3dada; font-size: 13px; line-height: 1.35; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+<noscript>Your browser does not support JavaScript.</noscript>
+
+<div id="ld">
+  <canvas id="ldc"></canvas>
+  <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div></div>
+  <div id="ldhint">DRAG THE SAUCER</div>
+  <div id="ldb">
+    <div id="lore">
+      <div class="h"><span>CRASH FILES · <span id="lyr"></span></span><button id="lnext" type="button">NEXT &#8250;</button></div>
+      <div class="t" id="lt"></div>
+      <div class="x" id="lx"></div>
+      <div class="f" id="lf"></div>
+    </div>
+    <div id="bar"><i></i></div>
+    <div id="st"><span id="stl">DOWNLOADING</span><span id="str"></span></div>
+    <div id="err"></div>
+  </div>
+</div>
+
+<script>
+/* ---- crash lore: reported incidents, told as they were reported ---- */
+const LORE = [
+  ['1908', 'Tunguska, Siberia', 'A blast over the Podkamennaya Tunguska river flattened forest across about 2,150 km². Scientists put it down to an exploding meteor; in 1946 writer Alexander Kazantsev suggested a nuclear-powered spaceship, and the idea never went away.', 'About 80 million trees felled. No crater was ever found.'],
+  ['1941', 'Cape Girardeau, Missouri', 'In 1991 a woman said her grandfather, a local minister, had been called out in spring 1941 to pray over three bodies beside a crashed disc, before the military took everything away.', 'Six years before Roswell. No records have ever turned up.'],
+  ['1947', 'Mount Rainier, Washington', 'Pilot Kenneth Arnold reported nine shining objects flying in formation near Mount Rainier on 24 June. He said they moved like a saucer skipped across water, and the press coined the term “flying saucer”.', 'Arnold estimated their speed at about 1,700 mph.'],
+  ['1947', 'Roswell, New Mexico', 'On 8 July the Roswell Army Air Field press office announced it had recovered a “flying disc” from a ranch. A day later the Army said it was a weather balloon. In 1994 the Air Force named it a Project Mogul balloon train, built to listen for Soviet nuclear tests.', '1997: the Air Force report “Case Closed” said the “alien bodies” were crash-test dummies.'],
+  ['1948', 'Aztec, New Mexico', 'Frank Scully’s 1950 bestseller “Behind the Flying Saucers” claimed a 100-foot saucer with 16 small crew had come down near Aztec. The story was later traced to two con men selling oil-detecting gadgets.', 'Aztec still holds a UFO symposium most years.'],
+  ['1952–69', 'Project Blue Book', 'The US Air Force study of UFO reports ran from 1952 to 1969 out of Wright-Patterson Air Force Base, the same base where Roswell debris was said to have been flown.', '12,618 reports logged. 701 were never explained.'],
+  ['1957', 'Ubatuba, Brazil', 'A newspaper columnist received a letter with metal fragments, said to come from a disc that exploded over the beach at Ubatuba. Lab tests reported unusually pure magnesium; later tests disputed it.', 'The fragments were among the first “physical evidence” cases.'],
+  ['1964', 'Socorro, New Mexico', 'Police officer Lonnie Zamora chased a speeding car on 24 April, then saw a flame and an egg-shaped craft on legs in a gully. Investigators found scorched brush and four landing marks.', 'Blue Book listed Socorro as unidentified.'],
+  ['1965', 'Kecksburg, Pennsylvania', 'On 9 December a fireball was seen across at least six US states and Ontario. Villagers said an acorn-shaped object lay in the woods with strange markings around its base, and that soldiers sealed off the area and trucked something away.', 'Officially, nothing was found. A 2003 lawsuit pushed NASA to search its files.'],
+  ['1967', 'Shag Harbour, Nova Scotia', 'On 4 October witnesses watched a row of lights descend into the sea. Police and fishing boats raced out and found only a glowing patch of yellow foam. Navy divers searched for days.', 'Canadian government files still list the object as unidentified.'],
+  ['1980', 'Rendlesham Forest, England', 'Over several nights in December, US Air Force personnel from RAF Woodbridge reported lights and a craft in the forest. Deputy base commander Lt Col Charles Halt wrote a memo to the Ministry of Defence.', 'Radiation readings at the landing site were taken with a Geiger counter.'],
+  ['1996', 'Varginha, Brazil', 'In January residents of Varginha reported a small creature with red eyes in a vacant lot, and stories spread of soldiers and firefighters carrying creatures away. The army denied capturing anything.', 'The town now has UFO-shaped bus stops and a water tower.']
+];
+(function () {
+  const el = (id) => document.getElementById(id);
+  const lore = el('lore');
+  let li = Math.floor(Math.random() * LORE.length), lt = 0;
+  function showLore(i) {
+    const [y, t, x, f] = LORE[i];
+    lore.classList.add('fade');
+    setTimeout(() => { if (!lore.isConnected) return; el('lyr').textContent = y; el('lt').textContent = t; el('lx').textContent = x; el('lf').textContent = f; lore.classList.remove('fade'); }, lt ? 350 : 0);
+    lt = performance.now();
+  }
+  showLore(li);
+  const next = () => { li = (li + 1) % LORE.length; showLore(li); };
+  el('lnext').addEventListener('pointerdown', (e) => { e.stopPropagation(); next(); });
+  const iv = setInterval(() => { if (!lore.isConnected) return clearInterval(iv); if (performance.now() - lt > 11000) next(); }, 500);
+
+  /* ---- the saucer: spins, banks into its motion, follows a finger or the mouse, drifts on its own when left alone ---- */
+  const cv = el('ldc'), cx = cv.getContext('2d'), ld = el('ld');
+  let W = 0, H = 0, dpr = 1;
+  const stars = [];
+  function size() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    stars.length = 0;
+    for (let i = 0; i < Math.min(260, W * H / 4000); i++) stars.push([Math.random() * W, Math.random() * H * 0.8, Math.random() * 1.3 + 0.2, Math.random() * 6.28]);
+  }
+  size(); addEventListener('resize', size);
+  const u = { x: W * 0.5, y: H * 0.42, vx: 0, vy: 0, spin: 0 };
+  let tgt = null, held = false, last = performance.now(), idle = 0, hint = el('ldhint');
+  function at(e) { return { x: e.clientX, y: e.clientY }; }
+  ld.addEventListener('pointerdown', (e) => { held = true; tgt = at(e); ld.classList.add('grab'); hint.style.opacity = 0; try { ld.setPointerCapture(e.pointerId); } catch (_) {} });
+  ld.addEventListener('pointermove', (e) => { if (held || e.pointerType === 'mouse') tgt = at(e); });
+  const up = () => { held = false; ld.classList.remove('grab'); idle = 0; };
+  ld.addEventListener('pointerup', up); ld.addEventListener('pointercancel', up);
+  ld.addEventListener('pointerleave', () => { if (!held) tgt = null; });
+  function frame(now) {
+    if (!ld.isConnected) return;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; idle += dt;
+    const s = Math.min(W, H) / 700;
+    let gx, gy;
+    if (tgt && (held || idle < 4)) { gx = tgt.x; gy = tgt.y; }
+    else { const t = now / 1000; gx = W * (0.5 + 0.3 * Math.sin(t * 0.37)); gy = H * (0.4 + 0.12 * Math.sin(t * 0.74)); }
+    gy = Math.max(H * 0.14, Math.min(H * 0.62, gy));
+    const k = held ? 26 : 6, d = held ? 9 : 3.2;
+    u.vx += ((gx - u.x) * k - u.vx * d) * dt; u.vy += ((gy - u.y) * k - u.vy * d) * dt;
+    u.x += u.vx * dt; u.y += u.vy * dt;
+    u.spin += dt * (2.2 + Math.min(6, Math.hypot(u.vx, u.vy) / 120));
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+    for (const st of stars) { cx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 700 + st[3]); cx.fillStyle = '#cfe8ff'; cx.fillRect(st[0], st[1], st[2], st[2]); }
+    cx.globalAlpha = 1;
+    drawUfo(u.x, u.y + Math.sin(now / 520) * 6 * s, 90 * s, Math.max(-0.45, Math.min(0.45, u.vx / 900)), u.spin, now);
+    requestAnimationFrame(frame);
+  }
+  function drawUfo(x, y, R, bank, spin, now) {
+    const g0 = cx.createLinearGradient(x, y + R * 0.2, x, Math.min(H, y + R * 4.6));
+    g0.addColorStop(0, 'rgba(120,255,190,0.28)'); g0.addColorStop(1, 'rgba(120,255,190,0)');
+    cx.fillStyle = g0; cx.beginPath(); cx.moveTo(x - R * 0.28, y + R * 0.18); cx.lineTo(x + R * 0.28, y + R * 0.18); cx.lineTo(x + R * 1.25, y + R * 4.6); cx.lineTo(x - R * 1.25, y + R * 4.6); cx.closePath(); cx.fill();
+    cx.save(); cx.translate(x, y); cx.rotate(bank);
+    const dome = cx.createRadialGradient(-R * 0.12, -R * 0.42, R * 0.05, 0, -R * 0.2, R * 0.5);
+    dome.addColorStop(0, '#e9fffb'); dome.addColorStop(0.5, '#6fd8c8'); dome.addColorStop(1, '#1b4d55');
+    cx.fillStyle = dome; cx.beginPath(); cx.ellipse(0, -R * 0.12, R * 0.42, R * 0.4, 0, Math.PI, 0); cx.fill();
+    const hull = cx.createLinearGradient(0, -R * 0.2, 0, R * 0.22);
+    hull.addColorStop(0, '#d7e0e6'); hull.addColorStop(0.45, '#7d8b96'); hull.addColorStop(1, '#2a3138');
+    cx.fillStyle = hull; cx.beginPath(); cx.ellipse(0, 0, R, R * 0.24, 0, 0, Math.PI * 2); cx.fill();
+    cx.strokeStyle = '#ffffff55'; cx.lineWidth = 1.2; cx.beginPath(); cx.ellipse(0, -R * 0.02, R * 0.98, R * 0.2, 0, Math.PI * 1.02, Math.PI * 1.98); cx.stroke();
+    cx.fillStyle = '#20282e'; cx.beginPath(); cx.ellipse(0, R * 0.14, R * 0.36, R * 0.09, 0, 0, Math.PI * 2); cx.fill();
+    cx.fillStyle = 'rgba(130,255,200,0.9)'; cx.beginPath(); cx.ellipse(0, R * 0.15, R * 0.24, R * 0.05, 0, 0, Math.PI * 2); cx.fill();
+    const n = 10;
+    for (let i = 0; i < n; i++) {
+      const a = spin + i * Math.PI * 2 / n, c = Math.cos(a), sn = Math.sin(a);
+      if (sn < -0.05) continue;
+      const lx = c * R * 0.86, ly = sn * R * 0.16 + R * 0.03, on = (i + Math.floor(now / 160)) % 3 === 0;
+      const r = R * (0.035 + 0.025 * sn), col = on ? '#ffd27a' : (i % 2 ? '#46f59a' : '#7fd6ff');
+      cx.shadowColor = col; cx.shadowBlur = on ? 18 : 9; cx.fillStyle = col;
+      cx.beginPath(); cx.arc(lx, ly, r, 0, Math.PI * 2); cx.fill();
+    }
+    cx.shadowBlur = 0; cx.restore();
+  }
+  requestAnimationFrame(frame);
+}());
+</script>
+
+<script src="$GODOT_URL"></script>
+<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+  const ld = document.getElementById('ld'), bar = document.getElementById('bar'), fill = bar.firstElementChild;
+  const stl = document.getElementById('stl'), str = document.getElementById('str'), err = document.getElementById('err');
+  let gone = false;
+  /* The game calls this once its main menu has drawn (main.gd), so the loader covers the engine boot too. */
+  window.bbReady = function () {
+    if (gone) return; gone = true;
+    ld.classList.add('out'); setTimeout(() => ld.remove(), 700);
+    const c = document.getElementById('canvas'); if (c) c.focus();
+  };
+  function fail(e) {
+    console.error(e);
+    err.textContent = (e && e.message) ? e.message : String(e || 'Something went wrong while loading.');
+    err.style.display = 'block'; stl.textContent = 'LOAD FAILED'; bar.classList.remove('busy');
+  }
+  const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+  if (missing.length !== 0) { fail('This browser is missing features the game needs:\n' + missing.join(', ')); return; }
+  const mb = (b) => (b / 1048576).toFixed(0);
+  engine.startGame({
+    onProgress: function (cur, tot) {
+      if (cur > 0 && tot > 0) {
+        bar.classList.remove('busy'); fill.style.width = (100 * cur / tot).toFixed(1) + '%';
+        str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB';
+        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; }
+      } else { bar.classList.add('busy'); }
+    },
+  }).then(() => {
+    stl.textContent = 'PREPARING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
+    setTimeout(window.bbReady, 45000);
+  }, fail);
+}());
+</script>
+</body>
+</html>
