@@ -90,6 +90,20 @@ func _mat_for(md: Dictionary, cache: Dictionary, fade: float = 0.0) -> Material:
 	cache[key] = m
 	return m
 
+var dens := 1.0          # Settings plant density (preset low 0.35, medium 0.65, high 1, ultra 1.4)
+var far_mms: Array = []   # every far multimesh, thinned by visible_instance_count
+
+## The density setting (buildScatter(dens) in 02_world.js): far placements were baked at density 1 in random order, so
+## showing the first dens-share of each tile thins them evenly; near scatter uses min(dens, 1.15) of its rate.
+func set_density(d: float) -> void:
+	dens = maxf(0.05, d)
+	for mm in far_mms:
+		mm.visible_instance_count = -1 if dens >= 1.0 else maxi(0, int(mm.instance_count * dens))
+	refill_near()
+	var vis := 0; var tot := 0
+	for mm in far_mms: tot += mm.instance_count; vis += mm.instance_count if mm.visible_instance_count < 0 else mm.visible_instance_count
+	print("plant density %.2f: far %d of %d" % [dens, vis, tot])
+
 func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> void:
 	var n := int(s.n)
 	if n == 0: return
@@ -123,6 +137,7 @@ func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> 
 			if mm.use_colors:
 				var c: int = ids[j] * 3
 				mm.set_instance_color(j, Color(cols[c], cols[c + 1], cols[c + 2]))
+		far_mms.append(mm)
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = mat
@@ -167,7 +182,7 @@ func _near_fill(ns: Dictionary, c: Vector3) -> void:
 	var s: Dictionary = ns.s
 	var R: float = s.radius
 	var cell: float = s.cell
-	var prob: float = s.prob
+	var prob: float = s.prob * minf(dens, 1.15)
 	var seed: int = int(s.seed)
 	var mask: Array = s.mask
 	var s0: float = s.s0

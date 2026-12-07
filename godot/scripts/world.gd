@@ -27,10 +27,17 @@ func build(map_id: String) -> void:
 	_build_terrain(); print("terrain ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
 	plants = load("res://scripts/plants.gd").new()
 	add_child(plants)
-	plants.build(map_id); print("plants ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
+	plants.build(map_id)
+	var dn := OS.get_environment("BB_DENS")   # tests: force a density
+	plants.set_density(float(dn) if dn != "" else float(G.settings.get("dens", 1.0)))
+	print("plants ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
 	bunker = load("res://scripts/bunker.gd").new()
 	add_child(bunker)
 	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
+
+## Settings > plant density.
+func set_density(d: float) -> void:
+	if plants: plants.set_density(d)
 
 # ---------------------------------------------------------------- environment, sky, light
 func _build_env() -> void:
