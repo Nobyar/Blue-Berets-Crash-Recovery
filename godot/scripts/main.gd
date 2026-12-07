@@ -58,6 +58,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
+	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	_build_menu()
@@ -1233,3 +1234,37 @@ func _combat() -> void:
 	var r: Array = G.mission.combat_rule_test()
 	print("COMBAT RULE %d/%d %s" % [r[0], r[1], r[2]])
 	get_tree().quit(0 if r[0] == r[1] else 1)
+
+## Near-plant streaming cost: --grass <map>. Moves the viewpoint across the map on foot (6 m/s) and by 4x4 (22 m/s)
+## and times world.update_grass() every frame (script time, microseconds), then checks the ring caught up.
+func _grass_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build(a[1] if a.size() > 1 else "desert")
+	var pl = world.plants
+	var p0 := Vector3(-300, 0, -300)
+	world.update_grass(p0, 99)
+	for spd in [6.0, 22.0]:
+		var ts: Array = []
+		var p := p0
+		var worst_lag := 0.0   # how far the shown ring trails the viewpoint, as a share of its radius (worst set)
+		for f in 900:
+			p += Vector3(0.8, 0, 0.6) * spd / 60.0
+			var t0 := Time.get_ticks_usec()
+			world.update_grass(p)
+			ts.append(Time.get_ticks_usec() - t0)
+			for ns in pl.near_sets:
+				if ns.has("fc"): worst_lag = maxf(worst_lag, Vector2(p.x - ns.fc.x, p.z - ns.fc.z).length() / float(ns.s.radius))
+		for f in 120: world.update_grass(p)   # let the last refills land
+		var lag := 0
+		for ns in pl.near_sets: if ns.get("job") != null: lag += 1
+		var inst := 0
+		for ns in pl.near_sets: inst += (ns.mm as MultiMesh).instance_count
+		ts.sort()
+		var over := 0
+		for t in ts: if t > 4000: over += 1
+		print("grass %.0f m/s: frame us median=%d p95=%d p99=%d max=%d  frames over 4 ms=%d of %d  near instances=%d unfinished=%d ring lag %.0f%%" % [spd, ts[ts.size() / 2], ts[int(ts.size() * 0.95)], ts[int(ts.size() * 0.99)], ts[-1], over, ts.size(), inst, lag, worst_lag * 100])
+		p0 = p
+	print("GRASS DONE")
+	get_tree().quit()
