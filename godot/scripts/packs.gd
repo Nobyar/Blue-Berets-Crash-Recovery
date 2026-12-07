@@ -26,7 +26,9 @@ static func ensure(id: String, host: Node, progress: Callable = Callable()) -> b
 
 static func _fetch(id: String, host: Node, progress: Callable) -> bool:
 	var base: String = str(JavaScriptBridge.eval("location.href.split('?')[0].split('#')[0].replace(/[^\\/]*$/, '')", true))
-	var path := "user://map_%s.pck" % id
+	# kept in plain memory (/tmp, MEMFS) first: user:// is backed by IndexedDB on the web, which phones (Safari in
+	# particular, and private tabs) can refuse or cap; user:// is the fallback
+	var paths := ["/tmp/map_%s.pck" % id, "user://map_%s.pck" % id]
 	for attempt in 3:
 		var req := HTTPRequest.new()
 		req.timeout = 0.0   # no overall limit (slow links and slow frames); a stall of 60 s without new bytes cancels instead
@@ -51,11 +53,13 @@ static func _fetch(id: String, host: Node, progress: Callable) -> bool:
 		var got: int = (done[3] as PackedByteArray).size()
 		var mounted := false
 		if done[1] == HTTPRequest.RESULT_SUCCESS and done[2] == 200 and got > 0:
-			# written to user:// (memory-backed on the web) and mounted from there
-			var f := FileAccess.open(path, FileAccess.WRITE)
-			if f:
+			for path in paths:
+				var f := FileAccess.open(path, FileAccess.WRITE)
+				if f == null: push_warning("map pack %s: cannot write %s (%s)" % [id, path, error_string(FileAccess.get_open_error())]); continue
 				f.store_buffer(done[3]); f.close()
-				mounted = ProjectSettings.load_resource_pack(path, true)
+				mounted = ProjectSettings.load_resource_pack(path, true) and have(id)
+				print("map pack %s: mounted from %s = %s" % [id, path, mounted])
+				if mounted: break
 		print("map pack %s: %d bytes, mounted=%s, have=%s" % [id, got, mounted, have(id)])
 		if mounted:
 			if progress.is_valid(): progress.call(id, 1.0)
