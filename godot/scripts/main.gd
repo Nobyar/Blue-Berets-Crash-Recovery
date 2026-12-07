@@ -58,8 +58,8 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
+	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	_build_menu()
-	_load_world(map_sel)
 
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
@@ -121,6 +121,7 @@ func _load_world(id: String) -> void:
 func _start_game() -> void:
 	await _ensure_map(map_sel)
 	G.phase = "loading"
+	if room: room.queue_free(); room = null
 	if world: world.queue_free(); await get_tree().process_frame
 	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.amb = null
 	world = load("res://scripts/world.gd").new()
@@ -157,6 +158,8 @@ func _mark_sel() -> void:
 	var ids: Array = Core.MAPS.keys(); var sps: Array = Core.SPECIES.keys()
 	for i in map_btns.size(): _neon(map_btns[i], ids[i] == map_sel)
 	for i in sp_btns.size(): _neon(sp_btns[i], sps[i] == sp_sel)
+	var gp := ["low", "medium", "high", "ultra"]
+	for i in gfx_btns.size(): _neon(gfx_btns[i], gp[i] == G.settings.get("preset", "high"))
 
 func _neon(b: Button, on: bool) -> void:
 	if on:
@@ -168,62 +171,116 @@ func _neon(b: Button, on: bool) -> void:
 		for st in ["normal", "hover", "pressed", "focus"]: b.remove_theme_stylebox_override(st)
 		b.remove_theme_color_override("font_color")
 
+var room: MenuRoom
+var tasked: Label
+var site_lbls: Array = []
+var gfx_btns: Array = []
+const AMBER := Color(1.0, 0.72, 0.2)
+const DIM := Color(0.6, 0.66, 0.64)
+
+func _lab(parent: Node, text: String, sz: int, col: Color = Color(0.86, 0.9, 0.88)) -> Label:
+	var l := Label.new(); l.text = text; l.add_theme_font_size_override("font_size", sz); l.add_theme_color_override("font_color", col)
+	parent.add_child(l); return l
+
+func _col(parent: Node, w: float) -> VBoxContainer:
+	var v := VBoxContainer.new(); v.custom_minimum_size = Vector2(w, 0); v.add_theme_constant_override("separation", 6)
+	parent.add_child(v); return v
+
+## The main menu as the browser game's (07_ui.js + 065_menu3d.js): the command center behind, the title across the top,
+## and the bottom console: site card, hotspot and contact pickers, graphics preset, and DEPLOY / service record / controls.
+## Sites can also be picked on the main screen's globe. On a narrow screen (a phone) the console's columns wrap.
 func _build_menu() -> void:
 	G.phase = "menu"
+	if room == null:
+		room = MenuRoom.new(); add_child(room)
+		room.globe.goto(map_sel); room.globe.user = 4.0
 	menu = Control.new()
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(menu)
-	var shade := ColorRect.new()
-	shade.color = Color(0, 0, 0, 0.35)
-	shade.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	shade.custom_minimum_size = Vector2(460, 0)
-	shade.size = Vector2(460, 2000)
-	menu.add_child(shade)
-	var v := VBoxContainer.new()
-	v.position = Vector2(40, 40)
-	v.custom_minimum_size = Vector2(380, 0)
-	v.add_theme_constant_override("separation", 8)
-	menu.add_child(v)
-	var t := Label.new(); t.text = "BLUE BERETS"; t.add_theme_font_size_override("font_size", 44); t.add_theme_color_override("font_color", Color(0.85, 0.92, 1.0)); v.add_child(t)
-	var t2 := Label.new(); t2.text = "CRASH RECOVERY"; t2.add_theme_font_size_override("font_size", 20); t2.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6)); v.add_child(t2)
-	var sp := Control.new(); sp.custom_minimum_size = Vector2(0, 16); v.add_child(sp)
-	var l1 := Label.new(); l1.text = "SITE"; l1.add_theme_color_override("font_color", Color(0.6, 0.65, 0.7)); v.add_child(l1)
-	var info := Label.new()
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.custom_minimum_size = Vector2(380, 60)
-	info.add_theme_font_size_override("font_size", 13)
+	var top := HBoxContainer.new(); top.position = Vector2(22, 12); top.add_theme_constant_override("separation", 12); menu.add_child(top)
+	_lab(top, "BLUE BERETS", 34, Color(0.93, 0.9, 0.84))
+	var sub := _lab(top, "CRASH RECOVERY", 20, Color(0.75, 0.78, 0.76)); sub.size_flags_vertical = Control.SIZE_SHRINK_END
+	var sign := _lab(menu, "", 13, Color(0.27, 0.96, 0.6, 0.8))
+	sign.set_anchors_preset(Control.PRESET_TOP_RIGHT); sign.position = Vector2(-330, 20); sign.custom_minimum_size = Vector2(310, 0)
+	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var u = Profile.user()
+	sign.text = ("SIGNED IN · " + String(u.name).to_upper()) if u != null else "NOT SIGNED IN · ROUNDS SAVE AS GUEST"
+	# bottom console
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.03, 0.05, 0.06, 0.92); sb.border_color = Color(0.27, 0.96, 0.6, 0.35)
+	sb.border_width_top = 2; sb.set_content_margin_all(16)
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.set_anchors_preset(Control.PRESET_BOTTOM_WIDE); pc.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	menu.add_child(pc)
+	var flow := HFlowContainer.new(); flow.add_theme_constant_override("h_separation", 28); flow.add_theme_constant_override("v_separation", 12)
+	pc.add_child(flow)
+	tasked = _lab(menu, "", 13, Color(1.0, 0.8, 0.45, 0.85))
+	tasked.set_anchors_preset(Control.PRESET_CENTER_BOTTOM); tasked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tasked.custom_minimum_size = Vector2(600, 0); tasked.position = Vector2(-300, -260)
+	pc.resized.connect(func(): tasked.position = Vector2(-300, -pc.size.y - 34))
+	# site card
+	var c1 := _col(flow, 360)
+	site_lbls = [_lab(c1, "", 13, AMBER), _lab(c1, "", 28, Color(0.95, 0.93, 0.88)), _lab(c1, "", 13, DIM), _lab(c1, "", 14)]
+	site_lbls[3].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; site_lbls[3].custom_minimum_size = Vector2(360, 0)
+	# hotspot + contact
+	var c2 := _col(flow, 300)
+	_lab(c2, "HOTSPOT", 12, DIM)
+	var hf := HFlowContainer.new(); c2.add_child(hf)
+	map_btns.clear(); sp_btns.clear()
 	for id in Core.MAPS:
 		var mid: String = id
-		map_btns.append(null)
-		map_btns[-1] = _btn(v, Core.MAPS[id].name, func():
-			map_sel = mid
-			_mark_sel()
-			info.text = "%s · %s\n%s" % [Core.MAPS[mid].site, Core.MAPS[mid].cond, Core.MAPS[mid].blurb]
-			_load_world(mid))
-	info.text = "%s · %s\n%s" % [Core.MAPS[map_sel].site, Core.MAPS[map_sel].cond, Core.MAPS[map_sel].blurb]
-	v.add_child(info)
-	var l2 := Label.new(); l2.text = "CONTACT"; l2.add_theme_color_override("font_color", Color(0.6, 0.65, 0.7)); v.add_child(l2)
-	var h := HBoxContainer.new(); v.add_child(h)
-	var sl := Label.new(); sl.add_theme_font_size_override("font_size", 13)
+		map_btns.append(_btn(hf, {"desert": "US DESERT", "antarctic": "ANTARCTICA", "jungle": "AMAZON", "tundra": "SIBERIA"}.get(mid, mid.to_upper()), _pick_site.bind(mid)))
+	_lab(c2, "CONTACT TYPE", 12, DIM)
+	var sf := HFlowContainer.new(); c2.add_child(sf)
 	for id in Core.SPECIES:
 		var sid: String = id
-		var b := _btn(h, Core.SPECIES[id].name, func(): sp_sel = sid; sl.text = "Expect: " + Core.SPECIES[sid].craft; _mark_sel())
-		sp_btns.append(b)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sl.text = "Expect: " + Core.SPECIES[sp_sel].craft
-	v.add_child(sl)
-	var sp2 := Control.new(); sp2.custom_minimum_size = Vector2(0, 12); v.add_child(sp2)
-	var go := _btn(v, "DEPLOY", _brief_start)
-	go.custom_minimum_size = Vector2(0, 50)
-	go.add_theme_font_size_override("font_size", 20)
-	rec_btn = _btn(v, "", _record_open)
+		sp_btns.append(_btn(sf, String(Core.SPECIES[id].name) + "S", func(): sp_sel = sid; _mark_sel(); _site_card()))
+	# graphics preset
+	var c3 := _col(flow, 230)
+	_lab(c3, "GRAPHICS", 12, DIM)
+	var gf := HFlowContainer.new(); c3.add_child(gf)
+	gfx_btns.clear()
+	for pr in ["low", "medium", "high", "ultra"]:
+		var pp: String = pr
+		gfx_btns.append(_btn(gf, pp.to_upper(), func(): G.settings.preset = pp; Settings.apply(true); Settings.save(); _mark_sel()))
+	var expect := _lab(c3, "", 12, DIM); expect.name = "expect"
+	# actions
+	var c4 := _col(flow, 200)
+	var go := _btn(c4, "DEPLOY", _brief_start)
+	go.custom_minimum_size = Vector2(200, 60); go.add_theme_font_size_override("font_size", 24)
+	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
+	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
+	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
+	rec_btn = _btn(c4, "", _record_open)
+	_btn(c4, "README · CONTROLS", _help_open)
 	_mark_sel()
 	_record_badge()
-	var help := Label.new()
-	help.add_theme_font_size_override("font_size", 12)
-	help.add_theme_color_override("font_color", Color(0.7, 0.72, 0.75))
-	help.text = "WASD move · Shift sprint · Space jump · C/Z crouch/prone · Q/E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang\nF interact / drive · X psionic assets · N/L night vision/light · Esc pause"
-	v.add_child(help)
+	_site_card()
+
+func _pick_site(id: String) -> void:
+	map_sel = id
+	_mark_sel(); _site_card()
+	if room: room.globe.goto(id)
+
+func _site_card() -> void:
+	var m: Dictionary = Core.MAPS[map_sel]
+	site_lbls[0].text = "%s · %.1f°%s %.1f°%s" % [String(m.site).to_upper(), absf(m.lat), "S" if m.lat < 0 else "N", absf(m.lon), "W" if m.lon < 0 else "E"]
+	site_lbls[1].text = String(m.name).to_upper()
+	site_lbls[2].text = m.cond
+	site_lbls[3].text = m.blurb
+	tasked.text = "TASKED: %s — CLICK A SITE ON THE MAIN SCREEN" % String(m.site).to_upper()
+	var ex := menu.find_child("expect", true, false) as Label
+	if ex: ex.text = "EXPECT: " + String(Core.SPECIES[sp_sel].craft).to_upper()
+
+var help_box: Control
+func _help_open() -> void:
+	if help_box: help_box.queue_free(); help_box = null; return
+	help_box = PanelContainer.new(); help_box.position = Vector2(60, 70); menu.add_child(help_box)
+	var l := Label.new(); l.add_theme_font_size_override("font_size", 14)
+	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController: left stick move · right stick look · RT fire · LT aim · A jump · X reload · Y interact\nLB+RB pulse array · D-pad weapons · Start pause (rebind everything in Pause > Controls)\n\nTouch (phones, tablets): left half moves, right half looks, buttons on the right\n\n(click again to close)"
+	help_box.add_child(l)
+	help_box.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: _help_open())
 
 # ---------------------------------------------------------------- service record (Profile)
 var rec_btn: Button
@@ -313,6 +370,9 @@ func _process(dt: float) -> void:
 		brief_label.text = line.substr(0, int(brief_t * 38.0))
 		if brief_t > brief_dur: _brief_next()
 		return
+	if G.phase == "menu" and room and not playing:
+		room.tick(dt)
+		return
 	if G.phase == "menu" and menu_cam and world:
 		menu_t += dt
 		var fob = world.get_meta("menu_fob")
@@ -340,6 +400,10 @@ func _process(dt: float) -> void:
 	if G.amb: G.amb.tick(dt)
 
 func _unhandled_input(e: InputEvent) -> void:
+	if G.phase == "menu" and room and not playing and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		var hit := room.pick_at(e.position)
+		if hit != "": _pick_site(hit)
+		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if brief and (e.physical_keycode == KEY_ENTER or e.physical_keycode == KEY_ESCAPE or e.physical_keycode == KEY_SPACE):
 			_brief_end(); return
@@ -396,6 +460,33 @@ func _pad_menu() -> void:
 		var j := (sps.find(sp_sel) + (1 if h.has(JOY_BUTTON_DPAD_DOWN) else sps.size() - 1)) % sps.size()
 		sp_btns[j].emit_signal("pressed")
 	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _brief_start()
+
+## Main menu: --menu <outdir>. The command center with the live globe, a site picked on the console and one on the
+## screen. Prints MENU PASS / FAIL.
+func _menu_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/menu"
+	DirAccess.make_dir_recursive_absolute(out)
+	_build_menu()
+	var fails: Array = []
+	for i in 90: await get_tree().process_frame
+	await _save(out + "/menu_desert.png")
+	map_btns[1].emit_signal("pressed")
+	for i in 150: await get_tree().process_frame
+	await _save(out + "/menu_antarctic.png")
+	print("globe at %.1f, %.1f zoom %.2f (antarctic %.1f, %.1f)" % [room.globe.cam_c.lon, room.globe.cam_c.lat, room.globe.cam_c.zoom, Core.MAPS.antarctic.lon, Core.MAPS.antarctic.lat])
+	if absf(room.globe.cam_c.lat - Core.MAPS.antarctic.lat) > 15: fails.append("globe did not fly to the picked site")
+	# a click on the main screen where the jungle marker is
+	room.globe.goto("jungle")
+	for i in 150: await get_tree().process_frame
+	var pr: Array = room.globe.proj(Core.MAPS.jungle.lon, Core.MAPS.jungle.lat)
+	var uv: Vector2 = pr[0] / Vector2(Globe.W, Globe.H)
+	var wp: Vector3 = room.screen.global_transform * Vector3((uv.x - 0.5) * 15.0, (0.5 - uv.y) * 7.5, 0)
+	map_sel = "desert"
+	var hit := room.pick_at(room.cam.unproject_position(wp))
+	print("screen click on the jungle marker -> '%s'" % hit)
+	if hit != "jungle": fails.append("screen pick")
+	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
 
 ## Night drive: --headlights <map> <outdir>. Puts the player in the 4x4 at midnight, drives off, and saves the chase
 ## view and a bonnet view, with the mean brightness of the road ahead (lower middle of the frame, 0-255).
