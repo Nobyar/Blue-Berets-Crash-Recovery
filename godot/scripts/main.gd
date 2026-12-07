@@ -76,9 +76,26 @@ func _pack_progress(id: String, f: float) -> void:
 	load_lbl.text = "Loading %s … %d%%" % [Core.MAPS[id].name, roundi(f * 100)]
 	load_lbl.visible = f < 1.0
 
+## Waits for map `id`'s content pack. If the download fails, says so and waits for a tap or key to try again, rather
+## than building the map without its FOB and bunker (on a phone that started the sortie on bare sand).
+var retry_wait := false
 func _ensure_map(id: String) -> void:
-	await Packs.ensure(id, self, _pack_progress)
+	while not await Packs.ensure(id, self, _pack_progress):
+		_pack_progress(id, 0.0)
+		load_lbl.text = "Couldn't download the %s map. Check the connection, then tap or press any key to try again." % Core.MAPS[id].name
+		load_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		load_lbl.visible = true
+		retry_wait = true
+		while retry_wait: await get_tree().process_frame
 	if load_lbl: load_lbl.visible = false
+
+func _input(e: InputEvent) -> void:
+	var tap: bool = (e is InputEventScreenTouch and e.pressed) or (e is InputEventMouseButton and e.pressed) or (e is InputEventKey and e.pressed and not e.echo)
+	if not tap: return
+	if retry_wait: retry_wait = false; get_viewport().set_input_as_handled(); return
+	# a phone has no Enter key: a tap skips the briefing (after its first half second, so the DEPLOY tap doesn't)
+	if brief and not (e is InputEventKey) and (brief_i > 0 or brief_t > 0.5):
+		get_viewport().set_input_as_handled(); _brief_end()
 
 func _load_world(id: String) -> void:
 	await _ensure_map(id)
@@ -259,7 +276,7 @@ func _brief_start() -> void:
 	brief_label.add_theme_font_size_override("font_size", 22)
 	brief_label.add_theme_color_override("font_color", Color(0.93, 0.9, 0.84))
 	brief.add_child(brief_label)
-	var skip := Label.new(); skip.text = "Enter: skip briefing"; skip.position = Vector2(24, 20)
+	var skip := Label.new(); skip.text = "Tap or press Enter to skip the briefing"; skip.position = Vector2(24, 20)
 	skip.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5)); brief.add_child(skip)
 	brief_i = -1
 	_brief_next()
