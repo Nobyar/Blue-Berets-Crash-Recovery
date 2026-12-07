@@ -822,6 +822,7 @@ func _soak(a: Array) -> void:
 	var steps := int(mins * 60 * 30)
 	var next_act := 0; var next_tp := 0
 	var was_dead := false
+	var seen := {}
 	for i in steps:
 		if i >= next_act:
 			next_act = i + rng.randi_range(8, 45)
@@ -857,6 +858,7 @@ func _soak(a: Array) -> void:
 		var t0 := Time.get_ticks_usec()
 		_tick1(1.0 / 30.0)
 		var us := Time.get_ticks_usec() - t0
+		seen[G.phase] = true   # every phase reached, however short (recover can pass between two samples)
 		if i % 10 == 0: await get_tree().process_frame
 		worst.append(us); if worst.size() > 9000: worst = worst.slice(-9000)
 		if P.dead and not was_dead: deaths += 1
@@ -875,8 +877,7 @@ func _soak(a: Array) -> void:
 	var grow_nodes: int = h[-1].nodes - h[0].nodes
 	var grow_orph: int = h[-1].orph - h[0].orph
 	var ok: bool = grow_nodes < 200 and grow_orph < 50 and h[-1].fx < 400 and h[-1].log < 5000
-	var phases := {}
-	for sm in samples: phases[sm.phase] = true
+	var phases := seen
 	ok = ok and phases.has("secure") and phases.has("recover")
 	print("soak growth (2nd half): nodes %+d orphans %+d fx %d phases %s deaths %d" % [grow_nodes, grow_orph, h[-1].fx, phases.keys(), deaths])
 	print("SOAK ", "PASS" if ok else "FAIL")

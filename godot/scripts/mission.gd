@@ -500,6 +500,7 @@ func _seg_near(a: Vector3, b: Vector3, p: Vector3, r: float) -> bool:
 
 func _hurt_human(h: Variant, dmg: float) -> void:
 	if h == null: return
+	if G.phase == "done": return   # wheels up: the debrief is on screen and the sortie is already recorded
 	if h == player: player.hurt(dmg, "alien"); return
 	var c: Char = h
 	c.hp -= dmg
@@ -883,6 +884,10 @@ func combat_rule_test() -> Array:
 	var passed := 0
 	var total := 0
 	var notes := []
+	# put everything back afterwards: F1 runs this in the middle of a real sortie
+	var keep := {"wreck": G.wreck, "crashed": craft.crashed, "pos": player.pos, "yaw": player.yaw, "hp": player.hp, "t": G.t}
+	var team_pos := {}
+	for tm_ in G.team: team_pos[tm_] = tm_.pos
 	# out in the open by the FOB (the sortie starts down in the bunker, where nothing outside can reach the player)
 	var F: Vector3 = Core.LM.fob
 	player.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.0)
@@ -901,7 +906,7 @@ func combat_rule_test() -> Array:
 			var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "stare"}[sp]
 			a.setup(sp, player.pos + Core.fwd_of(player.yaw) * 1.2, {"beh": beh, "hostile": true, "hidden": false, "inside": false, "life": 99.0})
 			G.aliens.append(a)
-			if not G.wreck.has("pos"): G.wreck = {"pos": player.pos + Vector3(500, 0, 0), "R": 1.0}
+			if not G.wreck.has("pos"): G.wreck = {"pos": player.pos + Vector3(500, 0, 0), "R": 1.0, "species": sp}
 			for k in 240:
 				a.fire_cd = minf(a.fire_cd, 0.0)
 				_alien_ai(a, 1.0 / 30.0)
@@ -921,6 +926,10 @@ func combat_rule_test() -> Array:
 			bolts.clear()
 			G.aliens.erase(a)
 			a.queue_free()
-	craft.crashed = false
-	player.hp = 100.0
+	craft.crashed = keep.crashed
+	G.wreck = keep.wreck
+	G.t = keep.t
+	player.spawn_at(keep.pos, keep.yaw)
+	player.hp = keep.hp
+	for tm_ in team_pos: tm_.pos = team_pos[tm_]
 	return [passed, total, notes]
