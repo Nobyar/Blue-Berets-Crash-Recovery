@@ -21,13 +21,15 @@ function wav(chs) {
 }
 
 export default async function (p, errs) {
-  const res = await p.evaluate(async (SR) => {
+  const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+  const res = await p.evaluate(async ([SR, ONLY]) => {
+    ONLY = ONLY ? new RegExp(ONLY) : null;
     if (!AU.ctx) initAudio();
     const out = {}, f32 = s => new Float32Array(Math.max(1, s * SR | 0));
     const b64 = d => { const q = new Int16Array(d.length); for (let i = 0; i < d.length; i++) q[i] = Math.max(-32767, Math.min(32767, Math.round(d[i] * 32767))); const b = new Uint8Array(q.buffer); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
-    const put = (key, takes) => { takes = takes.map(t => Array.isArray(t) ? t : [t]); let pk = 0; for (const t of takes) for (const ch of t) for (const x of ch) pk = Math.max(pk, Math.abs(x)); const k = pk > 0 ? pk / 0.9 : 1;
+    const put = (key, takes) => { if (ONLY && !ONLY.test(key)) return; takes = takes.map(t => Array.isArray(t) ? t : [t]); let pk = 0; for (const t of takes) for (const ch of t) for (const x of ch) pk = Math.max(pk, Math.abs(x)); const k = pk > 0 ? pk / 0.9 : 1;
       out[key] = { k, len: takes[0][0].length / SR, takes: takes.map(t => t.map(ch => b64(ch.map(x => x / k)))) }; };
-    const fill = (key, n, sec, fn) => put(key, Array.from({ length: n }, (_, i) => { const d = f32(sec); fn(d, SR, i); return d; }));
+    const fill = (key, n, sec, fn) => (ONLY && !ONLY.test(key)) || put(key, Array.from({ length: n }, (_, i) => { const d = f32(sec); fn(d, SR, i); return d; }));
     // offline render of live Web Audio calls (gain nodes, filters, noise buffers) with the game's own functions
     async function offline(sec, fn) {
       const keep = { ctx: AU.ctx, out: AU.out, amb: AU.amb, master: AU.master, sfx: AU.sfx }, oc = new OfflineAudioContext(1, sec * SR | 0, SR), mute = G.mute;
@@ -35,17 +37,37 @@ export default async function (p, errs) {
       try { fn(); } finally { Object.assign(AU, keep); G.mute = mute; }
       return (await oc.startRendering()).getChannelData(0).slice();
     }
-    async function offTakes(key, n, sec, fn) { const t = []; for (let i = 0; i < n; i++) t.push(await offline(sec, () => fn(i))); put(key, t); }
+    async function offTakes(key, n, sec, fn) { if (ONLY && !ONLY.test(key)) return; const t = []; for (let i = 0; i < n; i++) t.push(await offline(sec, () => fn(i))); put(key, t); }
     // a seamless loop: render sec + x seconds and fade the tail into the head
     async function bedLoop(key, sec, chain, buf) {
+      if (ONLY && !ONLY.test(key)) return;
       const x = 0.6, d = await offline(sec + x, () => { const c = AU.ctx, s = c.createBufferSource(); s.buffer = buf; s.loop = true; let n = s;
         for (const [type, f, q] of chain) { const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; n.connect(fl); n = fl; } n.connect(AU.out); s.start(0, Math.random() * buf.duration); });
       const L = sec * SR | 0, X = x * SR | 0, o = new Float32Array(L);
       for (let i = 0; i < L; i++) o[i] = i < X ? d[i] * (i / X) + d[i + L] * (1 - i / X) : d[i];
       put(key, [o]);
     }
-    for (const s of ['gravel', 'soil', 'hardpan', 'rock', 'snow', 'ice', 'mud', 'litter', 'hard']) fill('step_' + s, STEP.takes, 0.45, (d, sr) => stepFill(s, d, sr));
-    fill('kit', 6, 0.2, (d, sr) => kitFill(d, sr));
+    // Footsteps as heavy boots (Raybon, Dec 7: the steps read as a high-pitched tone). The weight of the step is a low
+    // heel thump (BOOT.heel Hz) with a duller knock above it and a sole slap of low-passed noise, then the toe rolling
+    // down; the game's own surface texture (stepFill) rides on top, low-passed at BOOT.tex Hz and at BOOT.texA of its
+    // level, so gravel still crunches and snow still squeaks but nothing rings. The hard floor (bunker) has no tonal
+    // rings at all: a concrete knock and a scuff.
+    const BOOT = { heel: [58, 74], knock: [150, 210], slap: 650, tex: 3500, texA: 2.2, toeA: 0.45 };
+    const lp2 = (f) => { const a = rbBiquad('lp', f, 0.6, SR), b = rbBiquad('lp', f, 0.6, SR); return x => b(a(x)); };
+    function bootFill(surface, d, sr) {
+      const t = new Float32Array(d.length);
+      if (surface !== 'hard') { stepFill(surface, t, sr); const f = lp2(BOOT.tex); for (let i = 0; i < t.length; i++) d[i] += f(t[i]) * BOOT.texA; }
+      const soft = { snow: 0.8, mud: 0.85, litter: 0.9, soil: 0.95 }[surface] || 1, toe = rand(0.085, 0.12), h = rand(...BOOT.heel) * (surface === 'hard' || surface === 'rock' ? 1.15 : 1);
+      const thump = (at, f, a) => { rbTone(d, sr, at, 0.11 * soft + 0.02, f * 1.25, f * 0.8, a, 0.002); rbTone(d, sr, at, 0.05, rand(...BOOT.knock), rand(...BOOT.knock) * 0.8, a * 0.6, 0.001); rbGrain(d, sr, at, 0.03 * soft, BOOT.slap, 0.7, a * 0.85, 'lp'); };
+      thump(0, h, 1); thump(toe, h * 1.1, BOOT.toeA);
+      if (surface === 'hard') { rbGrain(d, sr, 0.001, 0.006, rand(900, 1300), 1, 0.25); rbGrain(d, sr, toe + 0.01, 0.05, 1100, 0.7, 0.05); }
+      rbNorm(d, 0.9);
+    }
+    // kit: webbing and pouches shifting, a dull clack of a magazine; no bright metal tings
+    function kitBoot(d, sr) { const n = 1 + (Math.random() * 3 | 0); for (let k = 0; k < n; k++) { const at = rand(0.005, 0.07); rbGrain(d, sr, at, 0.004, rand(700, 1300), 2.5, rand(0.3, 0.6)); rbTone(d, sr, at, 0.03, rand(240, 340), rand(200, 280), rand(0.15, 0.3), 0.001); }
+      rbGrain(d, sr, 0, 0.06, 900, 0.7, 0.25, 'lp'); rbNorm(d, 0.8); }
+    for (const s of ['gravel', 'soil', 'hardpan', 'rock', 'snow', 'ice', 'mud', 'litter', 'hard']) fill('step_' + s, STEP.takes, 0.45, (d, sr) => bootFill(s, d, sr));
+    fill('kit', 6, 0.2, (d, sr) => kitBoot(d, sr));
     for (const k of Object.keys(NATFILL)) fill('nat_' + k, 3, NATLEN[k], (d, sr) => NATFILL[k](d, sr));
     for (const k of Object.keys(CAMPFILL)) fill('camp_' + k, 3, CAMPLEN[k], (d, sr) => CAMPFILL[k](d, sr));
     for (const r of SLED_LOOPS) put('sled' + r, [sledEngineLoop(r).getChannelData(0)]);
@@ -70,10 +92,10 @@ export default async function (p, errs) {
     await bedLoop('whistle2', 8, [['bandpass', 1300, 14]], AU.noise);
     await bedLoop('leaf', 8, [['highpass', 2600, 0.5], ['lowpass', 9000, 0.5]], AU.noise);
     return out;
-  }, SR);
+  }, [SR, ONLY && ONLY.source]);
   fs.mkdirSync(OUT, { recursive: true });
-  for (const f of fs.readdirSync(OUT)) if (/\.(ogg|wav)$/.test(f)) fs.unlinkSync(path.join(OUT, f));
-  const meta = {}, tmp = fs.mkdtempSync('/tmp/bakeaudio-');
+  for (const f of fs.readdirSync(OUT)) if (/\.(ogg|wav)$/.test(f) && (!ONLY || Object.keys(res).some(k => f.startsWith(k + '_')))) fs.unlinkSync(path.join(OUT, f));
+  const metaPath = path.join(OUT, '..', 'amb.json'), meta = ONLY && fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {}, tmp = fs.mkdtempSync('/tmp/bakeaudio-');
   for (const [key, { k, len, takes }] of Object.entries(res)) {
     takes.forEach((t, i) => {
       const w = path.join(tmp, `${key}_${i}.wav`), o = path.join(OUT, `${key}_${i}.ogg`);
@@ -82,6 +104,6 @@ export default async function (p, errs) {
     });
     meta[key] = { n: takes.length, k: Math.round(k * 1e4) / 1e4, len: Math.round(len * 1000) / 1000 };
   }
-  fs.writeFileSync(path.join(OUT, '..', 'amb.json'), JSON.stringify(meta, null, 1));
+  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 1));
   console.log('baked', Object.keys(meta).length, 'clips:', Object.entries(meta).map(([k, v]) => `${k}x${v.n}`).join(' '));
 }
