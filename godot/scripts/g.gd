@@ -23,6 +23,7 @@ var root3d: Node3D
 var aliens: Array = []
 var team: Array = []
 var vehicles: Array = []
+var amb: Ambience          # world sound: wind, wildlife, camp, footsteps, DEW hum, snowmobile
 var phase := "menu"
 var t := 0.0
 var species := "grey"

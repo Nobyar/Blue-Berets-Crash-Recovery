@@ -56,6 +56,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
+	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -83,7 +84,7 @@ func _load_world(id: String) -> void:
 	await _ensure_map(id)
 	if id != map_sel and G.phase == "menu" and world: return   # another site was picked while this one downloaded
 	if world: world.queue_free(); await get_tree().process_frame
-	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.craft = null; G.player = null; G.mission = null
+	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.craft = null; G.player = null; G.mission = null; G.amb = null
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
 	G.world = world
@@ -103,7 +104,7 @@ func _start_game() -> void:
 	await _ensure_map(map_sel)
 	G.phase = "loading"
 	if world: world.queue_free(); await get_tree().process_frame
-	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}
+	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.amb = null
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
 	G.world = world
@@ -111,6 +112,8 @@ func _start_game() -> void:
 	world.build(map_sel)
 	var m = load("res://scripts/mission.gd").new()
 	add_child(m)
+	G.amb = Ambience.new()
+	world.add_child(G.amb)
 	m.start(world, sp_sel)
 	hud = load("res://scripts/hud.gd").new()
 	layer.add_child(hud)
@@ -316,6 +319,7 @@ func _process(dt: float) -> void:
 	else:
 		G.player.tick(dt)
 	G.mission.tick(dt)
+	if G.amb: G.amb.tick(dt)
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -374,6 +378,61 @@ func _pad_menu() -> void:
 		var j := (sps.find(sp_sel) + (1 if h.has(JOY_BUTTON_DPAD_DOWN) else sps.size() - 1)) % sps.size()
 		sp_btns[j].emit_signal("pressed")
 	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _brief_start()
+
+## World sound in a live sortie: --sound <map>. Walks (footsteps per surface + kit), sits at the FOB for three minutes
+## of game time (gusts, the map's ambience events and wildlife, camp kit and chatter), fires the DEW, and on the Antarctic
+## rides a snowmobile. Prints what played and SOUND PASS / FAIL.
+func _sound_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var A: Ambience = G.amb
+	var fails: Array = []
+	await _step(10)
+	P.held[KEY_W] = true
+	await _step(int(8 * 30))
+	P.held[KEY_W] = false
+	var steps := 0
+	for k in A.played: if k.begins_with("step_"): steps += A.played[k]
+	print("walk: %d footsteps %s, kit %d" % [steps, str(A.played.keys().filter(func(k): return k.begins_with("step_"))), A.played.get("kit", 0)])
+	if steps < 8: fails.append("too few footsteps (%d)" % steps)
+	if A.played.get("kit", 0) == 0: fails.append("no kit rattle")
+	# three minutes at the FOB among the team
+	var F: Vector3 = Core.LM.fob
+	var gmax := 0.0
+	for i in int(180 * 30 / 5):
+		await _step(5)
+		gmax = maxf(gmax, A.gust.v)
+	print("gust peak %.2f" % gmax)
+	if gmax <= 0.05: fails.append("no wind gust in 3 min")
+	var amb := 0
+	for k in A.played: if not k.begins_with("step_") and k != "kit": amb += A.played[k]
+	print("played: ", A.played)
+	print("camp: talk %d, kit %d, vehicles %d, camp dist %.0f m" % [A.played.get("talk", 0), A.played.keys().filter(func(k): return k.begins_with("kit_")).size(), A.played.get("veh", 0), Vector2(P.pos.x - F.x, P.pos.z - F.z).length()])
+	if amb < 4: fails.append("too few ambience events (%d)" % amb)
+	# DEW hum
+	P.beam_on = true
+	A.tick(0.3)
+	var dew_db: float = A.beds.dew[0].volume_db
+	P.beam_on = false
+	print("dew hum %.1f dB playing=%s" % [dew_db, A.beds.dew[0].playing])
+	if not A.beds.dew[0].playing or dew_db < -40: fails.append("DEW hum silent")
+	var sl_: Array = G.mission.parked.filter(func(v): return v.kind == "sled")
+	if sl_.size() > 0:
+		var sv = sl_[0]
+		P.spawn_at(sv.driver_door(), sv.yaw)
+		G.mission.interact()
+		P.held[KEY_W] = true
+		await _step(int(4 * 30))
+		P.held[KEY_W] = false
+		var loud := -80.0
+		for e in A.sled.eng: loud = maxf(loud, e[0].volume_db)
+		print("sled: rpm %.0f, engine %.1f dB, speed %.1f m/s" % [A.sled.rpm, loud, sv.speed])
+		if A.sled.rpm < 4000 or loud < -30: fails.append("snowmobile engine not heard")
+		if sv.engine.playing: fails.append("snowmobile still plays the truck engine")
+	print("SOUND %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
 
 ## Touch, rebinding, pause menu and settings in a live sortie: --controls <outdir>. Prints CONTROLS PASS / FAIL.
 func _touch(i: int, p: Vector2, down: bool) -> void:
@@ -514,6 +573,7 @@ func _tick1(dt: float) -> void:
 	G.t += sd
 	world.update_time(sd)
 	G.mission.tick(sd)
+	if G.amb: G.amb.tick(sd)
 
 func _step(n: int, dt: float = 1.0 / 30.0) -> void:
 	for i in n:
