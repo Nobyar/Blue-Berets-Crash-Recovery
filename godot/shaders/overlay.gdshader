@@ -6,7 +6,8 @@ uniform float nv = 0.0;
 uniform float scope = 0.0;
 uniform float time_s = 0.0;
 uniform float white = 0.0;   // flashbang whiteout
-uniform float dread = 0.0;   // horror director: ghosting, colour fringing, closing vignette
+uniform float dread = 0.0;
+uniform float ring = 0.0;    // concussion: the view swims soft and washes out   // horror director: ghosting, colour fringing, closing vignette
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time_s * 7.0) * 43758.5453); }
 void fragment() {
@@ -14,6 +15,17 @@ void fragment() {
 	vec2 c = (uv - 0.5) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
 	float r = length((uv - 0.5) * vec2(1.6, 1.0));
 	vec3 col = texture(screen, uv).rgb;
+	if (ring > 0.01) {
+		float br = 0.006 * ring;
+		vec3 acc = col;
+		for (int i = 0; i < 8; i++) {
+			float a = float(i) * 0.785 + time_s * 0.5;
+			acc += texture(screen, uv + vec2(cos(a), sin(a)) * br * vec2(SCREEN_PIXEL_SIZE.x / SCREEN_PIXEL_SIZE.y, 1.0)).rgb;
+		}
+		col = acc / 9.0;
+		col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))), 0.35 * ring);
+		col *= 1.0 - smoothstep(0.3, 1.1, r) * ring * 0.5;
+	}
 	if (dread > 0.01) {
 		vec2 dir = normalize(uv - 0.5 + 1e-5);
 		float ca = 0.0015 * dread * 2.5 * r * r * 4.0;
