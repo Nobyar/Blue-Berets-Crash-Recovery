@@ -277,7 +277,7 @@ func _prompt(p) -> String:
 	for v in m.trucks + m.parked:
 		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
 	if G.wreck.has("pos") and G.craft:
-		if not m.hatch_open and m.charge_t < 0 and p.pos.distance_to(G.craft.hatch_p) < 4.5: return "[F] place breaching charge"
+		if not m.hatch_open and m.charge_t < 0 and G.craft.near_hatch(p.pos): return "[F] place breaching charge"
 		if m.item and m.item.visible and p.pos.distance_to(m.item.global_position) < 3.0: return "[F] tag: " + str(m.item.get_meta("name"))
 		for a in G.aliens:
 			if not a.dead and not a.captured and not a.hidden and p.pos.distance_to(a.pos) < 2.5 and (a.beh == "plead" or a.beh == "playdead" or a.hp < a.hp_max * 0.35):

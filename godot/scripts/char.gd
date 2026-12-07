@@ -279,13 +279,9 @@ func collide() -> void:
 	if G.world == null: return
 	for c in G.world.colliders:
 		_push_box(c)
-	if G.wreck.size() > 0 and G.wreck.has("pos"):
-		var w: Vector3 = G.wreck.pos
-		var r: float = G.wreck.R * 0.85 + radius
-		var d := Vector2(pos.x - w.x, pos.z - w.z)
-		if d.length() < r and not inside:
-			var n := d.normalized() if d.length() > 0.01 else Vector2(1, 0)
-			pos.x = w.x + n.x * r; pos.z = w.z + n.y * r
+	if G.wreck.has("pos") and not inside:
+		var q := G.wreck_push(pos, radius)
+		pos.x = q.x; pos.z = q.z
 
 func _push_box(c: Dictionary) -> void:
 	if c.get("dead", false): return
