@@ -633,9 +633,11 @@ func interact() -> void:
 		# breaching charge on the marked hatch
 		if not hatch_open and charge_t < 0 and player.pos.distance_to(craft.hatch_p) < 4.5:
 			charge_t = 5.0
-			var pack := Mk.box(world, Vector3(0.34, 0.2, 0.1), Mk.mat(Color(0.29, 0.32, 0.22), 0.9), craft.hatch_p + craft.hatch_n * 0.1)
+			var pack := BreachCharge.new()
 			pack.name = "charge"
-			pack.look_at_from_position(pack.position, craft.hatch_p + craft.hatch_n * 2.0, Vector3.UP)
+			world.add_child(pack)
+			pack.mount(craft.hatch_p, craft.hatch_n)
+			pack.tick(charge_t)
 			fx.append({"kind": "charge", "node": pack, "t": 0.0})
 			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
 			later(2.6, func(): if charge_t > 0: G.radio("a1", "Fire in the hole!", {"pri": 3}))
@@ -873,7 +875,7 @@ func _fx(dt: float) -> void:
 			"flare":
 				f.light.light_energy = 2.4 + randf() * 1.2
 			"charge":
-				pass
+				(f.node as BreachCharge).tick(charge_t)
 			"done":
 				fx.remove_at(i)
 
