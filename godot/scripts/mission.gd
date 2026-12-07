@@ -145,6 +145,7 @@ func _build_team() -> void:
 
 # ---------------------------------------------------------------- per frame
 func tick(dt: float) -> void:
+	_blast_tick()
 	for i in range(timers.size() - 1, -1, -1):
 		if G.t >= timers[i][0]:
 			var f: Callable = timers[i][1]
@@ -286,11 +287,40 @@ func on_craft_disabled(c: Node3D) -> void:
 
 func on_craft_impact(c: Node3D, pw: float, first: bool) -> void:
 	explosion(c.pos, 1.0 + pw, first)
+	player.shake_at(c.pos, (9.0 if first else 2.5) * pw)
 	if first:
+		CrashImpact.spawn(world, c.pos, c.in_dir, c.R, pw, c.species)
+		_shellshock(c)
 		later(2.5, func():
 			var bd := digits3(Core.bearing_deg(c.pos.x - player.pos.x, c.pos.z - player.pos.z))
 			var rg := str(roundi(c.pos.distance_to(player.pos) / 50.0) * 50)
 			G.radio("viewer", "Impact. Bearing %s, range %s meters." % ["-".join(spell(bd)), rg], {"vo": ["Impact. Bearing"] + spell(bd) + ["Range"] + spell(rg) + ["meters."], "pri": 2}))
+
+## The first impact as the player lives it (impactFx + updateShock in 05_craft.js): in sight, a white flash and a
+## slow-motion beat; then the pressure wave arrives at the speed of sound and throws the view, rings the ears,
+## muffles the world and shoves the player away from the blast. Strength falls off from 1.3 near the impact to
+## nothing past 1.2 km.
+var blast := {}
+func _shellshock(c: Node3D) -> void:
+	var d: float = c.pos.distance_to(player.pos)
+	var top: Vector3 = c.pos + Vector3(0, 20, 0)
+	if Core.terrain_los(player.cam.global_position, top):
+		player.whiteout = maxf(player.whiteout, clampf(0.5 - d / 900.0, 0.0, 0.3))
+		if d < 1400.0: G.slow_t = 1.1
+	var bp := clampf(1.5 - d / 800.0, 0.0, 1.3)
+	if bp <= 0.05: return
+	var dir := Vector3(player.pos.x - c.pos.x, 0, player.pos.z - c.pos.z).normalized()
+	blast = {"t": G.t + d / 343.0, "pw": bp, "dir": dir}
+
+func _blast_tick() -> void:
+	if blast.is_empty() or G.t < blast.t: return
+	var b := blast
+	blast = {}
+	if player.dead: return
+	player.shake = minf(2.5, player.shake + 1.6 * b.pw)
+	player.concussion(clampf(b.pw * 0.8, 0.0, 1.0))
+	if player.veh == null: player.vel += b.dir * 3.5 * b.pw
+	G.sfx("exp2", Vector3.INF, -3.0 + 4.0 * b.pw, 0.42, 0)
 
 func on_wreck_settled(c: Node3D) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species}
@@ -633,9 +663,11 @@ func interact() -> void:
 		# breaching charge on the marked hatch
 		if not hatch_open and charge_t < 0 and player.pos.distance_to(craft.hatch_p) < 4.5:
 			charge_t = 5.0
-			var pack := Mk.box(world, Vector3(0.34, 0.2, 0.1), Mk.mat(Color(0.29, 0.32, 0.22), 0.9), craft.hatch_p + craft.hatch_n * 0.1)
+			var pack := BreachCharge.new()
 			pack.name = "charge"
-			pack.look_at_from_position(pack.position, craft.hatch_p + craft.hatch_n * 2.0, Vector3.UP)
+			world.add_child(pack)
+			pack.mount(craft.hatch_p, craft.hatch_n)
+			pack.tick(charge_t)
 			fx.append({"kind": "charge", "node": pack, "t": 0.0})
 			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
 			later(2.6, func(): if charge_t > 0: G.radio("a1", "Fire in the hole!", {"pri": 3}))
@@ -743,7 +775,7 @@ func pulse(manual: bool) -> void:
 	var q := QuadMesh.new(); q.size = Vector2(6, 6)
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.vertex_color_use_as_albedo = true
-	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = m; ring.mesh = q
+	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); ring.mesh = q
 	ring.direction = Vector3(1, 0.25, 0); ring.spread = 180; ring.flatness = 0.92; ring.initial_velocity_min = 150; ring.initial_velocity_max = 165
 	ring.gravity = Vector3.ZERO; ring.color = Color(0.5, 0.8, 2.4, 1)
 	ring.emitting = true
@@ -791,12 +823,17 @@ func tracer(a: Vector3, b: Vector3, col: Color) -> void:
 	m.albedo_color = Color(col.r, col.g, col.b, 0.9)
 	m.emission_enabled = true; m.emission = col; m.emission_energy_multiplier = 6
 	var L := a.distance_to(b)
-	var bx := BoxMesh.new(); bx.size = Vector3(0.025, 0.025, minf(L, 18.0))
+	# a streak a few metres long whose TAIL rides the bullet's path from a to b. (The box used to be centred on its
+	# node, so half of an 18 m bar stuck out behind the start: from the player's own gun it swept past the eye as a
+	# white slab across the view.)
+	var sl := minf(L, 7.0)
+	var bx := BoxMesh.new(); bx.size = Vector3(0.018, 0.018, sl)
 	var mi := Mk.inst(world, bx, m)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.global_position = a
-	if a.distance_to(b) > 0.01: mi.look_at_from_position(a, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
-	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L})
+	var dir := (b - a).normalized() if L > 0.01 else Vector3.FORWARD
+	mi.global_position = a + dir * sl * 0.5
+	if L > 0.01: mi.look_at_from_position(mi.global_position, b, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
+	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L, "sl": sl, "dir": dir})
 
 func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> void:
 	var c := CPUParticles3D.new()
@@ -806,7 +843,7 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> voi
 	var q := QuadMesh.new(); q.size = Vector2(0.25, 0.25)
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
 	c.scale_amount_min = 0.5; c.scale_amount_max = 1.6
 	c.color = Color(col.r, col.g, col.b, 0.8)
@@ -822,7 +859,7 @@ func spark_burst(p: Vector3, col: Color, n: int) -> void:
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.spread = 180; c.initial_velocity_min = 10; c.initial_velocity_max = 40; c.gravity = Vector3(0, -9, 0)
 	c.color = Color(col.r * 3, col.g * 3, col.b * 3, 1)
 	c.emitting = true
@@ -841,7 +878,7 @@ func explosion(p: Vector3, k: float, big: bool) -> void:
 	var q := QuadMesh.new()
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; c.emission_sphere_radius = 3.0 * k
 	c.direction = Vector3.UP; c.spread = 70; c.initial_velocity_min = 4 * k; c.initial_velocity_max = 14 * k; c.gravity = Vector3(0, -2, 0); c.damping_min = 2; c.damping_max = 4
 	c.scale_amount_min = 4 * k; c.scale_amount_max = 9 * k
@@ -863,7 +900,7 @@ func _fx(dt: float) -> void:
 				var sp := 900.0
 				var tt: float = f.t * sp
 				if tt > f.L: n.queue_free(); fx.remove_at(i); continue
-				n.global_position = (f.a as Vector3).lerp(f.b, minf(1.0, tt / f.L))
+				n.global_position = (f.a as Vector3).lerp(f.b, minf(1.0, tt / f.L)) + (f.dir as Vector3) * minf(f.sl * 0.5, (f.L - tt) * 0.5)
 			"once":
 				if f.t > f.life: f.node.queue_free(); fx.remove_at(i)
 			"flash":
@@ -873,7 +910,7 @@ func _fx(dt: float) -> void:
 			"flare":
 				f.light.light_energy = 2.4 + randf() * 1.2
 			"charge":
-				pass
+				(f.node as BreachCharge).tick(charge_t)
 			"done":
 				fx.remove_at(i)
 

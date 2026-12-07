@@ -25,6 +25,7 @@ var crashed := false
 var hit_once := false
 var scar_path: Array[Vector3] = []   # ground contacts while sliding to a stop (c.path in 05a_wreck.js)
 var in_dir := Vector3.ZERO
+var slide_acc := 0.0   # metres slid since the last dust burst
 var scar_len := 0.0
 var moves := 0
 var pos := Vector3.ZERO
@@ -277,6 +278,13 @@ func _fall(dt: float) -> void:
 		pos.y = h + r
 		if in_dir == Vector3.ZERO and Vector2(vel.x, vel.z).length() > 0.5: in_dir = Vector3(vel.x, 0, vel.z).normalized()
 		if scar_path.is_empty() or Vector2(pos.x - scar_path[-1].x, pos.z - scar_path[-1].z).length() > 0.5: scar_path.append(pos)
+		# ploughing along: a burst of dust every 5 m of slide (the slide branch of craftFall)
+		var vs := Vector2(vel.x, vel.z).length()
+		if vs > 3.0 and G.world:
+			slide_acc += vs * dt
+			if slide_acc > 5.0:
+				slide_acc = 0.0
+				CrashImpact.dust_burst(G.world, Vector3(pos.x, h + 1.0, pos.z), 10, R * 0.8, vs * 0.4, 9.0, 7.0)
 		var vn := vel.dot(n)
 		if vn < 0:
 			var imp := -vn
@@ -567,6 +575,7 @@ func _emitter(kind: String) -> CPUParticles3D:
 			p.direction = Vector3.UP; p.spread = 15; p.initial_velocity_min = 3; p.initial_velocity_max = 7; p.gravity = Vector3(0, 2, 0)
 			p.scale_amount_min = 2.0; p.scale_amount_max = 4.5
 			p.color_ramp = _ramp(Color(2.5, 1.2, 0.4, 0.9), Color(1.8, 0.5, 0.1, 0.6), Color(0.2, 0.1, 0.05, 0.0))
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD)   # keeps each puff's scale (see pfx.gd)
 	p.global_position = global_position
 	return p
 

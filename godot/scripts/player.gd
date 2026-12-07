@@ -68,6 +68,9 @@ var frags := 3
 var flashes := 3
 var grenades := []
 var whiteout := 0.0
+var ear := 0.0   # concussion (earRing in the JS): ringing ears, muffled world, blurred view; fades over ~7 s
+var _ring: AudioStreamPlayer
+static var _lp: AudioEffectLowPassFilter
 # designator: paint time, cooldown, strike countdown (down.des / desCool / strikeT in 05_craft.js)
 var des := 0.0
 var des_cool := 0.0
@@ -82,7 +85,7 @@ var vm_root: Node3D
 var vms := []
 var flash_light: SpotLight3D
 var muzzle_light: OmniLight3D
-var muzzle_flash: MeshInstance3D
+var muzzle_flash: MuzzleFlash
 var beam: MeshInstance3D
 var beam_mat: StandardMaterial3D
 var beam_light: OmniLight3D
@@ -122,17 +125,8 @@ func _ready() -> void:
 	muzzle_light.omni_range = 9; muzzle_light.light_color = Color(1.0, 0.7, 0.35); muzzle_light.light_energy = 0
 	cam.add_child(muzzle_light)
 	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
-	var fm := StandardMaterial3D.new()
-	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fm.albedo_color = Color(1.0, 0.75, 0.4)
-	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
-	fm.albedo_texture = _flash_tex()
-	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	fm.emission_enabled = true; fm.emission = Color(1.0, 0.6, 0.25); fm.emission_energy_multiplier = 6.0
-	var q := QuadMesh.new(); q.size = Vector2(0.22, 0.22)
-	muzzle_flash = Mk.inst(cam, q, fm, Vector3(0.1, -0.06, -0.85))
-	muzzle_flash.visible = false
-	muzzle_flash.layers = 2
+	muzzle_flash = MuzzleFlash.new()
+	cam.add_child(muzzle_flash)
 	beam_mat = StandardMaterial3D.new()
 	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -147,18 +141,6 @@ func _ready() -> void:
 	beam_light = OmniLight3D.new(); beam_light.omni_range = 18; beam_light.light_color = Color(0.5, 0.85, 1.0); beam_light.visible = false
 	G.root3d.add_child(beam_light)
 	select(0)
-
-func _flash_tex() -> Texture2D:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in 64:
-		for x in 64:
-			var d := Vector2(x - 31.5, y - 31.5)
-			var a := atan2(d.y, d.x)
-			var r := d.length() / 32.0
-			var star := 0.5 + 0.5 * pow(absf(cos(a * 3.0)), 6.0)
-			var v := clampf(1.0 - r / (0.45 + 0.55 * star), 0, 1)
-			img.set_pixel(x, y, Color(1, 1, 1, v * v))
-	return ImageTexture.create_from_image(img)
 
 func spawn_at(p: Vector3, y: float) -> void:
 	pos = p
@@ -220,6 +202,7 @@ func hit(k: Key) -> bool:
 
 # ---------------------------------------------------------------- update
 func tick(dt: float) -> void:
+	_ears(dt)
 	var bf: float = G.settings.get("fov", BASE_FOV)
 	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / bf * float(G.settings.get("adsSens", 1.0)), ads))
 	# controller and touch look (already in mouse counts)
@@ -357,18 +340,20 @@ func _collide() -> void:
 	tmp.free()
 
 func _place_cam(dt: float, roll: float) -> void:
-	shake = maxf(0.0, shake - dt * 2.5)
+	shake = maxf(0.0, shake - dt * 1.6)
 	land = maxf(0.0, land - dt * 3.0)
 	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
 	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
-	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.02 * float(G.settings.get("shake", 1.0))
+	# as the JS: the kick grows with the square of the shake, so small knocks stay small and a blast throws the view
+	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
+	var sh := Vector3(randf_range(-sk, sk), randf_range(-sk, sk), randf_range(-sk, sk) * 0.5)
 	var lean_off := Core.right_of(yaw) * lean * 0.35
 	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll)
+	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll + sh.z)
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
 	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
@@ -434,7 +419,7 @@ func _weapons(dt: float) -> void:
 	fire_cd -= dt
 	knife_t = maxf(0.0, knife_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
-	if muzzle_light.light_energy < 0.1: muzzle_flash.visible = false
+	muzzle_flash.tick(dt)
 	beam_on = false
 	_grenades(dt)
 	_designator(dt, trig and wd.id == "designator" and swap_t <= 0)
@@ -486,19 +471,18 @@ func _fire(wd: Dictionary) -> void:
 	pitch += wd.rec[0] * 0.35
 	shake = maxf(shake, 0.15)
 	muzzle_light.light_energy = 6.0
-	muzzle_flash.visible = true
-	muzzle_flash.rotation.z = randf() * TAU
 	# at the muzzle of the gun model, as MUZZLE in 04_chars.js (z along the barrel, flash size)
 	var mz: Array = {"carbine": [-0.57, 1.0], "dmr": [-0.96, 0.55], "pistol": [-0.21, 0.7]}.get(wd.id, [-0.57, 1.0])
 	if muzzle_flash.get_parent() != vms[w]: muzzle_flash.reparent(vms[w], false)
 	muzzle_flash.position = Vector3(0, 0.004, mz[0])
-	muzzle_flash.scale = Vector3.ONE * mz[1] * randf_range(0.8, 1.25) * 1.6
+	muzzle_flash.rotation = Vector3.ZERO
+	muzzle_flash.fire(mz[1] * 1.8)
 	G.sfx(wd.snd + str(1 + randi() % 3), Vector3.INF, -3.0, randf_range(0.96, 1.04))
 	var spread: float = lerpf(wd.hip, wd.spread, ads) + Vector2(vel.x, vel.z).length() * 0.002
 	var from := cam.global_position
 	var dir := (-cam.global_basis.z + cam.global_basis.x * randf_range(-spread, spread) + cam.global_basis.y * randf_range(-spread, spread)).normalized()
 	var res := shoot_ray(from, dir, 1200.0)
-	if G.mission: G.mission.tracer(from + dir * 1.2 + cam.global_basis.x * 0.12 - cam.global_basis.y * 0.08, res.point, Color(1.0, 0.75, 0.4))
+	if G.mission and res.point.distance_to(from) > 4.0: G.mission.tracer(from + dir * 2.5 + cam.global_basis.x * 0.12 - cam.global_basis.y * 0.08, res.point, Color(1.0, 0.75, 0.4))
 	if res.has("char"):
 		var ch: Char = res.char
 		var dmg: float = wd.dmg * (2.2 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
@@ -785,3 +769,52 @@ func hurt(dmg: float, _src: String = "") -> void:
 	if hp <= 0:
 		hp = 0; dead = true; dead_t = 0.0
 		if G.mission: G.mission.on_player_dead()
+
+# ---------------------------------------------------------------- shellshock
+## shakeAt(): a knock that falls off with the square of the distance (60 m = half strength).
+func shake_at(p: Vector3, power: float) -> void:
+	var d := p.distance_to(pos)
+	shake = minf(2.5, shake + power / (1.0 + pow(d / 60.0, 2.0)))
+
+## concussion(): ears ring and the world goes muffled and soft, strongest at once, gone in about 7 s.
+func concussion(s: float) -> void:
+	ear = maxf(ear, clampf(s, 0.0, 1.0))
+
+func _ears(dt: float) -> void:
+	ear = maxf(0.0, ear - dt * 0.14)
+	if _lp == null:
+		_lp = AudioEffectLowPassFilter.new()
+		AudioServer.add_bus_effect(0, _lp)
+	var idx := -1
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) == _lp: idx = i
+	if idx >= 0:
+		var on := ear > 0.02
+		if AudioServer.is_bus_effect_enabled(0, idx) != on: AudioServer.set_bus_effect_enabled(0, idx, on)
+		if on: _lp.cutoff_hz = lerpf(20000.0, 280.0, clampf(ear * 1.3, 0.0, 1.0))
+	if ear > 0.01:
+		if _ring == null:
+			_ring = AudioStreamPlayer.new()
+			_ring.stream = _ring_tone()
+			add_child(_ring)
+		if not _ring.playing: _ring.play()
+		_ring.volume_db = linear_to_db(ear * 0.12 * float(G.settings.get("vol", 0.8)))
+	elif _ring and _ring.playing:
+		_ring.stop()
+
+func _exit_tree() -> void:
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) == _lp: AudioServer.set_bus_effect_enabled(0, i, false)
+
+## A one-second loop of the 5.2 kHz tinnitus whine (AU.ring in the JS), with a slow wobble so it isn't a test tone.
+static func _ring_tone() -> AudioStreamWAV:
+	var rate := 44100
+	var b := PackedByteArray(); b.resize(rate * 2)
+	for i in rate:
+		var t := float(i) / rate
+		var v := sin(TAU * 5200.0 * t) * (0.8 + 0.2 * sin(TAU * 3.0 * t)) + sin(TAU * 5207.0 * t) * 0.15
+		b.encode_s16(i * 2, int(clampf(v * 0.45, -1.0, 1.0) * 32767.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS; w.mix_rate = rate; w.data = b
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD; w.loop_begin = 0; w.loop_end = rate
+	return w

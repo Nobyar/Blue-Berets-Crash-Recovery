@@ -30,6 +30,9 @@ var species := "grey"
 var stats := {}
 var combat_log: Array = []
 var god := false
+var slow_t := 0.0          # slow-motion beat at the moment of impact (G.slowT): 0.3x, easing back over its last 0.3 s
+
+var drs := 1.0             # dynamic resolution factor (main._drs_tick), 0.55 to 1
 var settings := Settings.defaults()
 var main: Node            # the entry scene (pause state, menus)
 var controls: Controls     # controller / touch input and key bindings
@@ -145,3 +148,9 @@ func sfx(name: String, pos: Vector3 = Vector3.INF, vol_db: float = 0.0, pitch: f
 
 func pick(a: Array):
 	return a[randi() % a.size()]
+
+## Game-time factor for this frame of the impact slow-motion beat; counts the beat down in real time.
+func slow_scale(raw: float) -> float:
+	if slow_t <= 0.0: return 1.0
+	slow_t -= raw
+	return 0.3 if slow_t > 0.3 else lerpf(1.0, 0.3, maxf(0.0, slow_t) / 0.3)
