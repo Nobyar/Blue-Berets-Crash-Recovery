@@ -567,6 +567,7 @@ func _emitter(kind: String) -> CPUParticles3D:
 			p.direction = Vector3.UP; p.spread = 15; p.initial_velocity_min = 3; p.initial_velocity_max = 7; p.gravity = Vector3(0, 2, 0)
 			p.scale_amount_min = 2.0; p.scale_amount_max = 4.5
 			p.color_ramp = _ramp(Color(2.5, 1.2, 0.4, 0.9), Color(1.8, 0.5, 0.1, 0.6), Color(0.2, 0.1, 0.05, 0.0))
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD)   # keeps each puff's scale (see pfx.gd)
 	p.global_position = global_position
 	return p
 

@@ -1302,7 +1302,7 @@ func _grass_test(a: Array) -> void:
 	print("GRASS DONE")
 	get_tree().quit()
 
-## --crash <map> <species> <outdir>: the player watches from the camp in daylight while the craft is brought down;
+## --crash <map> <species> <outdir> (run as ./run.sh --fixed-fps 30 -- --crash ...): the player watches from the camp in daylight while the craft is brought down;
 ## reports the view shake, the white flash, the slow-motion beat, ringing ears and the shove from the pressure wave,
 ## and saves stills at the impact, as the wave arrives and after.
 func _crash_test(a: Array) -> void:
@@ -1315,8 +1315,9 @@ func _crash_test(a: Array) -> void:
 	world.tod = 14.0; world.update_time(0.0)
 	var P = G.player; var M = G.mission; var c = G.craft
 	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
-	while c.summon > 0: await _step(30)
-	await _step(60)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(30)
 	c.disable()
 	# stand in the open 350 m to the side of where it is steered to come down (away from the camp), on a clear line
 	var g: Vector3 = c.fall_goal
@@ -1354,8 +1355,18 @@ func _crash_test(a: Array) -> void:
 			wave_t = G.t - t0; push = Vector2(P.vel.x, P.vel.z).length() - v0
 			await _save(out + "/3_wave.png")
 		if shots.has(i): await _save(out + "/" + shots[i] + ".png")
+		if i in [4, 12, 30, 75]:
+			# a close look from 120 m to the side, low down
+			var side := Vector3(-c.in_dir.z, 0, c.in_dir.x) if c.in_dir.length() > 0.1 else Vector3.RIGHT
+			var cp: Vector3 = c.pos + side * 120.0 - c.in_dir * 30.0
+			cp.y = maxf(Core.height_at(cp.x, cp.z), Core.height_at(c.pos.x, c.pos.z)) + 6.0
+			var cc := Camera3D.new(); cc.far = 4000; cc.fov = 60; add_child(cc)
+			cc.look_at_from_position(cp, c.pos + c.in_dir * 30.0 + Vector3(0, 18, 0), Vector3.UP)
+			cc.current = true
+			await _save(out + "/c%02d_close.png" % i)
+			P.cam.current = true; cc.queue_free()
 		if wave_t > 0 and G.t - t0 > wave_t + 2.0 and not FileAccess.file_exists(out + "/4_after.png"): await _save(out + "/4_after.png")
-		if i % 15 == 0: await get_tree().process_frame
+		if i <= 80 or i % 15 == 0: await get_tree().process_frame   # a drawn frame per step at first: with --fixed-fps 30 particles keep game time
 	print("crash: view kick max %.1f deg, shake max %.2f, white flash %.2f, slow-motion %d frames, pressure wave at +%.2f s (sound %.2f s), ears %.2f, shoved %.1f m/s" % [rad_to_deg(max_rot), max_shake, max_white, slow_steps, wave_t, d / 343.0, max_ear, push])
 	print("CRASH DONE")
 
