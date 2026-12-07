@@ -252,6 +252,9 @@ func tick(dt: float) -> void:
 	if hit(KEY_T) and veh == null and G.mission: G.mission.pulse(false)
 	if veh and veh.kind == "pulse" and (_lmb_pressed or (G.controls and G.controls.fire_pressed)) and G.mission: G.mission.pulse(true)
 	if veh:
+		# the weapon stays on the camera, so in the chase view it filled the screen as a black shape: put it away
+		vm_root.visible = false
+		muzzle_flash.visible = false
 		if hit(KEY_F): veh.exit_vehicle()
 		_pressed.clear()
 		if G.controls: G.controls.consume()
