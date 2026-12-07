@@ -60,6 +60,11 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	_build_menu()
+	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
+	if OS.has_feature("web"):
+		await get_tree().process_frame
+		await get_tree().process_frame
+		JavaScriptBridge.eval("window.bbReady && window.bbReady()")
 
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
