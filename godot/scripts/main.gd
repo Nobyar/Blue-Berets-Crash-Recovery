@@ -57,6 +57,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
+	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -395,6 +396,52 @@ func _pad_menu() -> void:
 		var j := (sps.find(sp_sel) + (1 if h.has(JOY_BUTTON_DPAD_DOWN) else sps.size() - 1)) % sps.size()
 		sp_btns[j].emit_signal("pressed")
 	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _brief_start()
+
+## Night drive: --headlights <map> <outdir>. Puts the player in the 4x4 at midnight, drives off, and saves the chase
+## view and a bonnet view, with the mean brightness of the road ahead (lower middle of the frame, 0-255).
+func _headlights_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = "grey"
+	var out: String = a[2] if a.size() > 2 else "/tmp/headlights"
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var M = G.mission
+	world.tod = 0.5; world.update_time(0.0)
+	var tr = M.trucks[1]
+	P.spawn_at(tr.driver_door(), tr.yaw)
+	M.interact()
+	print("in truck: %s" % [P.veh == tr])
+	var p0: Vector3 = tr.pos
+	P.held[KEY_W] = true
+	await _step(int(2.5 * 30))
+	P.held[KEY_W] = false
+	P.held[KEY_SPACE] = true
+	await _step(int(1.5 * 30))
+	P.held[KEY_SPACE] = false
+	await _step(20)
+	print("drove %.1f m" % Vector2(tr.pos.x - p0.x, tr.pos.z - p0.z).length())
+	var cam := Camera3D.new(); cam.far = 4000; world.add_child(cam)
+	for v in [["chase", 0.0], ["above", 0.0], ["above_off", 0.0]]:
+		load("res://scripts/vehicle.gd").set("lamps_off", v[0] == "above_off")
+		if v[0].begins_with("above"):
+			var f: Vector3 = Core.fwd_of(tr.yaw)
+			cam.global_position = tr.pos - f * 6.0 + Vector3(0, 6.5, 0)
+			cam.look_at(tr.pos + f * 22.0, Vector3.UP); cam.current = true
+			G.hud.visible = false
+		P.pitch = v[1]
+		await _step(30)
+		if v[0].begins_with("above"):
+			cam.global_position = tr.pos - Core.fwd_of(tr.yaw) * 6.0 + Vector3(0, 6.5, 0); cam.look_at(tr.pos + Core.fwd_of(tr.yaw) * 22.0, Vector3.UP)
+		await _save(out + "/night_%s_%s.png" % [map_sel, v[0]])
+		var img := get_viewport().get_texture().get_image()
+		var w := img.get_width(); var h := img.get_height()
+		var sum := 0.0; var n := 0
+		for y in range(int(h * 0.55), int(h * 0.85), 4):
+			for x in range(int(w * 0.25), int(w * 0.75), 4):
+				var c := img.get_pixel(x, y); sum += (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * 255.0; n += 1
+		print("HEADLIGHTS %s %s: road ahead mean %.1f, exposure %.2f, speed %.1f" % [map_sel, v[0], sum / n, world.env.tonemap_exposure, tr.speed])
+	get_tree().quit()
 
 ## World sound in a live sortie: --sound <map>. Walks (footsteps per surface + kit), sits at the FOB for three minutes
 ## of game time (gusts, the map's ambience events and wildlife, camp kit and chatter), fires the DEW, and on the Antarctic

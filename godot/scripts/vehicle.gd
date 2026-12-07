@@ -18,6 +18,14 @@ var body: Node3D
 var wheels: Array = []
 var head_l: SpotLight3D
 var head_r: SpotLight3D
+var bar: SpotLight3D          # the narrow long-range beam
+var spill: OmniLight3D        # beam light thrown back off the ground onto the bumper and bonnet
+var lamp_k := 0.0             # how far the lamps are on (0..1), eased
+var lamp_on_t := -1.0         # seconds since the lamps were switched on (ignition flicker)
+var lens_mats: Array = []     # the lamp lenses' materials (glow with the lamps)
+var cones: Array = []         # beam haze cones
+static var cone_shader: Shader
+static var lamps_off := false   # tests: measure the scene with the lamps out
 var engine: AudioStreamPlayer3D
 var susp := 0.0
 var susp_v := 0.0
@@ -70,12 +78,8 @@ func _build(_col: Color) -> void:
 	var hl_y := (hl0.position.y if hl0 else 1.3) + scn.position.y
 	half_l = (VEH.get(kind, {}).get("half", [1.0, 0, 2.2]) as Array)[2] + 0.4
 	half_w = (VEH.get(kind, {}).get("half", [1.0, 0, 2.2]) as Array)[0]
-	head_l = SpotLight3D.new(); head_r = SpotLight3D.new()
-	for hl in [head_l, head_r]:
-		hl.spot_range = 70; hl.spot_angle = 28; hl.light_energy = 0.0; hl.light_color = Color(1.0, 0.95, 0.85)
-		body.add_child(hl)
 	var hx := 0.0 if kind == "sled" else 0.72
-	head_l.position = Vector3(-hx, hl_y, hl_z - 0.1); head_r.position = Vector3(hx, hl_y, hl_z - 0.1)
+	_build_lamps(scn, Vector3(hx, hl_y, hl_z))
 	engine = AudioStreamPlayer3D.new()
 	var st = load("res://audio/sfx/trk900.wav")
 	if st is AudioStreamWAV:
@@ -86,6 +90,114 @@ func _build(_col: Color) -> void:
 	engine.unit_size = 10
 	engine.volume_db = -8
 	add_child(engine)
+
+## Headlamps after the browser game's (LP.lamps in 03_fx.js, the lamp sync in 05_craft.js): a dipped beam on each lamp
+## (90 m, 30 deg, aimed 1 deg down) and, on the truck being driven, a narrow long-range bar (200 m, 8.6 deg) aimed nearly
+## level. The falloff is gentler than the JS inverse square (dip_atten / bar_atten), so the road stays lit 40-80 m out
+## without a burnt-out patch in front of the bonnet.
+## They hang off the body, so they pitch and roll with the suspension; the dipped beams turn a little into the
+## corner with the steering; switching on, they flicker up; the lenses glow; at night a faint haze shows each beam;
+## a soft spill light stands for the beam bouncing off the ground back onto the truck's nose.
+const LAMP := {"dip": 5.0, "dip_atten": 1.25, "dip_range": 90.0, "dip_angle": 30.0, "dip_down": 1.0, "bar": 9.0, "bar_atten": 1.0, "bar_range": 200.0,
+	"bar_angle": 8.6, "bar_down": 0.6, "turn": 0.12, "spill": 0.9, "haze": 0.05, "col": Color(1.0, 0.95, 0.86)}
+
+func _build_lamps(scn: Node3D, at: Vector3) -> void:
+	var sl := kind == "sled"
+	head_l = SpotLight3D.new(); head_r = SpotLight3D.new(); bar = SpotLight3D.new()
+	for l in [head_l, head_r, bar]:
+		l.light_color = LAMP.col; l.light_energy = 0.0; l.visible = false
+		l.shadow_bias = 0.08; l.shadow_normal_bias = 1.5
+		body.add_child(l)
+	for l in [head_l, head_r]:
+		l.spot_range = LAMP.dip_range; l.spot_angle = LAMP.dip_angle; l.spot_attenuation = LAMP.dip_atten; l.spot_angle_attenuation = 0.55
+		l.rotation.x = deg_to_rad(-LAMP.dip_down)
+	head_l.position = Vector3(-at.x, at.y, at.z - 0.15); head_r.position = Vector3(at.x, at.y, at.z - 0.15)
+	bar.spot_range = LAMP.bar_range; bar.spot_angle = LAMP.bar_angle; bar.spot_attenuation = LAMP.bar_atten; bar.spot_angle_attenuation = 0.7
+	bar.rotation.x = deg_to_rad(-LAMP.bar_down)
+	bar.position = Vector3(0, at.y + (0.1 if sl else 0.28), at.z - 0.2)
+	# the lamp lenses (hl_<i> in the model) glow with the lamps
+	for i in 3:
+		var n := scn.find_child("hl_%d" % i, true, false)
+		if n == null: continue
+		for mi in ([n] if n is MeshInstance3D else []) + n.find_children("*", "MeshInstance3D", true, false):
+			var m := mi as MeshInstance3D
+			for si in m.mesh.get_surface_count():
+				var bm := m.get_active_material(si) as BaseMaterial3D
+				if bm == null: continue
+				var d := bm.duplicate() as BaseMaterial3D
+				d.emission_enabled = true; d.emission = LAMP.col; d.emission_energy_multiplier = 0.0
+				m.set_surface_override_material(si, d)
+				lens_mats.append([d, 0.3 if i == 2 else 1.2])
+	# haze cones: an additive cone along each dipped beam, brightest near the lamp and fading out along it
+	if cone_shader == null:
+		cone_shader = Shader.new()
+		cone_shader.code = """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+uniform float k = 0.0;
+uniform vec3 col : source_color = vec3(1.0, 0.95, 0.86);
+varying float along;
+void vertex() { along = clamp(0.5 - VERTEX.y / 16.0, 0.0, 1.0); }
+void fragment() {
+	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.5);
+	float fall = (1.0 - along) * (1.0 - along);
+	ALBEDO = col; ALPHA = 1.0;
+	EMISSION = vec3(0.0);
+	ALBEDO *= k * edge * fall;
+}"""
+	for l in [head_l, head_r]:
+		var cm := CylinderMesh.new()
+		var ln := 16.0
+		cm.top_radius = 0.06; cm.bottom_radius = ln * tan(deg_to_rad(LAMP.dip_angle)) * 0.55; cm.height = ln
+		cm.radial_segments = 16; cm.rings = 1; cm.cap_top = false; cm.cap_bottom = false
+		var mat := ShaderMaterial.new(); mat.shader = cone_shader
+		var mi := MeshInstance3D.new(); mi.mesh = cm; mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# the cylinder runs along -Y (top at the lamp): tip it forward along the beam's -Z
+		var piv := Node3D.new(); l.add_child(piv); piv.rotation.x = PI / 2
+		piv.add_child(mi); mi.position = Vector3(0, -ln * 0.5, 0)
+		mi.visible = false
+		cones.append([mi, mat, ln])
+	spill = OmniLight3D.new(); spill.light_color = LAMP.col; spill.omni_range = 7.0; spill.omni_attenuation = 1.2
+	spill.position = Vector3(0, 0.5, at.z - 3.5); spill.visible = false; spill.light_specular = 0.2
+	body.add_child(spill)
+	if sl: head_l.visible = false   # the snowmobile has one lamp: head_r at the centre
+	if sl: head_r.position.x = 0.0
+
+## Night factor as World.update_time works it out (1 = full night).
+func _night() -> float:
+	if G.world == null: return 0.0
+	return 1.0 - Core.sstep(-0.3, -0.04, G.world.sun_dir_for(G.world.tod).y)
+
+func _lamps(dt: float, st: float) -> void:
+	var used := driver or ai or absf(speed) > 0.5
+	var lit := Core.sstep(0.2, 0.5, _night()) if used and not lamps_off else 0.0
+	if lit > 0.0 and lamp_k <= 0.001: lamp_on_t = 0.0
+	if lamp_on_t >= 0.0: lamp_on_t += dt
+	lamp_k = lerpf(lamp_k, lit, minf(1.0, dt * 6.0))
+	var k := lamp_k
+	if lamp_on_t >= 0.0 and lamp_on_t < 0.35:   # switching on: the filaments catch with a stutter
+		k *= 0.35 + 0.65 * float(int(lamp_on_t * 40.0) % 3 != 1)
+	var ex := 1.0
+	if G.settings.get("preset", "high") == "low": ex *= 0.7
+	var sl := kind == "sled"
+	var dip: float = LAMP.dip * ex * k * (1.6 if sl else 1.0)
+	for l in [head_l, head_r]:
+		l.light_energy = dip
+		l.visible = dip > 0.01 and not (sl and l == head_l)
+		l.rotation.y = st * LAMP.turn
+	head_l.shadow_enabled = driver and G.settings.get("preset", "high") != "low"
+	head_r.shadow_enabled = sl and head_l.shadow_enabled
+	# the long-range bar only on the truck being driven, as the JS pool lends its second lamp to the player's truck
+	bar.light_energy = LAMP.bar * ex * k * (0.6 if sl else 1.0)
+	bar.visible = driver and bar.light_energy > 0.01
+	for m in lens_mats: m[0].emission_energy_multiplier = k * m[1] * 2.0
+	spill.light_energy = LAMP.spill * k * (0.5 if sl else 1.0)
+	spill.visible = spill.light_energy > 0.01
+	var night := _night()
+	for c in cones:
+		var on: bool = k * night > 0.02 and c[0].get_parent().get_parent().visible
+		c[0].visible = on
+		if on: c[1].set_shader_parameter("k", LAMP.haze * k * night * (1.6 if Core.map_id == "desert" else 1.0))
 
 func driver_door() -> Vector3:
 	return pos + Core.right_of(yaw) * -(half_w + 0.6) + Core.fwd_of(yaw) * 0.2
@@ -123,10 +235,7 @@ func tick(dt: float) -> void:
 		thr = r.x; st = r.y
 	_drive(dt, thr, st, brake)
 	_place(dt)
-	var night: bool = G.world.is_night() if G.world else false
-	var he := 4.0 if (night and (driver or ai or speed > 0.5)) else 0.0
-	head_l.light_energy = he; head_r.light_energy = he
-	head_l.shadow_enabled = driver; 
+	_lamps(dt, st)
 	if kind == "sled" and G.amb and (driver or G.amb.sled.get("v") == self): G.amb.sled_tick(self, driver, thr, dt)
 	if engine.playing:
 		engine.pitch_scale = 0.7 + absf(speed) / 22.0 * 0.9 + absf(thr) * 0.1
@@ -227,7 +336,7 @@ func chase_cam(cam: Camera3D, look_yaw: float, look_pitch: float, dt: float) -> 
 	var sl := kind == "sled"
 	var back := Core.fwd_of(a) * (-6.0 if sl else -9.0)
 	var target := pos + Vector3(0, 1.4 if sl else 2.0, 0)
-	var cp := target + back + Vector3(0, (2.2 if sl else 3.2) - look_pitch * 4.0, 0)
+	var cp := target + back + Vector3(0, (2.4 if sl else 3.8) - look_pitch * 4.0, 0)
 	cp.y = maxf(cp.y, Core.height_at(cp.x, cp.z) + 1.2)
 	cam.global_position = cam.global_position.lerp(cp, minf(1.0, dt * 8.0)) if cam.global_position.distance_to(cp) < 30 else cp
-	cam.look_at(target + Core.fwd_of(a) * 6.0, Vector3.UP)
+	cam.look_at(target + Core.fwd_of(a) * 10.0, Vector3.UP)
