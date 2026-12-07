@@ -633,9 +633,11 @@ func interact() -> void:
 		# breaching charge on the marked hatch
 		if not hatch_open and charge_t < 0 and player.pos.distance_to(craft.hatch_p) < 4.5:
 			charge_t = 5.0
-			var pack := Mk.box(world, Vector3(0.34, 0.2, 0.1), Mk.mat(Color(0.29, 0.32, 0.22), 0.9), craft.hatch_p + craft.hatch_n * 0.1)
+			var pack := BreachCharge.new()
 			pack.name = "charge"
-			pack.look_at_from_position(pack.position, craft.hatch_p + craft.hatch_n * 2.0, Vector3.UP)
+			world.add_child(pack)
+			pack.mount(craft.hatch_p, craft.hatch_n)
+			pack.tick(charge_t)
 			fx.append({"kind": "charge", "node": pack, "t": 0.0})
 			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
 			later(2.6, func(): if charge_t > 0: G.radio("a1", "Fire in the hole!", {"pri": 3}))
@@ -791,12 +793,17 @@ func tracer(a: Vector3, b: Vector3, col: Color) -> void:
 	m.albedo_color = Color(col.r, col.g, col.b, 0.9)
 	m.emission_enabled = true; m.emission = col; m.emission_energy_multiplier = 6
 	var L := a.distance_to(b)
-	var bx := BoxMesh.new(); bx.size = Vector3(0.025, 0.025, minf(L, 18.0))
+	# a streak a few metres long whose TAIL rides the bullet's path from a to b. (The box used to be centred on its
+	# node, so half of an 18 m bar stuck out behind the start: from the player's own gun it swept past the eye as a
+	# white slab across the view.)
+	var sl := minf(L, 7.0)
+	var bx := BoxMesh.new(); bx.size = Vector3(0.018, 0.018, sl)
 	var mi := Mk.inst(world, bx, m)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.global_position = a
-	if a.distance_to(b) > 0.01: mi.look_at_from_position(a, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
-	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L})
+	var dir := (b - a).normalized() if L > 0.01 else Vector3.FORWARD
+	mi.global_position = a + dir * sl * 0.5
+	if L > 0.01: mi.look_at_from_position(mi.global_position, b, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
+	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L, "sl": sl, "dir": dir})
 
 func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> void:
 	var c := CPUParticles3D.new()
@@ -863,7 +870,7 @@ func _fx(dt: float) -> void:
 				var sp := 900.0
 				var tt: float = f.t * sp
 				if tt > f.L: n.queue_free(); fx.remove_at(i); continue
-				n.global_position = (f.a as Vector3).lerp(f.b, minf(1.0, tt / f.L))
+				n.global_position = (f.a as Vector3).lerp(f.b, minf(1.0, tt / f.L)) + (f.dir as Vector3) * minf(f.sl * 0.5, (f.L - tt) * 0.5)
 			"once":
 				if f.t > f.life: f.node.queue_free(); fx.remove_at(i)
 			"flash":
@@ -873,7 +880,7 @@ func _fx(dt: float) -> void:
 			"flare":
 				f.light.light_energy = 2.4 + randf() * 1.2
 			"charge":
-				pass
+				(f.node as BreachCharge).tick(charge_t)
 			"done":
 				fx.remove_at(i)
 

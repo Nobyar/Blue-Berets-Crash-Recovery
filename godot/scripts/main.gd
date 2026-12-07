@@ -48,6 +48,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
+	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
@@ -954,6 +955,21 @@ func _craft_shot(a: Array) -> void:
 		var t0 := Time.get_ticks_msec()
 		c._settle()
 		print("settle ms ", Time.get_ticks_msec() - t0, " hatch ", c.hatch_p, " n ", c.hatch_n, " above ground ", c.hatch_p.y - Core.height_at(c.hatch_p.x, c.hatch_p.z))
+		if a.size() > 5 and a[5] == "charge":
+			# the breaching charge on the hatch, close up, 2.6 s into its fuse
+			var bc := BreachCharge.new()
+			world.add_child(bc)
+			bc.mount(c.hatch_p, c.hatch_n)
+			bc.tick(2.6)
+			var cc := Camera3D.new(); cc.fov = 40; cc.near = 0.02; add_child(cc)
+			var side := Vector3.UP.cross(c.hatch_n).normalized()
+			cc.position = c.hatch_p + c.hatch_n * 0.75 + side * 0.25 + Vector3(0, 0.18, 0)
+			cc.look_at(c.hatch_p + c.hatch_n * 0.03, Vector3.UP)
+			cc.current = true
+			for k in 5: await get_tree().process_frame
+			await _save(a[2])
+			get_tree().quit()
+			return
 		Mk.sphere(world, 0.35, Mk.emissive(Color(1, 0, 0), 4.0), c.hatch_p, Vector3.ONE, 12)
 	c._set_lights(1.0 if not wreck else c.light_k)
 	var cam := Camera3D.new(); cam.fov = 45; cam.far = 4000; add_child(cam)
@@ -1329,4 +1345,30 @@ func _lag_test(a: Array) -> void:
 		var before: float = c[1]
 		print("lag budget %s (%s): 3D pixels before %.2f M, after %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
 	print("LAG DONE")
+
+## Muzzle flash look: --muzzle <outdir> [tod]. Out in the open, fires each gun once and saves the frame it shows, plus a
+## close crop around the muzzle (ads off, so the flash sits where the player sees it most).
+func _muzzle_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/muzzle"
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[2]) if a.size() > 2 else 21.5
+	world.update_time(0.0)
+	hud.visible = false
+	for i in 3:
+		P.select(i)
+		await _step(45)
+		P.ammo[i] = 30
+		P._fire(P.wdef())
+		playing = false   # freeze the game loop on the frame of the shot
+		await _save(out + "/muzzle_%s.png" % P.wdef().id)
+		playing = true
+		await _step(10)
+	print("MUZZLE DONE")
 	get_tree().quit()
