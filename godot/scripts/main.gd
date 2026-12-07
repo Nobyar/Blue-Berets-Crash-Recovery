@@ -43,6 +43,8 @@ func _ready() -> void:
 		get_tree().quit(bad)
 		return
 	G.main = self
+	_fit_ui()
+	get_tree().root.size_changed.connect(_fit_ui)
 	G.controls = Controls.new()
 	add_child(G.controls)
 	layer = CanvasLayer.new()
@@ -72,6 +74,18 @@ func _ready() -> void:
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
 var load_lbl: Label
+## Text and panels are laid out for a screen about 720 pixels tall. A phone screen is two to three times denser
+## (a Pixel 7 sideways is ~1080 px tall in a 6.3" screen), so the HUD, briefing and pause menu came out tiny. On touch
+## screens the 2D layer is scaled so it works out to a ~560 px tall layout; the 3D view keeps its full resolution.
+const UI_ROWS := 560.0
+func _fit_ui() -> void:
+	var w := get_tree().root
+	var sz: Vector2 = Vector2(w.size)
+	var touch: bool = DisplayServer.is_touchscreen_available() or OS.get_environment("BB_UI_TOUCH") == "1"
+	var k := 1.0
+	if touch: k = clampf(minf(sz.x, sz.y) / UI_ROWS, 1.0, 3.0)
+	if absf(w.content_scale_factor - k) > 0.01: w.content_scale_factor = k
+
 func _pack_progress(id: String, f: float) -> void:
 	if load_lbl == null:
 		load_lbl = Label.new()
@@ -643,11 +657,14 @@ func _sound_test(a: Array) -> void:
 
 ## Touch, rebinding, pause menu and settings in a live sortie: --controls <outdir>. Prints CONTROLS PASS / FAIL.
 func _touch(i: int, p: Vector2, down: bool) -> void:
-	var e := InputEventScreenTouch.new(); e.index = i; e.position = p; e.pressed = down
+	# injected events are in window pixels, like a real finger; the UI may be scaled up on a dense screen (_fit_ui)
+	var k: float = get_tree().root.content_scale_factor
+	var e := InputEventScreenTouch.new(); e.index = i; e.position = p * k; e.pressed = down
 	Input.parse_input_event(e)
 
 func _drag(i: int, p: Vector2, rel: Vector2) -> void:
-	var e := InputEventScreenDrag.new(); e.index = i; e.position = p; e.relative = rel
+	var k: float = get_tree().root.content_scale_factor
+	var e := InputEventScreenDrag.new(); e.index = i; e.position = p * k; e.relative = rel * k
 	Input.parse_input_event(e)
 
 func _controls_test(a: Array) -> void:

@@ -150,27 +150,32 @@ func _draw() -> void:
 	draw_rect(Rect2(24, H - 38, 220, 5), Color(0, 0, 0, 0.5))
 	draw_rect(Rect2(24, H - 38, 220 * p.stamina / 100.0, 5), Color(0.6, 0.8, 1.0, 0.8))
 	_txt("HP %d" % p.hp, Vector2(24, H - 60), 13, Color.WHITE)
-	# weapon
+	# weapon (with the touch buttons up, the block moves left of RLD / JUMP so it isn't under a thumb)
+	var rx := 24.0
+	var ctl_ = G.controls
+	if ctl_ and ctl_.touch and ctl_.hud_touch and ctl_.hud_touch.visible:
+		var L := minf(H, W / 1.1)
+		rx = 0.272 * L + 34.0 * L / 720.0 + 14.0
 	var wd: Dictionary = p.wdef()
 	# weapon selector (PR 10): ◀ name ▶ and the slot row; the arrows take a click or a tap
 	var nw := font.get_string_size(wd.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-	wnext_rect = Rect2(W - 24 - 26, H - 80, 26, 22)
-	wprev_rect = Rect2(W - 24 - 26 - 10 - nw - 10 - 26, H - 80, 26, 22)
+	wnext_rect = Rect2(W - rx - 26, H - 80, 26, 22)
+	wprev_rect = Rect2(W - rx - 26 - 10 - nw - 10 - 26, H - 80, 26, 22)
 	if p.veh == null:
 		for rr in [wprev_rect, wnext_rect]:
 			draw_rect(rr, Color(0.016, 0.03, 0.04, 0.5)); draw_rect(rr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
 		_txt("◀", wprev_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
 		_txt("▶", wnext_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
-	_txt(wd.name, Vector2(W - 24 - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
+	_txt(wd.name, Vector2(W - rx - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
 	for i in p.WEAPONS.size():
-		var sr := Rect2(W - 24 - (p.WEAPONS.size() - i) * 20, H - 124, 17, 15)
+		var sr := Rect2(W - rx - (p.WEAPONS.size() - i) * 20, H - 124, 17, 15)
 		var on: bool = i == p.w
 		draw_rect(sr, Color(0.91, 0.89, 0.81) if on else Color(0, 0, 0, 0.3)); draw_rect(sr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
 		_txt(str(i + 1), sr.position + Vector2(0, 0), 11, Color(0.07, 0.07, 0.07) if on else Color(0.7, 0.7, 0.7), HORIZONTAL_ALIGNMENT_CENTER, 17)
 	if wd.has("mag"):
 		var s := "%d / %d" % [p.ammo[p.w], p.reserve[p.w]]
 		if p.reload_t > 0: s = "RELOADING"
-		_txt(s, Vector2(W - 324, H - 36), 26, NEON, HORIZONTAL_ALIGNMENT_RIGHT, 300)
+		_txt(s, Vector2(W - rx - 300, H - 36), 26, NEON, HORIZONTAL_ALIGNMENT_RIGHT, 300)
 	# DEW-7 / craft systems
 	var c = G.craft
 	if c and c.summon <= 0 and c.state == "flying" and (wd.id == "emitter" or c.dis > 0):
@@ -182,7 +187,7 @@ func _draw() -> void:
 		_txt("CRAFT SYSTEMS %d%%" % roundi(100 - c.dis), Vector2(bx, by2 - 6), 12, Color.WHITE)
 		if p.beam_on: _txt("LOCK" if p.on_target else "NO LOCK", Vector2(bx + bw - 80, by2 - 6), 12, NEON if p.on_target else Color(1, 0.4, 0.3), HORIZONTAL_ALIGNMENT_RIGHT, 80)
 	# grenades
-	_txt("FRAG %d   FLASH %d" % [p.frags, p.flashes], Vector2(W - 324, H - 84), 12, Color(0.85, 0.88, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	_txt("FRAG %d   FLASH %d" % [p.frags, p.flashes], Vector2(W - rx - 300, H - 93), 12, Color(0.85, 0.88, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 300)
 	# LD-3 designator: paint progress, strike, cooldown
 	if wd.id == "designator":
 		var dy := H - 120.0
