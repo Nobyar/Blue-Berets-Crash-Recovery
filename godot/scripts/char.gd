@@ -62,6 +62,7 @@ func setup(k: String, p: Vector3, o: Dictionary = {}) -> Char:
 		"reptilian": height = 2.1; hp = 160
 		"nordic": height = 1.95; hp = 70
 	hp_max = hp
+	if kind != "soldier" and AlienRig.has(kind): height = float(AlienRig.meta()[kind].h)   # the browser game's sizes
 	_build()
 	position = pos
 	return self
@@ -178,9 +179,12 @@ func _build() -> void:
 		# the joints stay as the animation skeleton; the placeholder shapes give way to the browser game's operator
 		for mi in find_children("*", "MeshInstance3D", true, false): mi.free()
 		rig = OpRig.new(); rig.build(self, role, fa, sl)
+	elif kind != "soldier" and AlienRig.has(kind):
+		for mi in find_children("*", "MeshInstance3D", true, false): mi.free()
+		rig = AlienRig.new(); rig.build(self, kind)
 
 # ---------------------------------------------------------------- animation
-var rig: OpRig = null
+var rig = null   # OpRig (team) or AlienRig (occupants)
 
 func animate(dt: float) -> void:
 	_animate_joints(dt)
