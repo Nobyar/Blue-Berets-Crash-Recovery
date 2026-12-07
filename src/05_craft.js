@@ -42,7 +42,6 @@ function buildCraftModel(sp, detail) {
     const gold = new THREE.MeshStandardMaterial({ color: 0xe2c56a, metalness: 0.85, roughness: 0.22, emissive: 0xffd070, emissiveIntensity: 0.14 }); gold.userData.i0 = 0.14; lights.push(gold); regMetal(gold);
     const spine = add(new THREE.CapsuleGeometry(0.55, 3.4, 8, 16).rotateX(Math.PI / 2), gold, 0, 0.55, -2.4); spine.scale.set(1.5, 0.7, 1);
     const orb = glow(0xffe890, 0.45); for (let i = -3; i <= 3; i++) { const t = Math.abs(i) / 3, o = add(new THREE.SphereGeometry(i === 0 ? 0.75 : 0.5, 14, 10), orb, i * 2.45, -0.75, -3.6 + t * t * 6.4); o.scale.y = 0.45; }
-    for (const s2 of [-1, 1]) { const tr = add(new THREE.CapsuleGeometry(0.07, 9.6, 4, 8), gold, s2 * 4.1, 0.72, -0.9); tr.rotation.set(Math.PI / 2, 0, 0); tr.rotation.y = -s2 * 0.6; tr.rotation.order = 'YXZ'; }
   }
   if (detail) craftDetail(sp, g, hull, lights);
   for (const m of hull) if (m.material.metalness >= 0.2 && !m.material.envMap) regMetal(m.material, sp === 'grey' ? 1.4 : 0.8);

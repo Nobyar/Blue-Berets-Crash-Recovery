@@ -16,6 +16,7 @@ const UI := [
 	["Graphics"], ["preset", "Quality preset", ["low", "medium", "high", "ultra"]], ["shadows", "Shadows", "bool"],
 	["bloom", "Bloom on alien lights", "bool"], ["scale", "Render scale", [0.5, 0.7, 0.85, 1.0, 1.25]],
 	["fov", "Field of view", [65, 75, 85, 95]], ["fps", "Show frame rate", "bool"],
+	["drs", "Lower resolution when the frame rate drops", "bool"],
 	["Audio"], ["vol", "Master volume", [0.0, 0.25, 0.5, 0.8, 1.0]], ["voices", "Radio voices (generated voice pack)", "bool"],
 	["Controls"], ["sens", "Mouse sensitivity", [0.5, 0.75, 1.0, 1.5, 2.0]], ["adsSens", "Aimed sensitivity (all inputs)", [0.6, 0.8, 1.0, 1.2, 1.5]],
 	["adsMode", "Aim with right mouse button", ["hold", "toggle"]], ["padSens", "Controller look speed", [0.6, 0.8, 1.0, 1.25, 1.5]],
@@ -27,7 +28,7 @@ const UI := [
 ]
 
 static func defaults() -> Dictionary:
-	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false,
+	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true,
 		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": "hold", "padSens": 1.0, "padInvert": false,
 		"rumble": true, "aimAssist": true, "touchSens": 1.0, "touchUI": "auto", "bob": 1.0, "shake": 1.0,
 		"flashSafe": false, "horror": true, "binds": {}}
@@ -56,8 +57,7 @@ static func apply(from_preset := false) -> void:
 		var p: Dictionary = PRESETS.get(s.preset, PRESETS.high)
 		s.scale = p.scale; s.shadows = p.shadows; s.bloom = p.bloom; s.dens = p.dens
 	var vp := G.main.get_viewport() if G.main else null
-	if vp:
-		vp.scaling_3d_scale = clampf(float(s.scale), 0.5, 1.25)
+	if vp: vp.scaling_3d_scale = render_scale()
 	if G.world and is_instance_valid(G.world):
 		if G.world.sun: G.world.sun.shadow_enabled = bool(s.shadows)
 		if G.world.env: G.world.env.glow_enabled = bool(s.bloom)
@@ -67,6 +67,23 @@ static func apply(from_preset := false) -> void:
 			"on": G.controls.touch_on()
 			"off": if G.controls.hud_touch: G.controls.touch = false; G.controls.hud_touch.visible = false
 	save()
+
+## 3D render resolution (resize() in the JS): the preset's scale x the dynamic scale G.drs, with the screen's pixel
+## density counted at no more than 2x and the whole frame kept under the preset's pixel budget, so a phone's 2.6x
+## screen or a 4K monitor does not multiply the load. Godot renders the web canvas at the full devicePixelRatio.
+const PX_BUDGET := {"low": 1.2e6, "medium": 2.4e6, "high": 4.4e6, "ultra": 9.5e6}
+const DPR_CAP := 2.0
+static func render_scale() -> float:
+	# real canvas pixels: the viewport's own size is in UI units once the phone UI is scaled up (content_scale_factor)
+	var px := Vector2(DisplayServer.window_get_size())
+	return scale_for(float(G.settings.scale), G.drs, px, DisplayServer.screen_get_scale(), str(G.settings.preset))
+
+static func scale_for(scale: float, drs: float, px: Vector2, dpr: float, preset: String) -> float:
+	var k := clampf(scale, 0.5, 1.25) * drs
+	if dpr > DPR_CAP: k *= DPR_CAP / dpr
+	var cap: float = PX_BUDGET.get(preset, 4.4e6)
+	if px.x * px.y * k * k > cap: k = sqrt(cap / (px.x * px.y))
+	return clampf(k, 0.35, 1.25)
 
 # ---------------------------------------------------------------- pause menu
 static func build_menu(parent: Node, on_resume: Callable, on_exit: Callable) -> Control:
