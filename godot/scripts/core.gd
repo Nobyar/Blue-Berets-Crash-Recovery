@@ -157,6 +157,25 @@ static func sstep(a: float, b: float, x: float) -> float:
 func gi(i: int, j: int) -> int:
 	return j * NV + i
 
+# ---------------------------------------------------------------- asset loading
+## A JSON file as a Dictionary; {} (with an error in the log) if it is missing or broken, so a bad asset never
+## takes the game down with it.
+func read_json(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path): push_error("missing " + path); return {}
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (d is Dictionary): push_error("bad JSON in " + path); return {}
+	return d
+
+## An exported model as a fresh node tree; an empty Node3D (with an error in the log) if it is missing.
+func scene(path: String) -> Node3D:
+	var ps = load(path) if ResourceLoader.exists(path) else null
+	if ps is PackedScene:
+		var n = ps.instantiate()
+		if n is Node3D: return n
+		if n: n.free()
+	push_error("missing model " + path)
+	return Node3D.new()
+
 ## Loads the height field, biome ids, trails and colour map baked by tools/bake_terrain.mjs from the browser game's own code.
 func load_terrain() -> void:
 	var f := FileAccess.open("res://data/%s.hgt" % map_id, FileAccess.READ)

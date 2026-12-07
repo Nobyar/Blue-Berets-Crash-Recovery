@@ -17,9 +17,28 @@ static func load_db() -> Dictionary:
 	if FileAccess.file_exists(path): d = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not (d is Dictionary) or not d.has("users"): d = {"v": 1, "current": null, "users": {}, "guest": []}
 	if not (d.get("guest") is Array): d.guest = []
-	if d.current != null and not d.users.has(d.current): d.current = null
+	if not (d.get("users") is Dictionary): d.users = {}
+	for k in d.users.keys():
+		var u = d.users[k]
+		if not (u is Dictionary) or not (u.get("name") is String): d.users.erase(k); continue
+		if not (u.get("pin") is String): u.pin = ""
+		u.rounds = _clean(u.get("rounds"))
+	d.guest = _clean(d.guest)
+	if d.get("current") != null and not d.users.has(d.current): d.current = null
 	db = d
 	return db
+
+## Keeps only well-formed sortie rows (a hand-edited or older file can't break the record page).
+static func _clean(rs) -> Array:
+	if not (rs is Array): return []
+	var need := ["outcome", "map", "species", "time", "shots", "hits"]
+	var out := []
+	for r in rs:
+		if not (r is Dictionary): continue
+		var ok := true
+		for k in need: if not r.has(k): ok = false
+		if ok and Core.SPECIES.has(r.species): out.append(r)
+	return out
 
 static func save() -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)

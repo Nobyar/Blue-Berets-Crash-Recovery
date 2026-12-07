@@ -4,7 +4,7 @@ extends Node3D
 ## truck that convoys behind the player. Snowmobiles are lighter and quicker, carve on their skis and lean into turns.
 
 ## layout from the export (wheel spots, half extents, seat, chase camera)
-static var VEH: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://models/veh.json"))
+static var VEH: Dictionary = {}
 
 var pos := Vector3.ZERO
 var yaw := 0.0
@@ -46,7 +46,8 @@ func _build(_col: Color) -> void:
 	# the browser game's own model (tools/bake_vehicles.mjs), set down so its lowest point (tyres / skis) meets the ground
 	body = Node3D.new()
 	add_child(body)
-	var scn: Node3D = load("res://models/veh_%s.glb" % kind).instantiate()
+	if VEH.is_empty(): VEH = Core.read_json("res://models/veh.json")
+	var scn: Node3D = Core.scene("res://models/veh_%s.glb" % kind)
 	body.add_child(scn)
 	var lo := 1e9
 	for mi in scn.find_children("*", "MeshInstance3D", true, false):

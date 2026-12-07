@@ -43,10 +43,8 @@ var _sfx_cache := {}
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var v = JSON.parse_string(FileAccess.get_file_as_string("res://audio/voices.json"))
-	if v: vo_dur = v.dur
-	var s = JSON.parse_string(FileAccess.get_file_as_string("res://audio/sfx.json"))
-	if s: sfx_dur = s.dur
+	vo_dur = Core.read_json("res://audio/voices.json").get("dur", {})
+	sfx_dur = Core.read_json("res://audio/sfx.json").get("dur", {})
 	_voice = AudioStreamPlayer.new()
 	_voice.bus = "Master"
 	add_child(_voice)
@@ -111,7 +109,8 @@ func _start_voice(role: String, parts: Array) -> float:
 func _next_part() -> void:
 	if _vo_parts.is_empty(): return
 	var k: String = _vo_parts.pop_front()
-	var st: AudioStream = load("res://audio/vo/%s.mp3" % k)
+	var vp := "res://audio/vo/%s.mp3" % k
+	var st: AudioStream = load(vp) if ResourceLoader.exists(vp) else null
 	if st == null: _next_part(); return
 	_voice.stream = st
 	_voice.volume_db = linear_to_db(settings.vol)
@@ -120,8 +119,9 @@ func _next_part() -> void:
 ## One-shot voice clip (the briefing officer). Returns its length in seconds, or 0.
 func play_brief(text: String) -> float:
 	var k := "brief_" + Core.vhash(text)
-	if not sfx_dur.has(k): return 0.0
-	_voice.stream = load("res://audio/sfx/%s.mp3" % k)
+	var bp := "res://audio/sfx/%s.mp3" % k
+	if not sfx_dur.has(k) or not ResourceLoader.exists(bp): return 0.0
+	_voice.stream = load(bp)
 	_voice.volume_db = linear_to_db(settings.vol)
 	_voice.play()
 	return float(sfx_dur[k])
