@@ -285,8 +285,7 @@ func _process(dt: float) -> void:
 		if G.controls.vhit.get("pause", false):
 			G.controls.vhit.erase("pause")
 			set_paused(not paused)
-		if G.controls.vhit.get("map", false) and hud and hud.has_method("toggle_map"):
-			G.controls.vhit.erase("map")
+
 	if brief:
 		brief_t += dt
 		var line: String = INTRO[brief_i][0]
@@ -438,6 +437,23 @@ func _controls_test(a: Array) -> void:
 	print("rebound forward walk %.2f m" % w2)
 	if w2 < 1.0: fails.append("rebound key did not move the player")
 	G.controls.reset_binds()
+	# tactical map (M) and pulse array (T)
+	P._pressed[KEY_M] = true
+	await _step(3)
+	if not hud.tacmap.visible: fails.append("map did not open")
+	await _save(out + "/tacmap.png")
+	P._pressed[KEY_M] = true
+	await _step(2)
+	if hud.tacmap.visible: fails.append("map did not close")
+	P._pressed[KEY_T] = true
+	await _step(2)
+	if G.mission.pulse_cd <= 0: fails.append("pulse array did not fire")
+	print("pulse cd %.1f" % G.mission.pulse_cd)
+	# weapon arrows
+	var w0: int = P.w
+	P.cycle(1)
+	if P.w != (w0 + 1) % P.WEAPONS.size(): fails.append("weapon arrow did not cycle")
+	P.select(0)
 	# pause menu (as Start / the touch MENU button send it) and settings
 	G.controls.vhit["pause"] = true
 	await get_tree().process_frame; await get_tree().process_frame

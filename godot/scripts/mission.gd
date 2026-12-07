@@ -148,6 +148,7 @@ func tick(dt: float) -> void:
 			timers.remove_at(i)
 			f.call()
 	ping_cd -= dt
+	pulse_cd = maxf(0.0, pulse_cd - dt)
 	_summon()
 	_phase(dt)
 	if player.veh:
@@ -713,6 +714,44 @@ func ping() -> void:
 	var b := digits3(Core.bearing_deg(target.x - player.pos.x, target.z - player.pos.z))
 	var r := rng_str(target, 50)
 	G.radio("viewer", "Bearing %s. Range %s meters." % ["-".join(spell(b)), r], {"vo": ["Bearing"] + spell(b) + ["Range"] + spell(r) + ["meters."], "pri": 2})
+
+## Pulse array (T, LB+RB, touch PULSE; or fire while driving the truck), as the pulse-array block in 05_craft.js:
+## an 18 s recharge, a ring of light off the truck, and up to 32 disruption on a craft within 1500 m of it.
+var pulse_cd := 0.0
+func pulse(manual: bool) -> void:
+	var tr = null
+	for v in parked: if v.kind == "pulse": tr = v
+	if tr == null: return
+	if pulse_cd > 0:
+		if not manual: G.radio("weapons", "Array recharging — %d seconds." % ceili(pulse_cd), {"vo": ["Array recharging."]})
+		return
+	pulse_cd = 18.0
+	var c := craft
+	var fl: bool = c != null and c.state == "flying" and c.summon <= 0 and c.visible
+	var at: Vector3 = tr.pos + Vector3(0, 4, 0)
+	var ring := CPUParticles3D.new()
+	world.add_child(ring); ring.global_position = at
+	ring.one_shot = true; ring.explosiveness = 1.0; ring.amount = 64; ring.lifetime = 2.2
+	var q := QuadMesh.new(); q.size = Vector2(6, 6)
+	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.vertex_color_use_as_albedo = true
+	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = m; ring.mesh = q
+	ring.direction = Vector3(1, 0.25, 0); ring.spread = 180; ring.flatness = 0.92; ring.initial_velocity_min = 150; ring.initial_velocity_max = 165
+	ring.gravity = Vector3.ZERO; ring.color = Color(0.5, 0.8, 2.4, 1)
+	ring.emitting = true
+	fx.append({"kind": "once", "node": ring, "t": 0.0, "life": 2.6})
+	var l := OmniLight3D.new(); l.light_color = Color(0.38, 0.63, 1.0); l.omni_range = 600; l.light_energy = 8
+	world.add_child(l); l.global_position = at + Vector3(0, 1, 0)
+	fx.append({"kind": "flash", "node": l, "t": 0.0})
+	G.sfx("exp1", tr.pos, -4.0, 0.7, 4000)
+	if G.controls: G.controls.rumble(0.6, 0.4, 0.4)
+	var dd: float = c.pos.distance_to(tr.pos) if fl else 1e9
+	if dd < 1500.0:
+		c.dis = minf(100.0, c.dis + 32.0 * (1.0 - dd / 2600.0)); c.beam_t = 1.2
+		if c.dis >= 100.0: c.disable()
+		G.radio("weapons", "Pulse away — good effect on target.")
+	else:
+		G.radio("weapons", "Pulse away. No effect — target outside fifteen hundred meters of the truck." if fl else "Pulse away. Nothing up there to hit.")
 
 func on_exit_vehicle(_v: Node3D) -> void:
 	pass

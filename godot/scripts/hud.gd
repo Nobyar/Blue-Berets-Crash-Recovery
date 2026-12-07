@@ -11,6 +11,16 @@ var ov_mat: ShaderMaterial
 var panel: PanelContainer
 var panel_label: RichTextLabel
 var debug_txt := ""
+var tacmap: Control
+var wprev_rect := Rect2()
+var wnext_rect := Rect2()
+
+## A click on the weapon arrows while the mouse is free (paused-out, or before the first click captures it).
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and G.player and G.player.veh == null and not (G.main and G.main.paused):
+		if e.device != InputEvent.DEVICE_ID_EMULATION and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			if wprev_rect.has_point(e.position): G.player.cycle(-1); get_viewport().set_input_as_handled()
+			elif wnext_rect.has_point(e.position): G.player.cycle(1); get_viewport().set_input_as_handled()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -38,6 +48,8 @@ func _ready() -> void:
 	panel.add_child(panel_label)
 	panel.visible = false
 	add_child(panel)
+	tacmap = load("res://scripts/tacmap.gd").new()
+	add_child(tacmap)
 
 func radio_line(e: Dictionary) -> void:
 	radio = e
@@ -109,7 +121,21 @@ func _draw() -> void:
 	_txt("HP %d" % p.hp, Vector2(24, H - 60), 13, Color.WHITE)
 	# weapon
 	var wd: Dictionary = p.wdef()
-	_txt(wd.name, Vector2(W - 324, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	# weapon selector (PR 10): ◀ name ▶ and the slot row; the arrows take a click or a tap
+	var nw := font.get_string_size(wd.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	wnext_rect = Rect2(W - 24 - 26, H - 80, 26, 22)
+	wprev_rect = Rect2(W - 24 - 26 - 10 - nw - 10 - 26, H - 80, 26, 22)
+	if p.veh == null:
+		for rr in [wprev_rect, wnext_rect]:
+			draw_rect(rr, Color(0.016, 0.03, 0.04, 0.5)); draw_rect(rr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
+		_txt("◀", wprev_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
+		_txt("▶", wnext_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
+	_txt(wd.name, Vector2(W - 24 - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
+	for i in p.WEAPONS.size():
+		var sr := Rect2(W - 24 - (p.WEAPONS.size() - i) * 20, H - 124, 17, 15)
+		var on: bool = i == p.w
+		draw_rect(sr, Color(0.91, 0.89, 0.81) if on else Color(0, 0, 0, 0.3)); draw_rect(sr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
+		_txt(str(i + 1), sr.position + Vector2(0, 0), 11, Color(0.07, 0.07, 0.07) if on else Color(0.7, 0.7, 0.7), HORIZONTAL_ALIGNMENT_CENTER, 17)
 	if wd.has("mag"):
 		var s := "%d / %d" % [p.ammo[p.w], p.reserve[p.w]]
 		if p.reload_t > 0: s = "RELOADING"
