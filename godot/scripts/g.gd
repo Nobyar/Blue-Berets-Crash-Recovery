@@ -30,6 +30,7 @@ var species := "grey"
 var stats := {}
 var combat_log: Array = []
 var god := false
+var drs := 1.0             # dynamic resolution factor (main._drs_tick), 0.55 to 1
 var settings := Settings.defaults()
 var main: Node            # the entry scene (pause state, menus)
 var controls: Controls     # controller / touch input and key bindings
