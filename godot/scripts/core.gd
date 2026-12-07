@@ -68,6 +68,7 @@ var SITES := {}
 var PADS: Array = []
 var TRAIL_RAW: Array = []
 var TRAILS: Array = []
+var CLEARS: Array = []   # [x, z, r] circles kept free of ground plants (the crash furrow)
 var AREA := Vector3.ZERO
 
 var H := PackedFloat32Array()
@@ -185,6 +186,7 @@ func load_terrain() -> void:
 	var meta: Dictionary = JSON.parse_string(f.get_buffer(n).get_string_from_utf8())
 	f.close()
 	TRAILS = meta.trails
+	CLEARS = []
 	PADS = meta.pads
 	var tex: Texture2D = load("res://data/%s_col.png" % map_id)
 	COLMAP = tex.get_image()
@@ -266,6 +268,11 @@ func biome_at(x: float, z: float) -> int:
 	var i := clampi(roundi((x + HALF) / CELL), 0, N)
 	var j := clampi(roundi((z + HALF) / CELL), 0, N)
 	return BIO[gi(i, j)]
+
+func in_clear(x: float, z: float) -> bool:
+	for p in CLEARS:
+		if (x - p[0]) ** 2 + (z - p[1]) ** 2 < p[2] * p[2]: return true
+	return false
 
 func in_pad(x: float, z: float, k: float = 1.0) -> bool:
 	for p in PADS:
