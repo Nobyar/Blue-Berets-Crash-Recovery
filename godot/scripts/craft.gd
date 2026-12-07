@@ -35,7 +35,9 @@ var fall_goal := Vector3.ZERO
 var settle_t := 0.0
 var light_k := 1.0
 var spin := 0.0
-var lights: Array[StandardMaterial3D] = []
+var lights: Array = []   # [material, i0, pulse, o0] for each material the JS flickers (named "L|i0|pulse|o0")
+var skins: Array[BaseMaterial3D] = []
+var hull_meshes: Array = []   # the craft model's meshes, for seating the wreck and finding the hatch   # hull and fitting materials, darkened when it wrecks
 var glow: OmniLight3D
 var hull: Node3D
 var drones: Array = []
@@ -65,70 +67,21 @@ func setup(sp: String) -> void:
 func _build() -> void:
 	hull = Node3D.new()
 	add_child(hull)
-	var k: float = R / S.R
 	var lc: Color = S.light
-	match species:
-		"grey":
-			var hm := Mk.metal(Color(0.8, 0.83, 0.85), 0.12, 0.85)
-			var prof := [[0, 0.95], [2.6, 0.85], [3.1, 0.7], [4.6, 0.5], [6.2, 0.2], [6.9, 0.04], [7, 0], [6.9, -0.05], [6.0, -0.3], [4.2, -0.6], [2.4, -0.82], [1.4, -0.9], [0, -0.9]]
-			var p2 := []
-			for p in prof: p2.append([p[0] * k, p[1] * k])
-			Mk.inst(hull, Mk.lathe(p2, 72), hm)
-			var dm := Mk.metal(Color(0.7, 0.76, 0.8), 0.06, 0.9)
-			Mk.sphere(hull, 2.7 * k, dm, Vector3(0, 0.8 * k, 0), Vector3(1, 0.72, 1), 40)
-			var tor := TorusMesh.new(); tor.inner_radius = 2.65 * k; tor.outer_radius = 2.85 * k; tor.rings = 48
-			Mk.inst(hull, tor, hm, Vector3(0, 0.82 * k, 0))
-			for i in 18:
-				var a := TAU * i / 18
-				var m := Mk.emissive(lc, 5.0); lights.append(m)
-				Mk.sphere(hull, 0.16 * k, m, Vector3(cos(a) * 6.55 * k, -0.12 * k, sin(a) * 6.55 * k), Vector3.ONE, 8)
-			var bm := Mk.emissive(Color(1, 1, 1), 8.0); lights.append(bm)
-			Mk.cyl(hull, 1.2 * k, 1.2 * k, 0.05, bm, Vector3(0, -0.92 * k, 0), Vector3.ZERO, 32)
-		"insectoid":
-			var cm := Mk.mat(Color(0.12, 0.14, 0.1), 0.35, 0.3)
-			var prof := [[0, 0.8], [2.0, 0.75], [4.0, 0.45], [5.6, 0.15], [6, 0], [5.6, -0.2], [3.6, -0.55], [1.5, -0.75], [0, -0.8]]
-			var p2 := []
-			for p in prof: p2.append([p[0] * k, p[1] * k])
-			Mk.inst(hull, Mk.lathe(p2, 48), cm)
-			for i in 9:
-				var a := TAU * i / 9
-				var rib := Mk.box(hull, Vector3(5.2 * k, 0.12 * k, 0.4 * k), cm, Vector3(cos(a) * 2.8 * k, 0.45 * k, sin(a) * 2.8 * k), Vector3(0, -a, -0.17))
-			for i in 24:
-				var a := TAU * i / 24
-				var m := Mk.emissive(lc, 4.0); lights.append(m)
-				Mk.sphere(hull, 0.12 * k, m, Vector3(cos(a) * 5.75 * k, 0.0, sin(a) * 5.75 * k), Vector3.ONE, 6)
-			for d in 4:
-				var dn := Node3D.new(); add_child(dn)
-				var dp := []
-				for p in prof: dp.append([p[0] * k * 0.28, p[1] * k * 0.28])
-				Mk.inst(dn, Mk.lathe(dp, 24), cm)
-				var m2 := Mk.emissive(lc, 4.0); lights.append(m2)
-				Mk.cyl(dn, 1.4 * k * 0.28 * 4, 1.4 * k * 0.28 * 4, 0.1, m2, Vector3(0, -0.2, 0), Vector3.ZERO, 16)
-				drones.append(dn)
-		"reptilian":
-			var wm := Mk.metal(Color(0.92, 0.92, 0.9), 0.22, 0.15)
-			var cap := Mk.capsule(hull, 2.6 * k, 9 * k * 2, wm, Vector3.ZERO, Vector3(0, 0, PI / 2))
-			var m := Mk.emissive(Color(1.0, 0.45, 0.15), 2.5); lights.append(m)
-			var band := Mk.capsule(hull, 2.62 * k, 9 * k * 1.2, m, Vector3.ZERO, Vector3(0, 0, PI / 2))
-			band.scale = Vector3(1, 1, 0.08)
-			var aura := StandardMaterial3D.new()
-			aura.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			aura.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; aura.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			aura.albedo_color = Color(1.0, 0.4, 0.12, 0.12); aura.cull_mode = BaseMaterial3D.CULL_FRONT
-			var halo := Mk.capsule(hull, 3.6 * k, 9 * k * 2.3, aura, Vector3.ZERO, Vector3(0, 0, PI / 2))
-			halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		"nordic":
-			var gm := Mk.metal(Color(0.95, 0.82, 0.5), 0.15, 1.0)
-			for s in [-1, 1]:
-				var wing := Node3D.new(); hull.add_child(wing)
-				wing.rotation.y = s * 0.62
-				var c := Mk.capsule(wing, 1.6 * k, 9 * k, gm, Vector3(s * 3.6 * k, 0, 1.6 * k), Vector3(0, 0, PI / 2))
-				c.scale = Vector3(1, 1, 1.6)
-				c.scale.y = 0.35
-				for i in 6:
-					var m := Mk.emissive(Color(1.0, 0.85, 0.5), 3.0); lights.append(m)
-					Mk.sphere(wing, 0.22 * k, m, Vector3(s * (1.5 + i * 1.1) * k, -0.4 * k, 2.6 * k), Vector3.ONE, 8)
-			Mk.sphere(hull, 2.4 * k, gm, Vector3(0, 0, 0), Vector3(1.2, 0.4, 1.0), 24)
+	# the browser game's own craft (buildCraftModel + craftDetail), baked by tools/bake_craft.mjs at model scale
+	var mdl := Core.scene("res://models/craft_%s.glb" % species)
+	mdl.scale = Vector3.ONE * Core.CRAFT_SCALE
+	hull.add_child(mdl)
+	_take_lights(mdl)
+	for mi in mdl.find_children("*", "MeshInstance3D", true, false): hull_meshes.append(mi)
+	if species == "insectoid":
+		for d in 5:
+			var dn := Node3D.new(); add_child(dn)
+			var dm := Core.scene("res://models/craft_drone.glb")
+			dm.scale = Vector3.ONE * 0.55
+			dn.add_child(dm)
+			_take_lights(dm)
+			drones.append(dn)
 	glow = OmniLight3D.new()
 	glow.light_color = lc
 	glow.omni_range = R * 7.0
@@ -137,6 +90,51 @@ func _build() -> void:
 	add_child(glow)
 	for mi in find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+## Give this craft its own copies of the imported materials (so flicker and wreck damage don't leak into the next
+## mission's craft) and sort them: flickering lights, additive glow shells, hull skin.
+func _take_lights(root: Node) -> void:
+	var seen := {}
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m3 := mi as MeshInstance3D
+		m3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		for i in m3.mesh.get_surface_count():
+			var src := m3.mesh.surface_get_material(i) as BaseMaterial3D
+			if src == null: continue
+			if not seen.has(src):
+				var m := src.duplicate() as BaseMaterial3D
+				var nm := String(src.resource_name)
+				if nm.begins_with("halo"):
+					m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+					m.cull_mode = BaseMaterial3D.CULL_FRONT
+					m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+					m.disable_receive_shadows = true
+					nm = nm.substr(4)
+				if nm.begins_with("L|"):
+					var f := nm.split("|")
+					lights.append([m, float(f[1]), f[2] == "1", float(f[3])])
+					if m.albedo_texture: skins.append(m)   # the reptilian / nordic hull itself glows faintly
+				elif not m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+					skins.append(m)
+					if species == "insectoid" and nm == "hull":
+						# the JS chitin is wet and iridescent with a strong green sheen (sheenColor 0x40ff90), which Godot's
+						# material has no slot for: a green rim and a greener base colour read the same (no glow, so it goes dark at night)
+						m.rim_enabled = true; m.rim = 0.8; m.rim_tint = 0.0
+						m.albedo_color = m.albedo_color.lerp(Color(0.2, 0.75, 0.42), 0.28)
+				seen[src] = m
+			m3.set_surface_override_material(i, seen[src])
+			if (seen[src] as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+				m3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## Light levels as the JS sets them each frame: i0 x k, a slow breathing pulse on the grey's belly light, opacity for glow shells.
+func _set_lights(k: float) -> void:
+	var pulse := 0.5 + 0.5 * sin(t * 1.3)
+	for L in lights:
+		var m: BaseMaterial3D = L[0]
+		if L[3] > 0.0: m.albedo_color.a = L[3] * k * (0.8 + 0.2 * sin(t * 1.3))
+		else: m.emission_energy_multiplier = L[1] * k * ((0.12 + 0.88 * pulse * pulse) if L[2] else 1.0)
 
 # ---------------------------------------------------------------- flight
 func _sky_spot(from_player: Vector3, ev: Dictionary) -> Vector3:
@@ -199,7 +197,7 @@ func _process(dt: float) -> void:
 	var stut := 1.0
 	if state == "flying" and dis > 20.0 and randf() < dis / 300.0: stut = randf() * 0.3
 	if state == "wrecked": stut = light_k * (0.6 + 0.4 * sin(t * 7.0)) if randf() > 0.05 else 0.0
-	for m in lights: m.emission_energy_multiplier = (4.0 + 2.0 * sin(t * 2.5)) * stut
+	_set_lights(stut)
 	glow.light_energy = 3.0 * stut
 
 func _fly(dt: float) -> void:
@@ -227,7 +225,7 @@ func _fly(dt: float) -> void:
 	var tilt := Vector3(vel.z, 0, -vel.x) * 0.004
 	if species in ["reptilian", "nordic"]:
 		var hd := Core.yaw_to(vel.x, vel.z) if Vector2(vel.x, vel.z).length() > 2 else rotation.y
-		rotation = Vector3(tilt.x, lerp_angle(rotation.y, hd + PI / 2 if species == "reptilian" else hd, dt * 1.5), tilt.z)
+		rotation = Vector3(tilt.x, lerp_angle(rotation.y, hd, dt * 1.5), tilt.z)
 	else:
 		hull.rotation.y = spin
 		rotation = Vector3(tilt.x, 0, tilt.z)
@@ -307,11 +305,26 @@ func _settle() -> void:
 	b = Basis(Quaternion(Vector3.UP, n)) * b
 	var rect := Core.deform(pos.x, pos.z, R * 1.3, 0.7, 0.5)
 	G.world.refresh_rect(rect, pos, R * 1.3)
-	pos.y = Core.height_at(pos.x, pos.z) + R * 0.06
 	basis = b
+	# half-buried like seatWreck: the lowest point of the tilted hull sits 18% of its height below ground
+	var lo := INF; var hi := -INF
+	for mi in hull_meshes:
+		var m3 := mi as MeshInstance3D
+		var xf: Transform3D = Transform3D(b, Vector3.ZERO) * hull.transform * (global_transform.affine_inverse() * m3.global_transform)
+		var bb := m3.get_aabb()
+		for k in 8:
+			var y := (xf * bb.get_endpoint(k)).y
+			lo = minf(lo, y); hi = maxf(hi, y)
+	pos.y = Core.height_at(pos.x, pos.z) + (-lo - 0.18 * (hi - lo) if lo < INF else R * 0.06)
 	rotation = basis.get_euler()
 	position = pos
 	light_k = 0.6 if species == "nordic" else 0.35
+	# crumpleWreck: dented, and hull and fittings scorched darker and duller
+	_crumple()
+	var dk: float = {"reptilian": 0.45, "grey": 0.7}.get(species, 0.6)
+	for m in skins:
+		m.albedo_color = Color(m.albedo_color.r * dk, m.albedo_color.g * dk, m.albedo_color.b * dk, m.albedo_color.a)
+		m.roughness = minf(1.0, m.roughness + 0.25)
 	smoke = _emitter("smoke")
 	smoke.position = Vector3(0, R * 0.2, 0)
 	smoke.emitting = true
@@ -325,7 +338,78 @@ func _settle() -> void:
 	hatch_p = pos + side * rim
 	hatch_p.y = maxf(Core.height_at(hatch_p.x, hatch_p.z) + 1.0, pos.y + 0.3)
 	hatch_n = side
+	_hatch_on_skin(side)
 	if G.mission: G.mission.on_wreck_settled(self)
+
+## crumpleWreck: the whole hull (skin and fittings together, so nothing floats off a dent) pushed in and squashed by
+## low-frequency noise in model space, as the JS does it. Meshes are rebuilt per surface; materials stay as they are.
+func _crumple() -> void:
+	var mdl: Node3D = hull.get_child(0)
+	for mi in hull_meshes:
+		var m3 := mi as MeshInstance3D
+		var to_m: Transform3D = mdl.global_transform.affine_inverse() * m3.global_transform   # mesh -> model units
+		var from_m := to_m.affine_inverse()
+		var src := m3.mesh
+		var out := ArrayMesh.new()
+		var mats: Array = []
+		for si in src.get_surface_count():
+			var mat := m3.get_surface_override_material(si)
+			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+				out.add_surface_from_arrays(src.surface_get_primitive_type(si), src.surface_get_arrays(si)); mats.append(mat); continue
+			var arr := src.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			for i in vs.size():
+				var v := to_m * vs[i]
+				var k := 1.0 - 0.16 * Core.vnoise(v.x * 0.9 + 3.0, v.z * 0.9 + v.y)
+				v = Vector3(v.x * k, v.y * (k - 0.1 * Core.vnoise(v.x * 2.0, v.z * 2.0)), v.z * k)
+				vs[i] = from_m * v
+			arr[Mesh.ARRAY_VERTEX] = vs
+			arr[Mesh.ARRAY_TANGENT] = null
+			var st := SurfaceTool.new()
+			st.create_from_arrays(arr, src.surface_get_primitive_type(si))
+			st.generate_normals()
+			if arr[Mesh.ARRAY_TEX_UV] != null: st.generate_tangents()
+			st.commit(out)
+			mats.append(mat)
+		m3.mesh = out
+		for si in mats.size(): m3.set_surface_override_material(si, mats[si])
+
+## Put the hatch on the actual skin (findHatchSpot): walk in from outside on the FOB side at standing reach until
+## the ray meets the hull; the hatch faces back along the ray. Keeps the rim guess if the hull is out of reach there.
+func _hatch_on_skin(side: Vector3) -> void:
+	var tris: Array = []
+	for mi in hull_meshes:
+		var m3 := mi as MeshInstance3D
+		var xf := Transform3D(basis, pos) * hull.transform * (global_transform.affine_inverse() * m3.global_transform)
+		for si in m3.mesh.get_surface_count():
+			var mat := m3.get_surface_override_material(si)
+			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD: continue   # glow shells
+			var arr := m3.mesh.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
+			for i in range(0, ix.size() - 2, 3): tris.append([xf * vs[ix[i]], xf * vs[ix[i + 1]], xf * vs[ix[i + 2]]])
+	for turn in [0.0, 0.35, -0.35, 0.7, -0.7]:
+		var dir := -side.rotated(Vector3.UP, turn)
+		var o := pos - dir * R * 2.5
+		for hh in [1.3, 1.7, 1.0, 2.2, 0.7]:
+			var from := Vector3(o.x, Core.height_at(pos.x - dir.x * R, pos.z - dir.z * R) + hh, o.z)
+			var best := INF; var hit := Vector3.ZERO; var nrm := Vector3.ZERO
+			for tr in tris:
+				if (tr[0].y > from.y and tr[1].y > from.y and tr[2].y > from.y) or (tr[0].y < from.y and tr[1].y < from.y and tr[2].y < from.y): continue
+				var r = Geometry3D.ray_intersects_triangle(from, dir, tr[0], tr[1], tr[2])
+				if r != null:
+					var d: float = (r - from).length()
+					if d < best: best = d; hit = r; nrm = (tr[1] - tr[0]).cross(tr[2] - tr[0]).normalized()
+			if best < INF:
+				if nrm.dot(dir) > 0: nrm = -nrm
+				if absf(nrm.y) > 0.75: continue   # a near-flat patch of roof or belly: no door there
+				var ground := Core.height_at(hit.x, hit.z)
+				if hit.y - ground < 0.4 or hit.y - ground > 2.4: continue
+				hatch_p = hit
+				hatch_n = Vector3(nrm.x, 0, nrm.z).normalized()
+				return
+	print("hatch: no reachable skin on the FOB side, rim fallback (", species, ")")
+	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + 1.2
 
 func _wrecked(dt: float) -> void:
 	light_k = maxf(0.08, light_k - dt * 0.004)

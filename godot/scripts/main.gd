@@ -51,6 +51,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
+	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -466,6 +467,37 @@ func _ops(a: Array, aliens := false) -> void:
 	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
 	cam.look_at(ctr, Vector3.UP)
 	cam.current = true
+	await _save(a[2])
+	get_tree().quit()
+
+## One craft in daylight for a look at the model: --craft <species> <out.png> [wreck] [yaw deg]
+func _craft_shot(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	world.tod = 11.0; world.update_time(0.0)
+	var c = load("res://scripts/craft.gd").new()
+	world.add_child(c)
+	c.setup(a[1])
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	var wreck: bool = a.size() > 3 and a[3] == "wreck"
+	c.pos = Vector3(F.x, Core.height_at(F.x, F.z) + (0.0 if wreck else c.R * 0.6), F.z)
+	c.position = c.pos; c.visible = true
+	if wreck:
+		var t0 := Time.get_ticks_msec()
+		c._settle()
+		print("settle ms ", Time.get_ticks_msec() - t0, " hatch ", c.hatch_p, " n ", c.hatch_n, " above ground ", c.hatch_p.y - Core.height_at(c.hatch_p.x, c.hatch_p.z))
+		Mk.sphere(world, 0.35, Mk.emissive(Color(1, 0, 0), 4.0), c.hatch_p, Vector3.ONE, 12)
+	c._set_lights(1.0 if not wreck else c.light_k)
+	var cam := Camera3D.new(); cam.fov = 45; cam.far = 4000; add_child(cam)
+	var yo := deg_to_rad(float(a[4])) if a.size() > 4 else 30.0
+	var ctr: Vector3 = c.pos + Vector3(0, c.R * 0.1, 0)
+	cam.position = ctr + Vector3(sin(yo), 0, cos(yo)) * c.R * 2.6 + Vector3(0, c.R * 0.55, 0)
+	cam.position.y = maxf(cam.position.y, Core.height_at(cam.position.x, cam.position.z) + 1.7)
+	cam.look_at(ctr, Vector3.UP)
+	cam.current = true
+	for k in 5: await get_tree().process_frame
 	await _save(a[2])
 	get_tree().quit()
 
