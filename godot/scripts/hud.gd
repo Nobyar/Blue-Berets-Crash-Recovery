@@ -150,8 +150,13 @@ func _draw() -> void:
 	var pr := _prompt(p)
 	if pr != "": _txt(pr, Vector2(W / 2 - 200, H / 2 + 60), 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 400)
 	if debug_txt != "": _txt(debug_txt, Vector2(24, 140), 13, Color(1, 1, 0.6))
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and G.phase != "done" and not get_tree().paused:
+	var ctl := G.controls
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and G.phase != "done" and not get_tree().paused and not (G.main and G.main.paused) and not (ctl and (ctl.touch or ctl.pad_on)):
 		_txt("Click to play", Vector2(W / 2 - 100, H / 2 - 30), 18, NEON, HORIZONTAL_ALIGNMENT_CENTER, 200)
+	if ctl and ctl.note_t > 0:
+		_txt(ctl.note, Vector2(W / 2 - 200, 18), 14, Color(0.91, 0.89, 0.81, minf(1.0, ctl.note_t / 0.4)), HORIZONTAL_ALIGNMENT_CENTER, 400)
+	if G.settings.get("fps", false):
+		_txt("%d FPS" % Engine.get_frames_per_second(), Vector2(W - 90, H - 120), 11, Color(0.7, 0.7, 0.7))
 
 ## RAD-7 readout and tracker dial (radDial() in 06_game.js): dose rate, bar, bearing wedge to the hottest untagged source.
 func _rad_panel(p, W: float, H: float) -> void:

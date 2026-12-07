@@ -110,10 +110,10 @@ func tick(dt: float) -> void:
 	if driver:
 		var p = G.player
 		thr = (1.0 if p.key(KEY_W) else 0.0) - (1.0 if p.key(KEY_S) else 0.0)
-		thr += Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)
 		st = (1.0 if p.key(KEY_A) else 0.0) - (1.0 if p.key(KEY_D) else 0.0)
-		var lx := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
-		if absf(lx) > 0.15: st -= lx
+		if G.controls:   # controller triggers / touch stick (pull back = reverse)
+			thr += G.controls.throttle - G.controls.move.y * (1.0 if G.controls.touch else 0.0)
+			st -= G.controls.move.x
 		brake = p.key(KEY_SPACE)
 		if crumbs.is_empty() or crumbs[-1].distance_to(pos) > 8.0:
 			crumbs.append(pos)

@@ -76,7 +76,6 @@ var des_on_target := false
 # RAD-7 state (radm in 06_game.js)
 var radm := {"on": false, "v": 0.1, "dir": 0.0, "click": 0.0, "tgt": false, "td": 0.0, "tdir": 0.0, "show": 0.0, "k": 0.0, "n": 0}
 var _click: AudioStreamPlayer
-var _pad_lb := false
 
 var cam: Camera3D
 var vm_root: Node3D
@@ -188,38 +187,48 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_mouse += e.relative
 	elif e is InputEventMouseButton:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # a touch turned into a click: the touch controls handle it
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and e.pressed:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			return
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			_lmb = e.pressed
 			if e.pressed: _lmb_pressed = true
-		elif e.button_index == MOUSE_BUTTON_RIGHT: _rmb = e.pressed
+		elif e.button_index == MOUSE_BUTTON_RIGHT:
+			if G.settings.get("adsMode", "hold") == "toggle": _rmb = (not _rmb) if e.pressed else _rmb
+			else: _rmb = e.pressed
 		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP: select((w + WEAPONS.size() - 1) % WEAPONS.size())
 		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_DOWN: select((w + 1) % WEAPONS.size())
 	elif e is InputEventKey and e.pressed and not e.echo:
 		_pressed[e.physical_keycode] = true
 
 var held := {}   # keys held down by a test script
+## Key k is the default key of an action (Controls.ACTIONS); the player's own binding, the controller and the touch
+## buttons all count. Test scripts hold or tap the default key.
 func key(k: Key) -> bool:
-	return Input.is_physical_key_pressed(k) or held.get(k, false)
+	var c := G.controls
+	if c == null: return Input.is_physical_key_pressed(k) or held.get(k, false)
+	return Input.is_physical_key_pressed(c.bound(k)) or held.get(k, false) or c.vheld.get(c.action(k), false)
 
 func hit(k: Key) -> bool:
-	return _pressed.get(k, false)
+	var c := G.controls
+	if c == null: return _pressed.get(k, false)
+	return _pressed.get(c.bound(k), false) or (c.bound(k) == k and _pressed.get(k, false)) or c.vhit.get(c.action(k), false)
 
 # ---------------------------------------------------------------- update
 func tick(dt: float) -> void:
-	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / BASE_FOV, ads))
+	var bf: float = G.settings.get("fov", BASE_FOV)
+	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / bf * float(G.settings.get("adsSens", 1.0)), ads))
+	# controller and touch look (already in mouse counts)
+	if G.controls: _mouse += G.controls.look
 	if frozen > 0: frozen -= dt; _mouse *= 0.04
-	# gamepad look / move
-	var rs := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
-	if rs.length() > 0.15: _mouse += rs * rs.length() * dt * 1400.0
 	if dead:
 		dead_t += dt
 		eye = lerpf(eye, 0.25, dt * 3)
 		_place_cam(dt, 1.2)
 		_mouse = Vector2.ZERO
 		_pressed.clear()
+		if G.controls: G.controls.consume()
 		if dead_t > 4.0 and G.mission: G.mission.respawn()
 		return
 	if veh == null:
@@ -235,10 +244,11 @@ func tick(dt: float) -> void:
 	if hit(KEY_N): nv = not nv
 	if hit(KEY_L): light_on = not light_on
 	flash_light.visible = light_on
-	if hit(KEY_X) and G.mission: G.mission.ping()
+	if (hit(KEY_X) or hit(KEY_V)) and G.mission: G.mission.ping()
 	if veh:
 		if hit(KEY_F): veh.exit_vehicle()
 		_pressed.clear()
+		if G.controls: G.controls.consume()
 		return
 	_move(dt)
 	_weapons(dt)
@@ -246,20 +256,20 @@ func tick(dt: float) -> void:
 	_place_cam(dt, 0.0)
 	_pressed.clear()
 	_lmb_pressed = false
+	if G.controls: G.controls.consume()
 
 func _move(dt: float) -> void:
 	if hit(KEY_C): stance = 0 if stance == 1 else 1
 	if hit(KEY_Z): stance = 0 if stance == 2 else 2
 	eye = lerpf(eye, [1.68, 1.05, 0.36][stance], 1.0 - exp(-dt * 9.0))
-	var ls := Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
-	if ls.length() < 0.15: ls = Vector2.ZERO
+	var ls: Vector2 = G.controls.move if G.controls else Vector2.ZERO
 	var f := (1.0 if key(KEY_W) else 0.0) - (1.0 if key(KEY_S) else 0.0) - ls.y
 	var s := (1.0 if key(KEY_D) else 0.0) - (1.0 if key(KEY_A) else 0.0) + ls.x
 	if frozen > 0: f = 0; s = 0
 	var moving := absf(f) + absf(s) > 0.1
 	if stamina <= 2: winded = true
 	elif stamina > 22: winded = false
-	sprinting = (key(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_STICK)) and f > 0.5 and stance == 0 and not winded and ads < 0.5
+	sprinting = key(KEY_SHIFT) and f > 0.5 and stance == 0 and not winded and ads < 0.5
 	var mx: float = 7.6 if sprinting else [4.4, 2.3, 0.9][stance]
 	if ads > 0.5: mx *= 0.6
 	var fw := Core.fwd_of(yaw)
@@ -274,7 +284,7 @@ func _move(dt: float) -> void:
 		vel.x += (wx - vel.x) * k
 		vel.z += (wz - vel.z) * k
 		if n.y < 0.7: vel.x += n.x * 14 * dt; vel.z += n.z * 14 * dt
-		if hit(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A):
+		if hit(KEY_SPACE):
 			if stance: stance = 0
 			elif stamina > 6: vel.y = 4.9; on_ground = false; stamina -= 7
 	else:
@@ -339,15 +349,16 @@ func _place_cam(dt: float, roll: float) -> void:
 	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
-	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8)
-	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.02
+	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
+	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.02 * float(G.settings.get("shake", 1.0))
 	var lean_off := Core.right_of(yaw) * lean * 0.35
 	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
 	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll)
 	var wd := wdef()
-	var tfov := lerpf(BASE_FOV, wd.ads_fov, ads) if veh == null else BASE_FOV
+	var bfov: float = G.settings.get("fov", BASE_FOV)
+	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
 	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
 	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
@@ -402,9 +413,11 @@ func _weapons(dt: float) -> void:
 	if hit(KEY_LEFT): select((w + WEAPONS.size() - 1) % WEAPONS.size())
 	if hit(KEY_RIGHT): select((w + 1) % WEAPONS.size())
 	var wd := wdef()
-	var want_ads := (_rmb or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.4) and not sprinting
+	var c := G.controls
+	var want_ads := (_rmb or (c != null and c.aim)) and not sprinting
 	ads = move_toward(ads, 1.0 if want_ads else 0.0, dt * 6.0)
-	var trig := _lmb or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.4
+	var trig := _lmb or (c != null and c.fire)
+	if c != null and c.fire_pressed: _lmb_pressed = true
 	fire_cd -= dt
 	knife_t = maxf(0.0, knife_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
@@ -413,12 +426,10 @@ func _weapons(dt: float) -> void:
 	_grenades(dt)
 	_designator(dt, trig and wd.id == "designator" and swap_t <= 0)
 	_rad(dt, wd.id == "rad" and veh == null and not dead)
-	var lb := Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER)
-	if (hit(KEY_G) or (lb and not _pad_lb)) and frags > 0 and veh == null:
+	if hit(KEY_G) and frags > 0 and veh == null:
 		frags -= 1; _throw("frag")
 	if hit(KEY_B) and flashes > 0 and veh == null:
 		flashes -= 1; _throw("flash")
-	_pad_lb = lb
 	if wd.get("tool", false):
 		beam_on = trig and swap_t <= 0 and wd.id == "emitter"
 		_dew(dt)
@@ -436,7 +447,7 @@ func _weapons(dt: float) -> void:
 			var take: int = mini(need, reserve[w])
 			ammo[w] += take; reserve[w] -= take
 		return
-	if (hit(KEY_R) or Input.is_joy_button_pressed(0, JOY_BUTTON_X)) and ammo[w] < wd.mag and reserve[w] > 0:
+	if hit(KEY_R) and ammo[w] < wd.mag and reserve[w] > 0:
 		reload_t = wd.rt
 		G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
 		get_tree().create_timer(wd.rt * 0.6).timeout.connect(func(): G.sfx("magin", Vector3.INF, -6))
