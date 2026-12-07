@@ -119,16 +119,6 @@ func _next_part() -> void:
 	_voice.volume_db = linear_to_db(settings.vol)
 	_voice.play()
 
-## One-shot voice clip (the briefing officer). Returns its length in seconds, or 0.
-func play_brief(text: String) -> float:
-	var k := "brief_" + Core.vhash(text)
-	var bp := "res://audio/sfx/%s.mp3" % k
-	if not sfx_dur.has(k) or not ResourceLoader.exists(bp): return 0.0
-	_voice.stream = load(bp)
-	_voice.volume_db = linear_to_db(settings.vol)
-	_voice.play()
-	return float(sfx_dur[k])
-
 # ---------------------------------------------------------------- sound effects
 func _stream(name: String) -> AudioStream:
 	if _sfx_cache.has(name): return _sfx_cache[name]
