@@ -19,6 +19,8 @@ var paused := false
 func _ready() -> void:
 	G.root3d = null
 	var args := OS.get_cmdline_user_args()
+	drs_auto = args.is_empty()
+	get_viewport().size_changed.connect(func(): get_viewport().scaling_3d_scale = Settings.render_scale())
 	if args.size() > 0 and args[0] == "--check":
 		var bad := 0
 		for f in DirAccess.get_files_at("res://scripts"):
@@ -50,6 +52,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
+	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	_build_menu()
 	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
 	if OS.has_feature("web"):
@@ -362,8 +365,39 @@ func _deploy() -> void:
 	cover.queue_free()
 	deploying = false
 
+# ---------------------------------------------------------------- dynamic resolution
+## drsTick from the JS: once a second, if the frame rate stayed under 50 for two seconds running, render fewer pixels
+## (x0.8 under 36 fps, else x0.9, down to 0.55); with headroom (over 57 fps) creep back up x1.07 at a time, but not
+## past the level that last dropped for 40 s. Off in test runs (a software renderer is always slow) and by setting.
+var _drs := {"acc": 0.0, "n": 0, "bad": 0, "hold": 0, "ceil": 1.0, "ceil_t": 0.0}
+var drs_auto := true
+func _drs_tick(raw: float) -> void:
+	if raw > 0.25 or paused or not playing: return
+	var d := _drs
+	d.acc += raw; d.n += 1
+	if d.acc < 1.0: return
+	var fps: float = d.n / d.acc
+	d.acc = 0.0; d.n = 0
+	var was := G.drs
+	if not drs_auto or not G.settings.get("drs", true):
+		G.drs = 1.0
+	else:
+		if G.t > d.ceil_t: d.ceil = 1.0
+		if fps < 50:
+			d.bad += 1
+			if d.bad >= 2 and G.drs > 0.55:
+				G.drs = maxf(0.55, G.drs * (0.8 if fps < 36 else 0.9))
+				d.bad = 0; d.hold = 6; d.ceil = G.drs; d.ceil_t = G.t + 40.0
+		else:
+			d.bad = 0
+			if fps > 57 and G.drs < d.ceil:
+				d.hold -= 1
+				if d.hold <= 0: G.drs = minf(d.ceil, G.drs * 1.07); d.hold = 4
+	if G.drs != was: get_viewport().scaling_3d_scale = Settings.render_scale()
+
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
+	_drs_tick(dt)
 	dt = minf(dt, 0.05)
 	if G.controls:
 		_pad_menu()
@@ -1262,6 +1296,55 @@ func _grass_test(a: Array) -> void:
 		p0 = p
 	print("GRASS DONE")
 	get_tree().quit()
+
+## --lag <map> [species]: walks and turns the player on real frames out in the open and reports frame-time hitches
+## per 360-degree lap (a hitch = a frame over twice the median), then checks the dynamic resolution steps and the
+## pixel budget on a few screens.
+func _lag_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = a[2] if a.size() > 2 else "grey"
+	await _start_game()
+	var P = G.player; var M = G.mission
+	G.god = true
+	P.spawn_at(M.fob.spawn + M.fob.fwd * 30.0, 0.0)
+	for i in 30: await get_tree().process_frame
+	# walk + turn: 3 laps of 360 degrees at a steady rate, real frames
+	P.held[KEY_W] = true
+	var sens: float = 0.0022 * float(G.settings.sens)
+	var laps := [[], [], []]
+	var turned := 0.0
+	var last := Time.get_ticks_usec()
+	while turned < TAU * 3.0:
+		P._mouse.x += 20.0
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		laps[mini(2, int(turned / TAU))].append(now - last)
+		last = now
+		turned += 20.0 * sens
+	P.held[KEY_W] = false
+	var all: Array = laps[0] + laps[1] + laps[2]
+	all.sort()
+	var med: int = all[all.size() / 2]
+	for li in 3:
+		var l: Array = laps[li].duplicate(); l.sort()
+		var hitch := 0
+		for v in l: if v > med * 2: hitch += 1
+		print("lag lap %d: frames=%d median=%.1f ms p99=%.1f ms max=%.1f ms hitches=%d" % [li + 1, l.size(), l[l.size() / 2] / 1000.0, l[int(l.size() * 0.99)] / 1000.0, l[-1] / 1000.0, hitch])
+	# dynamic resolution: feed it 30 fps for 6 s, then 60 fps for a minute
+	drs_auto = true
+	var sc0 := get_viewport().scaling_3d_scale
+	for i in 180: _drs_tick(1.0 / 30.0)
+	var low := G.drs; var sc_low := get_viewport().scaling_3d_scale
+	G.t += 41.0
+	for i in 3600: _drs_tick(1.0 / 60.0)
+	print("lag drs: 30 fps -> drs %.2f (3D scale %.2f -> %.2f), 60 fps for 60 s -> drs %.2f (scale %.2f)" % [low, sc0, sc_low, G.drs, get_viewport().scaling_3d_scale])
+	drs_auto = false
+	G.drs = 1.0
+	# pixel budget: [preset, scale, canvas px, devicePixelRatio, name]
+	for c in [["medium", 0.85, Vector2(2403, 1082), 2.625, "Pixel 7 landscape"], ["high", 1.0, Vector2(1920, 1080), 1.0, "1080p desktop"], ["high", 1.0, Vector2(3840, 2160), 1.5, "4K desktop"]]:
+		var k := Settings.scale_for(c[1], 1.0, c[2], c[3], c[0])
+		var before: float = c[1]
+		print("lag budget %s (%s): 3D pixels before %.2f M, after %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
+	print("LAG DONE")
 
 ## Muzzle flash look: --muzzle <outdir> [tod]. Out in the open, fires each gun once and saves the frame it shows, plus a
 ## close crop around the muzzle (ads off, so the flash sits where the player sees it most).
