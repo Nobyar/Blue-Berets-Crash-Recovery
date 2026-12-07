@@ -165,37 +165,72 @@ func _near_init(s: Dictionary) -> void:
 func refill_near() -> void:
 	for ns in near_sets: ns.cx = 999999
 
-## Called every frame with the camera / player position; rebuilds at most two sets a frame.
+## Microseconds of near-scatter refill per frame. A refill walks a few thousand grid cells in script, which on a phone
+## is tens of milliseconds; done whole it was a hitch every few metres on foot and a stutter in a vehicle. Refills now
+## run as jobs a few rows at a time and swap in when complete (the old ring stays up meanwhile).
+const FILL_US := 1800
+
+## Called every frame with the camera / player position. budget >= 10 fills every set that is due right now, whole
+## (still shots, and the first fill after a site loads).
 func update_near(c: Vector3, budget: int = 2) -> void:
+	var now := budget >= 10
 	for ns in near_sets:
-		if budget <= 0: return
 		var s: Dictionary = ns.s
 		var cell: float = s.cell
 		var cx := roundi(c.x / (cell * 3.0))
 		var cz := roundi(c.z / (cell * 3.0))
 		if cx == ns.cx and cz == ns.cz: continue
+		if ns.get("job") != null and not now: continue   # let the running refill finish, then catch up
+		var first: bool = ns.cx == 999999 and (ns.mm as MultiMesh).instance_count == 0
 		ns.cx = cx; ns.cz = cz
-		budget -= 1
-		_near_fill(ns, c)
+		ns.job = _near_job(ns, c)
+		if now or first: _near_run(ns, 1 << 40)
+	# the set whose shown ring trails furthest (for its size) goes first
+	var jobs: Array = near_sets.filter(func(x): return x.get("job") != null)
+	if jobs.is_empty(): return
+	jobs.sort_custom(func(x, y): return _trail(x, c) > _trail(y, c))
+	var t_end := Time.get_ticks_usec() + FILL_US
+	for ns in jobs:
+		if Time.get_ticks_usec() >= t_end: break
+		_near_run(ns, t_end)
 
-func _near_fill(ns: Dictionary, c: Vector3) -> void:
+func _trail(ns: Dictionary, c: Vector3) -> float:
+	var f = ns.get("fc")
+	if f == null: return 9.0
+	return Vector2(c.x - f.x, c.z - f.z).length() / float(ns.s.radius)
+
+func _near_job(ns: Dictionary, c: Vector3) -> Dictionary:
 	var s: Dictionary = ns.s
 	var R: float = s.radius
 	var cell: float = s.cell
 	var prob: float = s.prob * minf(dens, 1.15)
+	var maxn := ceili(PI * pow(R / cell, 2) * prob * 1.25) + 16
+	var out := PackedFloat32Array()
+	out.resize(maxn * 12)
+	return {"c": c, "prob": prob, "maxn": maxn, "out": out, "n": 0,
+		"i0": floori((c.x - R) / cell), "i1": ceili((c.x + R) / cell), "j": floori((c.z - R) / cell), "j1": ceili((c.z + R) / cell)}
+
+## Work on a set's refill job, a row at a time, until the clock passes t_end; swap it in once every row is done.
+func _near_run(ns: Dictionary, t_end: int) -> void:
+	var jb: Dictionary = ns.job
+	var s: Dictionary = ns.s
+	var R: float = s.radius
+	var cell: float = s.cell
+	var prob: float = jb.prob
 	var seed: int = int(s.seed)
 	var mask: Array = s.mask
 	var s0: float = s.s0
 	var s1: float = s.s1
-	var i0 := floori((c.x - R) / cell); var i1 := ceili((c.x + R) / cell)
-	var j0 := floori((c.z - R) / cell); var j1 := ceili((c.z + R) / cell)
-	var out := PackedFloat32Array()
-	var maxn := ceili(PI * pow(R / cell, 2) * prob * 1.25) + 16
-	out.resize(maxn * 12)
-	var n := 0
+	var c: Vector3 = jb.c
+	var out: PackedFloat32Array = jb.out
+	var n: int = jb.n
+	var maxn: int = jb.maxn
 	var R2 := R * R
-	for j in range(j0, j1 + 1):
-		if n >= maxn: break
+	var j: int = jb.j
+	var j1: int = jb.j1
+	var i0: int = jb.i0
+	var i1: int = jb.i1
+	while j <= j1 and n < maxn:
 		for i in range(i0, i1 + 1):
 			if n >= maxn: break
 			var h := Core.hash2(i + seed * 131, j - seed * 17)
@@ -214,10 +249,16 @@ func _near_fill(ns: Dictionary, c: Vector3) -> void:
 			out[o + 4] = 0.0; out[o + 5] = sc; out[o + 6] = 0.0; out[o + 7] = Core.height_at(x, z) - sc * 0.05
 			out[o + 8] = -sa; out[o + 9] = 0.0; out[o + 10] = ca; out[o + 11] = z
 			n += 1
+		j += 1
+		if Time.get_ticks_usec() >= t_end: break
+	jb.j = j; jb.n = n; jb.out = out
+	if j <= j1 and n < maxn: return
 	out.resize(n * 12)
 	var mm: MultiMesh = ns.mm
 	mm.instance_count = n
 	if n > 0: mm.buffer = out
+	ns.job = null
+	ns.fc = jb.c   # where the ring now shown is centred
 
 func tick(time_s: float) -> void:
 	for m in mats: m.set_shader_parameter("time_s", time_s)
