@@ -246,7 +246,8 @@ func tick(dt: float) -> void:
 	hurt_flash = maxf(0.0, hurt_flash - dt * 1.5)
 	if hit(KEY_N): nv = not nv
 	if hit(KEY_L): light_on = not light_on
-	flash_light.visible = light_on
+	var hz = G.mission.horror if G.mission else null
+	flash_light.visible = light_on and not (hz and hz.flick > 0 and Core.hash2(int(G.t * 30), 9) > 0.5)
 	if (hit(KEY_X) or hit(KEY_V)) and G.mission: G.mission.ping()
 	if hit(KEY_M) and G.hud: G.hud.tacmap.toggle()
 	if hit(KEY_T) and veh == null and G.mission: G.mission.pulse(false)

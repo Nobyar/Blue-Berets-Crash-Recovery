@@ -1052,6 +1052,19 @@ func _scene(a: Array) -> void:
 	await _save(out + "/06b_scar.png")
 	sc.queue_free(); P.cam.current = true
 	world.tod = tod0; world.update_time(0.0)
+	# horror director: every scare once, with shots of the ones you see
+	var hz: Horror = G.mission.horror
+	if hz and hz.on():
+		if hz.bag_src == null:
+			for al in G.aliens: if not al.inside: hz.bag_src = al; break
+		for id in ["light", "whisper", "silence", "bag", "bag"]:
+			print("scare ", id, " ", hz.run_scare(id)); await _step(30)
+		hz.run_scare("cross"); await _step(8); await _save(out + "/06c_scare_cross.png"); await _step(30)
+		hz.run_scare("cam"); await _step(40); await _save(out + "/06d_helmet_cam.png")
+		await _step(150); await _save(out + "/06e_cam_lost.png")
+		print("scare eyes ", hz.run_scare("eyes")); await _step(10); await _save(out + "/06f_scare_eyes.png"); await _step(40)
+		hz.say_head("it remembers you", 2.5); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
+		print("horror fired ", hz.fired, " dread %.2f" % hz.v)
 	# breach
 	var hp: Vector3 = c.hatch_p
 	var hs: Vector3 = hp + c.hatch_n * 3.0
@@ -1139,6 +1152,7 @@ func _scene(a: Array) -> void:
 		P.spawn_at(M.lz + Vector3(20, 0, 0), Core.yaw_to(-20, 0))
 		await _step(30)
 		await _save(out + "/10_lz.png")
+		print("final event ", G.mission.horror.final_ev if G.mission.horror else "-")
 		P.spawn_at(M.lz, 0)
 		await _step(10)
 	print("t=%.1f phase=%s finished=%s" % [G.t, G.phase, M.finished])

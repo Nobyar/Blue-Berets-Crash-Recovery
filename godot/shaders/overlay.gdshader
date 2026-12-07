@@ -6,6 +6,7 @@ uniform float nv = 0.0;
 uniform float scope = 0.0;
 uniform float time_s = 0.0;
 uniform float white = 0.0;   // flashbang whiteout
+uniform float dread = 0.0;   // horror director: ghosting, colour fringing, closing vignette
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time_s * 7.0) * 43758.5453); }
 void fragment() {
@@ -13,6 +14,14 @@ void fragment() {
 	vec2 c = (uv - 0.5) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
 	float r = length((uv - 0.5) * vec2(1.6, 1.0));
 	vec3 col = texture(screen, uv).rgb;
+	if (dread > 0.01) {
+		vec2 dir = normalize(uv - 0.5 + 1e-5);
+		float ca = 0.0015 * dread * 2.5 * r * r * 4.0;
+		col = vec3(texture(screen, uv + dir * ca).r, col.g, texture(screen, uv - dir * ca).b);
+		vec3 g2 = texture(screen, uv + vec2(0.012 * dread * sin(time_s * 1.7), 0.0)).rgb;
+		col = mix(col, max(col, g2), 0.5 * dread);
+		col *= 1.0 - smoothstep(0.2, 1.1, r) * dread * 0.9;
+	}
 	if (nv > 0.5) {
 		float l = dot(col, vec3(0.3, 0.59, 0.11));
 		l = pow(clamp(l * 6.0, 0.0, 1.0), 0.6);

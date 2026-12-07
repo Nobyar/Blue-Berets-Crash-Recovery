@@ -79,6 +79,11 @@ func _draw() -> void:
 	if M and G.phase == "extract" and M.lz != Vector3.INF:
 		var z2: Vector2 = P.call(M.lz.x, M.lz.z)
 		draw_arc(z2, 6, 0, TAU, 24, Color(0.31, 1, 0.56), 1.5); _label("LZ", z2 + Vector2(0, -9), Color(0.31, 1, 0.56))
+	if M and M.horror:
+		for f in M.horror.false_c:
+			if randf() < 0.3: continue
+			var fq: Vector2 = P.call(f.x, f.z)
+			draw_rect(Rect2(fq - Vector2(2, 2), Vector2(5, 5)), Color(1, 0.19, 0.19)); _label("CONTACT?", fq + Vector2(0, -6), Color(1, 0.19, 0.19))
 	for v in G.vehicles:
 		if is_instance_valid(v): draw_rect(Rect2(P.call(v.pos.x, v.pos.z) - Vector2(3, 2), Vector2(6, 4)), Color(0.78, 0.75, 0.5))
 	for m in G.team:

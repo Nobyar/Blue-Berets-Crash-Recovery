@@ -51,6 +51,7 @@ var hatch_open := false
 var tagged := false
 var wreck_t := 0.0
 var finished := false
+var horror: Horror
 
 func later(sec: float, f: Callable) -> void:
 	timers.append([G.t + sec, f])
@@ -119,6 +120,8 @@ func start(w: Node3D, sp: String) -> void:
 	else:
 		player.spawn_at(fob.spawn, fob.face)
 	_build_team()
+	horror = Horror.new()
+	add_child(horror)
 	craft = load("res://scripts/craft.gd").new()
 	world.add_child(craft)
 	craft.setup(sp)
@@ -163,6 +166,7 @@ func tick(dt: float) -> void:
 	_aliens(dt)
 	_bolts(dt)
 	_fx(dt)
+	if horror: horror.tick(dt)
 	fob.tick(dt, world.is_night())
 	if world.bunker:
 		world.bunker.tick(dt)
@@ -296,6 +300,7 @@ func on_wreck_settled(c: Node3D) -> void:
 	G.radio("lead", G.pick(["Impact. All elements, sound off, then move to the site.", "Quiet on the net. All elements, converge on the crash. Slow."]))
 	later(9.0, func(): G.radio("a2", G.pick(["No wind. No insects. Nothing.", "Nobody trained us for what is in there."])))
 	_spawn_occupants(c)
+	if horror: horror.on_secure()
 	# LZ 230 m from the wreck toward the FOB
 	var F: Vector3 = Core.LM.fob
 	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
@@ -516,6 +521,7 @@ func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 func _kill(a: Char, dir: Vector3, _how: String) -> void:
 	a.fall_over(dir)
 	a.hostile = false
+	if horror: horror.on_kill(a)
 	G.stats.killed += 1
 
 func _aliens(dt: float) -> void:
@@ -652,6 +658,7 @@ func interact() -> void:
 			later(9.0, func(): G.radio("a1", "Bravo set for extract. Moving."))
 			_build_lz()
 			fix = lz; fix_label = "LZ"
+			if horror: horror.final_event()
 
 func _breach() -> void:
 	hatch_open = true

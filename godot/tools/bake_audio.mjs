@@ -82,6 +82,17 @@ export default async function (p, errs) {
     const rattle = (n, f) => { let d = 0; for (let i = 0; i < n; i++) { d += rand(0.025, 0.07); sfxNoise(rand(0.012, 0.03), f * rand(0.8, 1.25), rand(0.4, 1), 'bandpass', d, 3); } };
     await offTakes('litter', 3, 0.9, () => rattle(4 + (Math.random() * 5 | 0), 1900));
     await offTakes('larch', 3, 1, () => rattle(5 + (Math.random() * 6 | 0), 2600));
+    // horror director one-shots (runScare / finalEvent / updateHorror in 06_game.js), with the game's own sfx calls
+    await offTakes('h_whisper', 3, 2.6, () => sfxWhisper(rand(1.2, 2.2)));
+    await offTakes('h_chitter', 3, 1.6, () => sfxChitter(0.25));
+    await offTakes('h_creak', 3, 3, () => sfxCreak());
+    await offTakes('h_light', 1, 0.5, () => { sfxTone(2000, 1900, 0.05, 0.2); sfxNoise(0.04, 3000, 0.2, 'highpass'); });
+    await offTakes('h_drop', 2, 0.8, () => sfxNoise(0.5, 3000, 0.3, 'highpass'));
+    await offTakes('h_sub', 1, 2.6, () => sfxTone(40, 28, 2, 0.5));
+    await offTakes('h_eye', 1, 1.5, () => sfxTone(3000, 200, 1.1, 0.12, 'sine', 0, AU.master));
+    await offTakes('h_dead', 1, 1.6, () => sfxTone(120, 30, 1.2, 0.5));
+    await offTakes('h_bag', 2, 0.8, () => sfxNoise(0.3, 900, 0.25, 'bandpass', 0, 3));
+    await offTakes('h_hum', 1, 1.2, () => sfxTone(700, 240, 0.5, 0.05, 'sine', 0));
     // the live beds (updateAudio drives their gain and, for wind, their cutoff; the bake holds two cutoffs to cross-fade)
     await bedLoop('wind_lo', 8, [['lowpass', 240, 0.5]], AU.brown);
     await bedLoop('wind_lo2', 8, [['lowpass', 560, 0.5]], AU.brown);
