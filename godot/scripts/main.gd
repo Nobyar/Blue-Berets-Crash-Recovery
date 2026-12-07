@@ -690,6 +690,24 @@ func _controls_test(a: Array) -> void:
 	await _step(2)
 	print("touch fire: ammo %d -> %d" % [am, P.ammo[0]])
 	if P.ammo[0] >= am: fails.append("FIRE did not shoot")
+	# the button layout on phones held either way (Pixel 7 in CSS pixels, and a small phone): every button on screen,
+	# clear of the move-stick half, and no two overlapping; with the ••• tray open too
+	var th = G.controls.hud_touch
+	for sz in [Vector2(915, 412), Vector2(412, 915), Vector2(667, 375), Vector2(375, 667)]:
+		for tr in [false, true]:
+			th.tray = tr
+			var bs: Array = th._btns(sz)
+			var bad: Array = []
+			for i in bs.size():
+				var b: Array = bs[i]
+				var r: float = b[3]
+				if b[2].x - r < 0 or b[2].y - r < 0 or b[2].x + r > sz.x or b[2].y + r > sz.y: bad.append(b[0] + " off screen")
+				elif b[2].x < sz.x * 0.4 and not tr: bad.append(b[0] + " in the stick area")
+				for j in range(i + 1, bs.size()):
+					if b[2].distance_to(bs[j][2]) < r + bs[j][3] - 2: bad.append(b[0] + "/" + bs[j][0] + " overlap")
+			print("touch layout %dx%d tray=%s: %s" % [sz.x, sz.y, tr, "ok" if bad.is_empty() else ", ".join(bad)])
+			if not bad.is_empty(): fails.append("layout %dx%d: %s" % [sz.x, sz.y, ", ".join(bad)])
+	th.tray = false
 	# rebinding: forward on I
 	G.controls.rebind("forward", KEY_I)
 	P.yaw = y0 + PI   # back the way the stick walk came: open floor in the ops room

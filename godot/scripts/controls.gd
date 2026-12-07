@@ -233,14 +233,17 @@ class TouchHud extends Control:
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func _btns() -> Array:
-		var s := get_viewport_rect().size
+	func _btns(s := Vector2.ZERO) -> Array:
+		if s == Vector2.ZERO: s = get_viewport_rect().size
 		var out := []
-		var u := minf(s.x, s.y) / 720.0
-		for b in MAIN: out.append([b[0], b[1], Vector2(s.x + b[2].x * s.y * 1.6, s.y + b[2].y * s.y), b[3] * u])
+		# the layout is drawn for a phone held sideways; held upright, it keeps the same cluster in the bottom-right
+		# corner (scaled to the width) instead of spreading up the screen and pushing USE and the tray off the left edge
+		var L := minf(s.y, s.x / 1.1)
+		var u := L / 720.0
+		for b in MAIN: out.append([b[0], b[1], Vector2(s.x + b[2].x * L * 1.6, s.y + b[2].y * L), b[3] * u])
 		if tray:
 			for i in TRAY.size():
-				out.append([TRAY[i][0], TRAY[i][1], Vector2(s.x - (0.18 + 0.15 * (i % 4)) * s.y * 1.6, s.y * (0.18 + 0.12 * int(i / 4))), 30.0 * u])
+				out.append([TRAY[i][0], TRAY[i][1], Vector2(s.x - (0.18 + 0.15 * (i % 4)) * L * 1.6, s.y - L + L * (0.18 + 0.12 * int(i / 4))), 30.0 * u])
 		return out
 
 	func _hit(p: Vector2) -> Array:
