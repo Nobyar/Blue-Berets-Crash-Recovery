@@ -160,6 +160,38 @@ const LORE = [
 const GODOT_CONFIG = $GODOT_CONFIG;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 const engine = new Engine(GODOT_CONFIG);
+window.bbEngine = engine;
+/* Map packs (map_<id>.pck) are fetched here by the browser itself, the same way index.pck arrives, and copied into
+   the engine's memory file system; the game polls window.bbPack[id] and mounts /tmp/map_<id>.pck (scripts/packs.gd).
+   Three tries, with the reason kept for the game to show. */
+window.bbPack = {};
+window.bbFetchPack = function (id) {
+  const old = window.bbPack[id];
+  if (old && (old.busy || old.done)) return;
+  const s = window.bbPack[id] = { busy: true, done: false, got: 0, total: 0, err: '' };
+  (async () => {
+    for (let a = 0; a < 3; a++) {
+      try {
+        const r = await fetch('map_' + id + '.pck', { cache: 'no-cache' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        s.total = Number(r.headers.get('content-length')) || 0;
+        let buf;
+        if (r.body && r.body.getReader) {
+          const rd = r.body.getReader(), parts = []; s.got = 0;
+          for (;;) { const c = await rd.read(); if (c.done) break; parts.push(c.value); s.got += c.value.length; }
+          buf = new Uint8Array(s.got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+        } else { buf = new Uint8Array(await r.arrayBuffer()); s.got = buf.length; }
+        if (!buf.length) throw new Error('empty download');
+        engine.copyToFS('/tmp/map_' + id + '.pck', buf.buffer);
+        s.done = true; s.busy = false; s.err = ''; return;
+      } catch (e) {
+        s.err = String((e && e.message) || e); console.warn('map pack ' + id + ' try ' + (a + 1) + ': ' + s.err);
+        await new Promise((z) => setTimeout(z, 1500 * (a + 1)));
+      }
+    }
+    s.busy = false;
+  })();
+};
 (function () {
   const ld = document.getElementById('ld'), bar = document.getElementById('bar'), fill = bar.firstElementChild;
   const stl = document.getElementById('stl'), str = document.getElementById('str'), err = document.getElementById('err');
