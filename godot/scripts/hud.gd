@@ -285,6 +285,13 @@ func show_panel(bb: String) -> void:
 func hide_panel() -> void:
 	panel.visible = false
 
+## How to leave the debrief on this device.
+func menu_hint() -> String:
+	var ctl = G.controls
+	if ctl and ctl.touch: return "Tap anywhere for the main menu"
+	if ctl and ctl.pad_on: return "Press A for the main menu"
+	return "Press Enter or click for the main menu"
+
 func debrief() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var s := G.stats
@@ -292,4 +299,4 @@ func debrief() -> void:
 	var sp: Dictionary = Core.SPECIES[s.species]
 	var rec := Profile.record("complete")
 	var note := Profile.debrief_note(rec) if not rec.is_empty() else ""
-	show_panel("[center][font_size=26][color=#46f59a]EXTRACTION COMPLETE[/color][/font_size]\n%s %s — recovered[/center]\n\nMission time\t\t%dm %ds\nRounds fired / hits\t%d / %d\nOccupants killed\t\t%d\nOccupants captured\t%d\nUnaccounted for\t\t%d\nTeam casualties\t\t%d\n\n[i]This sortie did not happen. You were never here.[/i]\n\n[color=#9fb0c0]%s[/color]\n\n[center]Press Enter for the main menu[/center]" % [sp.name, sp.craft, tm / 60, tm % 60, s.shots, s.hits, s.killed, s.captured, s.escaped, s.casualties, note])
+	show_panel("[center][font_size=26][color=#46f59a]EXTRACTION COMPLETE[/color][/font_size]\n%s %s — recovered[/center]\n\nMission time\t\t%dm %ds\nRounds fired / hits\t%d / %d\nOccupants killed\t\t%d\nOccupants captured\t%d\nUnaccounted for\t\t%d\nTeam casualties\t\t%d\n\n[i]This sortie did not happen. You were never here.[/i]\n\n[color=#9fb0c0]%s[/color]\n\n[center]%s[/center]" % [sp.name, sp.craft, tm / 60, tm % 60, s.shots, s.hits, s.killed, s.captured, s.escaped, s.casualties, note, menu_hint()])

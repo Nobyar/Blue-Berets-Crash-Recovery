@@ -59,6 +59,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
+	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	_build_menu()
 	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
 	if OS.has_feature("web"):
@@ -86,6 +87,13 @@ func _pack_progress(id: String, f: float) -> void:
 ## Waits for map `id`'s content pack. If the download fails, says so and waits for a tap or key to try again, rather
 ## than building the map without its FOB and bunker (on a phone that started the sortie on bare sand).
 var retry_wait := false
+var done_ms := 0   # when the debrief came up
+var test_no_reload := false
+
+## Back to the main menu from the debrief (Enter, a tap or click, or A on a pad).
+func _to_menu() -> void:
+	G.phase = "menu"; G.clear_radio()
+	if not test_no_reload: get_tree().reload_current_scene()
 func _ensure_map(id: String) -> void:
 	while not await Packs.ensure(id, self, _pack_progress):
 		_pack_progress(id, 0.0)
@@ -100,6 +108,9 @@ func _input(e: InputEvent) -> void:
 	var tap: bool = (e is InputEventScreenTouch and e.pressed) or (e is InputEventMouseButton and e.pressed) or (e is InputEventKey and e.pressed and not e.echo)
 	if not tap: return
 	if retry_wait: retry_wait = false; get_viewport().set_input_as_handled(); return
+	# the debrief: a phone has no Enter key either, so a tap or click (after a moment, so a stray shot doesn't) goes back
+	if playing and G.phase == "done" and not (e is InputEventKey) and done_ms != 0 and Time.get_ticks_msec() - done_ms > 1500:
+		get_viewport().set_input_as_handled(); _to_menu(); return
 	# a phone has no Enter key: a tap skips the briefing (after its first half second, so the DEPLOY tap doesn't)
 	if brief and not (e is InputEventKey) and (brief_i > 0 or brief_t > 0.5):
 		get_viewport().set_input_as_handled(); _brief_end()
@@ -395,6 +406,7 @@ func _process(dt: float) -> void:
 		world.update_grass(p)
 		fob.tick(dt, world.is_night())
 		return
+	if playing and G.phase == "done" and done_ms == 0: done_ms = Time.get_ticks_msec()
 	if not playing or paused: return
 	G.t += dt
 	world.update_time(dt)
@@ -416,7 +428,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			_brief_end(); return
 		if not playing: return
 		if G.phase == "done" and e.physical_keycode == KEY_ENTER:
-			get_tree().reload_current_scene(); G.phase = "menu"; G.clear_radio(); return
+			_to_menu(); return
 		if e.physical_keycode == KEY_ESCAPE or e.physical_keycode == G.controls.binds.pause:
 			if pause_menu and pause_menu.get_viewport().gui_get_focus_owner() and pause_menu.get_viewport().gui_get_focus_owner().has_meta("rebind"): return
 			set_paused(not paused)
@@ -442,7 +454,7 @@ func set_paused(on: bool) -> void:
 func _exit_to_menu() -> void:
 	paused = false
 	G.phase = "menu"; G.clear_radio()
-	get_tree().reload_current_scene()
+	if not test_no_reload: get_tree().reload_current_scene()
 
 ## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys,
 ## and on the briefing A begins nothing and B or Start skips it.
@@ -453,7 +465,7 @@ func _pad_menu() -> void:
 		if h.has(JOY_BUTTON_B) or h.has(JOY_BUTTON_START): _brief_end()
 		return
 	if G.phase == "done":
-		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): get_tree().reload_current_scene(); G.phase = "menu"; G.clear_radio()
+		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _to_menu()
 		return
 	if playing:
 		if paused and h.has(JOY_BUTTON_B): set_paused(false)
@@ -494,6 +506,38 @@ func _menu_test(a: Array) -> void:
 	if hit != "jungle": fails.append("screen pick")
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
+
+## Debrief exit on every input: --debrief [map]. Finishes a sortie, then checks that a tap too soon is ignored and a
+## tap, a click and Enter each take you back to the main menu.
+func _debrief_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	var fails: Array = []
+	test_no_reload = true
+	for how in ["touch", "click", "enter"]:
+		G.phase = "recover"; done_ms = 0
+		G.mission.finish()
+		_process(0.0)
+		var ev: InputEvent
+		if how == "touch":
+			ev = InputEventScreenTouch.new(); ev.pressed = true; ev.position = Vector2(640, 360)
+			G.controls.touch = true
+		elif how == "click":
+			ev = InputEventMouseButton.new(); ev.pressed = true; ev.button_index = MOUSE_BUTTON_LEFT
+			G.controls.touch = false
+		else:
+			ev = InputEventKey.new(); ev.pressed = true; ev.physical_keycode = KEY_ENTER; ev.keycode = KEY_ENTER
+		var hint: String = hud.menu_hint()
+		if how != "enter":
+			_input(ev)
+			if G.phase != "done": fails.append(how + " too soon")
+		done_ms -= 2000   # as if the debrief has been up for two seconds
+		if how == "enter": _unhandled_input(ev)
+		else: _input(ev)
+		print("debrief %s: hint='%s' -> phase=%s" % [how, hint, G.phase])
+		if G.phase != "menu": fails.append(how)
+	print("DEBRIEF %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit(0 if fails.is_empty() else 1)
 
 ## Night drive: --headlights <map> <outdir>. Puts the player in the 4x4 at midnight, drives off, and saves the chase
 ## view and a bonnet view, with the mean brightness of the road ahead (lower middle of the frame, 0-255).
