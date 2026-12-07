@@ -92,7 +92,7 @@ func driver_door() -> Vector3:
 
 func enter(as_player: bool) -> void:
 	driver = as_player
-	if not engine.playing: engine.play()
+	if not engine.playing and kind != "sled": engine.play()
 
 func exit_vehicle() -> void:
 	driver = false
@@ -127,6 +127,7 @@ func tick(dt: float) -> void:
 	var he := 4.0 if (night and (driver or ai or speed > 0.5)) else 0.0
 	head_l.light_energy = he; head_r.light_energy = he
 	head_l.shadow_enabled = driver; 
+	if kind == "sled" and G.amb and (driver or G.amb.sled.get("v") == self): G.amb.sled_tick(self, driver, thr, dt)
 	if engine.playing:
 		engine.pitch_scale = 0.7 + absf(speed) / 22.0 * 0.9 + absf(thr) * 0.1
 		engine.volume_db = -14 + absf(thr) * 4 + absf(speed) * 0.2

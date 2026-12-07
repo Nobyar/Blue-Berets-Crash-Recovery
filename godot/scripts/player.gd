@@ -303,6 +303,7 @@ func _move(dt: float) -> void:
 	if pos.y <= gh + 0.001 or (was and pos.y - gh < 0.5 and vel.y <= 0.01):
 		if not was:
 			land = minf(1.0, -vel.y / 8.0)
+			if land > 0.2 and G.amb: G.amb.landing(self, land)
 			if vel.y < -14: hurt((-vel.y - 14) * 7, "fall")
 		pos.y = gh; vel.y = 0; on_ground = true
 	else:
@@ -312,7 +313,9 @@ func _move(dt: float) -> void:
 	var spd := Vector2(vel.x, vel.z).length()
 	stamina = clampf(stamina + (-9.0 if sprinting else (7.0 if moving else 14.0)) * dt, 0, 100)
 	lean = lerpf(lean, (1.0 if key(KEY_E) else 0.0) - (1.0 if key(KEY_Q) else 0.0), 1.0 - exp(-dt * 9))
+	var b0 := bob
 	bob += spd * dt * (1.4 if sprinting else 1.9)
+	if on_ground and G.amb: G.amb.player_steps(self, b0)
 
 func ground_at(x: float, z: float, _y: float) -> float:
 	if G.world and G.world.bunker:
