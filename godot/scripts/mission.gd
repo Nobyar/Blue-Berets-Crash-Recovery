@@ -145,6 +145,7 @@ func _build_team() -> void:
 
 # ---------------------------------------------------------------- per frame
 func tick(dt: float) -> void:
+	_blast_tick()
 	for i in range(timers.size() - 1, -1, -1):
 		if G.t >= timers[i][0]:
 			var f: Callable = timers[i][1]
@@ -286,11 +287,39 @@ func on_craft_disabled(c: Node3D) -> void:
 
 func on_craft_impact(c: Node3D, pw: float, first: bool) -> void:
 	explosion(c.pos, 1.0 + pw, first)
+	player.shake_at(c.pos, (9.0 if first else 2.5) * pw)
 	if first:
+		_shellshock(c)
 		later(2.5, func():
 			var bd := digits3(Core.bearing_deg(c.pos.x - player.pos.x, c.pos.z - player.pos.z))
 			var rg := str(roundi(c.pos.distance_to(player.pos) / 50.0) * 50)
 			G.radio("viewer", "Impact. Bearing %s, range %s meters." % ["-".join(spell(bd)), rg], {"vo": ["Impact. Bearing"] + spell(bd) + ["Range"] + spell(rg) + ["meters."], "pri": 2}))
+
+## The first impact as the player lives it (impactFx + updateShock in 05_craft.js): in sight, a white flash and a
+## slow-motion beat; then the pressure wave arrives at the speed of sound and throws the view, rings the ears,
+## muffles the world and shoves the player away from the blast. Strength falls off from 1.3 near the impact to
+## nothing past 1.2 km.
+var blast := {}
+func _shellshock(c: Node3D) -> void:
+	var d: float = c.pos.distance_to(player.pos)
+	var top: Vector3 = c.pos + Vector3(0, 20, 0)
+	if Core.terrain_los(player.cam.global_position, top):
+		player.whiteout = maxf(player.whiteout, clampf(0.5 - d / 900.0, 0.0, 0.3))
+		if d < 1400.0: G.slow_t = 1.1
+	var bp := clampf(1.5 - d / 800.0, 0.0, 1.3)
+	if bp <= 0.05: return
+	var dir := Vector3(player.pos.x - c.pos.x, 0, player.pos.z - c.pos.z).normalized()
+	blast = {"t": G.t + d / 343.0, "pw": bp, "dir": dir}
+
+func _blast_tick() -> void:
+	if blast.is_empty() or G.t < blast.t: return
+	var b := blast
+	blast = {}
+	if player.dead: return
+	player.shake = minf(2.5, player.shake + 1.6 * b.pw)
+	player.concussion(clampf(b.pw * 0.8, 0.0, 1.0))
+	if player.veh == null: player.vel += b.dir * 3.5 * b.pw
+	G.sfx("exp2", Vector3.INF, -3.0 + 4.0 * b.pw, 0.42, 0)
 
 func on_wreck_settled(c: Node3D) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species}

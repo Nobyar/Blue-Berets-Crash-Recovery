@@ -52,6 +52,8 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
+	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
+
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	_build_menu()
 	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
@@ -143,7 +145,7 @@ func _start_game() -> void:
 	G.phase = "loading"
 	if room: room.queue_free(); room = null
 	if world: world.queue_free(); await get_tree().process_frame
-	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.amb = null
+	G.aliens.clear(); G.team.clear(); G.vehicles.clear(); G.wreck = {}; G.amb = null; G.slow_t = 0.0
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
 	G.world = world
@@ -397,6 +399,7 @@ func _drs_tick(raw: float) -> void:
 
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
+	var raw := dt
 	_drs_tick(dt)
 	dt = minf(dt, 0.05)
 	if G.controls:
@@ -425,6 +428,7 @@ func _process(dt: float) -> void:
 		return
 	if playing and G.phase == "done" and done_ms == 0: done_ms = Time.get_ticks_msec()
 	if not playing or paused: return
+	dt *= G.slow_scale(raw)
 	G.t += dt
 	world.update_time(dt)
 	var kc = G.mission.killcam
@@ -802,6 +806,7 @@ func _save(path: String) -> void:
 
 ## One simulated frame of the game loop (test modes), kill cam slow motion included.
 func _tick1(dt: float) -> void:
+	dt *= G.slow_scale(dt)
 	var kc = G.mission.killcam
 	var sd := dt
 	if kc and kc.active():
@@ -1296,6 +1301,63 @@ func _grass_test(a: Array) -> void:
 		p0 = p
 	print("GRASS DONE")
 	get_tree().quit()
+
+## --crash <map> <species> <outdir>: the player watches from the camp in daylight while the craft is brought down;
+## reports the view shake, the white flash, the slow-motion beat, ringing ears and the shove from the pressure wave,
+## and saves stills at the impact, as the wave arrives and after.
+func _crash_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var out: String = a[3]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false   # only the test's own steps move the game
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	while c.summon > 0: await _step(30)
+	await _step(60)
+	c.disable()
+	# stand in the open 350 m to the side of where it is steered to come down (away from the camp), on a clear line
+	var g: Vector3 = c.fall_goal
+	var back := Vector2(Core.LM.fob.x - g.x, Core.LM.fob.z - g.z).normalized()
+	var stand := Vector3.ZERO
+	for side: float in [1.0, -1.0, 0.5, -0.5]:
+		var sd: Vector2 = Vector2(-back.y, back.x) * side + back * (1.0 - absf(side))
+		stand = Vector3(g.x + sd.normalized().x * 350.0, 0, g.z + sd.normalized().y * 350.0)
+		stand.y = Core.height_at(stand.x, stand.z)
+		if Core.terrain_los(stand + Vector3(0, 1.7, 0), Vector3(g.x, Core.height_at(g.x, g.z) + 4.0, g.z)): break
+	P.spawn_at(stand, Core.yaw_to(g.x - stand.x, g.z - stand.z))
+	var aim := func():
+		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
+		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
+	var k := 0
+	while not c.hit_once and k < 3000:
+		aim.call(); await _step(1); k += 1
+	var d: float = c.pos.distance_to(P.pos)
+	var t0: float = G.t
+	print("crash: impact at %.0f m, t=%.1f" % [d, G.t])
+	var max_rot := 0.0; var max_shake := 0.0; var max_ear := 0.0; var max_white := 0.0; var slow_steps := 0
+	var wave_t := -1.0; var push := 0.0
+	var shots := {3: "1_impact", 20: "2_fireball"}
+	var i := 0
+	while G.t - t0 < 9.0:
+		var was_ear: float = P.ear
+		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z); P.pitch = -0.02
+		var v0 := Vector2(P.vel.x, P.vel.z).length()
+		if G.slow_t > 0: slow_steps += 1
+		_tick1(1.0 / 30.0)
+		i += 1
+		max_rot = maxf(max_rot, maxf(absf(P.cam.rotation.x - P.pitch - P.rec_p), absf(Core.ang_diff(P.cam.rotation.y, P.yaw + P.rec_y))))
+		max_shake = maxf(max_shake, P.shake); max_ear = maxf(max_ear, P.ear); max_white = maxf(max_white, P.whiteout)
+		if wave_t < 0 and P.ear > was_ear + 0.05:
+			wave_t = G.t - t0; push = Vector2(P.vel.x, P.vel.z).length() - v0
+			await _save(out + "/3_wave.png")
+		if shots.has(i): await _save(out + "/" + shots[i] + ".png")
+		if wave_t > 0 and G.t - t0 > wave_t + 2.0 and not FileAccess.file_exists(out + "/4_after.png"): await _save(out + "/4_after.png")
+		if i % 15 == 0: await get_tree().process_frame
+	print("crash: view kick max %.1f deg, shake max %.2f, white flash %.2f, slow-motion %d frames, pressure wave at +%.2f s (sound %.2f s), ears %.2f, shoved %.1f m/s" % [rad_to_deg(max_rot), max_shake, max_white, slow_steps, wave_t, d / 343.0, max_ear, push])
+	print("CRASH DONE")
 
 ## --lag <map> [species]: walks and turns the player on real frames out in the open and reports frame-time hitches
 ## per 360-degree lap (a hitch = a frame over twice the median), then checks the dynamic resolution steps and the

@@ -68,6 +68,9 @@ var frags := 3
 var flashes := 3
 var grenades := []
 var whiteout := 0.0
+var ear := 0.0   # concussion (earRing in the JS): ringing ears, muffled world, blurred view; fades over ~7 s
+var _ring: AudioStreamPlayer
+static var _lp: AudioEffectLowPassFilter
 # designator: paint time, cooldown, strike countdown (down.des / desCool / strikeT in 05_craft.js)
 var des := 0.0
 var des_cool := 0.0
@@ -199,6 +202,7 @@ func hit(k: Key) -> bool:
 
 # ---------------------------------------------------------------- update
 func tick(dt: float) -> void:
+	_ears(dt)
 	var bf: float = G.settings.get("fov", BASE_FOV)
 	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / bf * float(G.settings.get("adsSens", 1.0)), ads))
 	# controller and touch look (already in mouse counts)
@@ -336,18 +340,20 @@ func _collide() -> void:
 	tmp.free()
 
 func _place_cam(dt: float, roll: float) -> void:
-	shake = maxf(0.0, shake - dt * 2.5)
+	shake = maxf(0.0, shake - dt * 1.6)
 	land = maxf(0.0, land - dt * 3.0)
 	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
 	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
-	var sh := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.02 * float(G.settings.get("shake", 1.0))
+	# as the JS: the kick grows with the square of the shake, so small knocks stay small and a blast throws the view
+	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
+	var sh := Vector3(randf_range(-sk, sk), randf_range(-sk, sk), randf_range(-sk, sk) * 0.5)
 	var lean_off := Core.right_of(yaw) * lean * 0.35
 	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll)
+	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll + sh.z)
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
 	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
@@ -763,3 +769,52 @@ func hurt(dmg: float, _src: String = "") -> void:
 	if hp <= 0:
 		hp = 0; dead = true; dead_t = 0.0
 		if G.mission: G.mission.on_player_dead()
+
+# ---------------------------------------------------------------- shellshock
+## shakeAt(): a knock that falls off with the square of the distance (60 m = half strength).
+func shake_at(p: Vector3, power: float) -> void:
+	var d := p.distance_to(pos)
+	shake = minf(2.5, shake + power / (1.0 + pow(d / 60.0, 2.0)))
+
+## concussion(): ears ring and the world goes muffled and soft, strongest at once, gone in about 7 s.
+func concussion(s: float) -> void:
+	ear = maxf(ear, clampf(s, 0.0, 1.0))
+
+func _ears(dt: float) -> void:
+	ear = maxf(0.0, ear - dt * 0.14)
+	if _lp == null:
+		_lp = AudioEffectLowPassFilter.new()
+		AudioServer.add_bus_effect(0, _lp)
+	var idx := -1
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) == _lp: idx = i
+	if idx >= 0:
+		var on := ear > 0.02
+		if AudioServer.is_bus_effect_enabled(0, idx) != on: AudioServer.set_bus_effect_enabled(0, idx, on)
+		if on: _lp.cutoff_hz = lerpf(20000.0, 280.0, clampf(ear * 1.3, 0.0, 1.0))
+	if ear > 0.01:
+		if _ring == null:
+			_ring = AudioStreamPlayer.new()
+			_ring.stream = _ring_tone()
+			add_child(_ring)
+		if not _ring.playing: _ring.play()
+		_ring.volume_db = linear_to_db(ear * 0.12 * float(G.settings.get("vol", 0.8)))
+	elif _ring and _ring.playing:
+		_ring.stop()
+
+func _exit_tree() -> void:
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) == _lp: AudioServer.set_bus_effect_enabled(0, i, false)
+
+## A one-second loop of the 5.2 kHz tinnitus whine (AU.ring in the JS), with a slow wobble so it isn't a test tone.
+static func _ring_tone() -> AudioStreamWAV:
+	var rate := 44100
+	var b := PackedByteArray(); b.resize(rate * 2)
+	for i in rate:
+		var t := float(i) / rate
+		var v := sin(TAU * 5200.0 * t) * (0.8 + 0.2 * sin(TAU * 3.0 * t)) + sin(TAU * 5207.0 * t) * 0.15
+		b.encode_s16(i * 2, int(clampf(v * 0.45, -1.0, 1.0) * 32767.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS; w.mix_rate = rate; w.data = b
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD; w.loop_begin = 0; w.loop_end = rate
+	return w
