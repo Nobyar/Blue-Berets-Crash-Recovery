@@ -883,6 +883,10 @@ func combat_rule_test() -> Array:
 	var passed := 0
 	var total := 0
 	var notes := []
+	# out in the open by the FOB (the sortie starts down in the bunker, where nothing outside can reach the player)
+	var F: Vector3 = Core.LM.fob
+	player.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.0)
+	for tm_ in G.team: tm_.pos = Vector3(F.x - 200, 0, F.z - 200); tm_.pos.y = Core.height_at(tm_.pos.x, tm_.pos.z)
 	for sp in ["grey", "insectoid", "reptilian", "nordic"]:
 		for crashed in [false, true]:
 			total += 1
@@ -890,6 +894,8 @@ func combat_rule_test() -> Array:
 			player.hp = 100.0
 			player.dead = false
 			var hp0: float = player.hp
+			var thp := {}
+			for tm_ in G.team: thp[tm_] = tm_.hp
 			var a := Char.new()
 			world.add_child(a)
 			var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "stare"}[sp]
@@ -903,7 +909,11 @@ func combat_rule_test() -> Array:
 				G.t += 1.0 / 30.0
 				for tm in timers.duplicate():
 					if G.t >= tm[0]: timers.erase(tm); (tm[1] as Callable).call()
+			# anyone hurt counts: the occupant goes for the nearest human, which may be a teammate
 			var hurt = player.hp < hp0
+			for tm_ in G.team:
+				if tm_.hp < thp[tm_]: hurt = true
+				tm_.hp = thp[tm_]; if tm_.dead and thp[tm_] > 0: tm_.dead = false
 			var ok = (not hurt) if not crashed else hurt
 			if ok: passed += 1
 			else: notes.append("%s crashed=%s hurt=%s" % [sp, crashed, hurt])
