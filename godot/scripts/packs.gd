@@ -8,6 +8,13 @@ extends RefCounted
 const MARK := "res://data/world_%s.json"
 
 static var loading := {}
+static var last_err := ""
+
+## Start fetching a map's pack in the background (the menu calls this for the chosen site), so it is usually there by
+## the time the briefing ends.
+static func prefetch(id: String) -> void:
+	if have(id) or not OS.has_feature("web"): return
+	JavaScriptBridge.eval("window.bbFetchPack && window.bbFetchPack('%s')" % id, true)
 
 static func have(id: String) -> bool:
 	return FileAccess.file_exists(MARK % id)
@@ -25,6 +32,37 @@ static func ensure(id: String, host: Node, progress: Callable = Callable()) -> b
 	return ok
 
 static func _fetch(id: String, host: Node, progress: Callable) -> bool:
+	if str(JavaScriptBridge.eval("typeof window.bbFetchPack", true)) == "function":
+		return await _fetch_page(id, host, progress)
+	return await _fetch_godot(id, host, progress)
+
+## The page's own fetch (web/shell.html bbFetchPack): the browser downloads the pack exactly as it downloaded the game
+## and copies it into /tmp in the engine's file system; this mounts it.
+static func _fetch_page(id: String, host: Node, progress: Callable) -> bool:
+	last_err = ""
+	JavaScriptBridge.eval("window.bbFetchPack('%s')" % id, true)
+	while true:
+		var st = JSON.parse_string(str(JavaScriptBridge.eval("JSON.stringify(window.bbPack['%s'] || {})" % id, true)))
+		if not (st is Dictionary): st = {}
+		if st.get("done", false): break
+		if not st.get("busy", false):
+			last_err = str(st.get("err", "no response"))
+			push_warning("map pack %s: page fetch failed: %s" % [id, last_err])
+			return false
+		if progress.is_valid():
+			var tot: float = float(st.get("total", 0))
+			progress.call(id, float(st.get("got", 0)) / tot if tot > 0 else 0.0)
+		await host.get_tree().process_frame
+	var path := "/tmp/map_%s.pck" % id
+	var ok := ProjectSettings.load_resource_pack(path, true) and have(id)
+	print("map pack %s: page fetch, mounted from %s = %s" % [id, path, ok])
+	if not ok:
+		last_err = "the download arrived but could not be opened"
+		JavaScriptBridge.eval("delete window.bbPack['%s']" % id, true)   # fetch it again on the retry
+	elif progress.is_valid(): progress.call(id, 1.0)
+	return ok
+
+static func _fetch_godot(id: String, host: Node, progress: Callable) -> bool:
 	var base: String = str(JavaScriptBridge.eval("location.href.split('?')[0].split('#')[0].replace(/[^\\/]*$/, '')", true))
 	# kept in plain memory (/tmp, MEMFS) first: user:// is backed by IndexedDB on the web, which phones (Safari in
 	# particular, and private tabs) can refuse or cap; user:// is the fallback
@@ -66,5 +104,6 @@ static func _fetch(id: String, host: Node, progress: Callable) -> bool:
 			return have(id)
 		push_warning("map pack %s: attempt %d failed (result %d, HTTP %d)" % [id, attempt + 1, done[1], done[2]])
 		await host.get_tree().create_timer(1.0 + attempt * 2.0).timeout
+	last_err = "download failed"
 	push_error("could not load map pack " + id)
 	return false

@@ -65,6 +65,7 @@ func _ready() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		JavaScriptBridge.eval("window.bbReady && window.bbReady()")
+		Packs.prefetch(map_sel)   # the chosen site's map downloads while the player is on the menu and in the briefing
 
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
@@ -88,7 +89,7 @@ var retry_wait := false
 func _ensure_map(id: String) -> void:
 	while not await Packs.ensure(id, self, _pack_progress):
 		_pack_progress(id, 0.0)
-		load_lbl.text = "Couldn't download the %s map. Check the connection, then tap or press any key to try again." % Core.MAPS[id].name
+		load_lbl.text = "Couldn't load the %s map%s. Tap or press any key to try again." % [Core.MAPS[id].name, " (%s)" % Packs.last_err if Packs.last_err != "" else ""]
 		load_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		load_lbl.visible = true
 		retry_wait = true
@@ -266,6 +267,7 @@ func _build_menu() -> void:
 func _pick_site(id: String) -> void:
 	map_sel = id
 	_mark_sel(); _site_card()
+	Packs.prefetch(id)
 	if room: room.globe.goto(id)
 
 func _site_card() -> void:
