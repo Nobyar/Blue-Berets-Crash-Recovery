@@ -1040,6 +1040,18 @@ func _scene(a: Array) -> void:
 	P.pitch = -0.08
 	await _step(int(8 * 30))
 	await _save(out + "/06_wreck.png")
+	# the crash scar from above, in daylight
+	var tod0: float = world.tod
+	world.tod = 13.0; world.update_time(0.0)
+	var sc := Camera3D.new(); sc.far = 9000; sc.fov = 60; add_child(sc)
+	var sback: Vector3 = c.in_dir if c.in_dir != Vector3.ZERO else Vector3(1, 0, 0)
+	sc.position = c.pos - sback * c.R * 6.0 + Vector3(0, c.R * 5.0, 0) + Vector3(-sback.z, 0, sback.x) * c.R * 2.0
+	sc.look_at(c.pos - sback * c.R * 2.5, Vector3.UP)
+	sc.current = true
+	await _step(3)
+	await _save(out + "/06b_scar.png")
+	sc.queue_free(); P.cam.current = true
+	world.tod = tod0; world.update_time(0.0)
 	# breach
 	var hp: Vector3 = c.hatch_p
 	var hs: Vector3 = hp + c.hatch_n * 3.0

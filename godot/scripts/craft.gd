@@ -23,6 +23,9 @@ var heat := 0.0
 var beam_t := 0.0
 var crashed := false
 var hit_once := false
+var scar_path: Array[Vector3] = []   # ground contacts while sliding to a stop (c.path in 05a_wreck.js)
+var in_dir := Vector3.ZERO
+var scar_len := 0.0
 var moves := 0
 var pos := Vector3.ZERO
 var vel := Vector3.ZERO
@@ -272,6 +275,8 @@ func _fall(dt: float) -> void:
 			G.stats.crash_t = G.t
 		var n := Core.normal_at(pos.x, pos.z)
 		pos.y = h + r
+		if in_dir == Vector3.ZERO and Vector2(vel.x, vel.z).length() > 0.5: in_dir = Vector3(vel.x, 0, vel.z).normalized()
+		if scar_path.is_empty() or Vector2(pos.x - scar_path[-1].x, pos.z - scar_path[-1].z).length() > 0.5: scar_path.append(pos)
 		var vn := vel.dot(n)
 		if vn < 0:
 			var imp := -vn
@@ -293,6 +298,116 @@ func _fall(dt: float) -> void:
 		settle_t += dt
 		if vel.length() < 2.0 or settle_t > 6.0: _settle()
 
+## crashScar() in 05a_wreck.js: the long furrow the craft ploughed coming in. The recorded slide, stretched back along
+## the line it came in on to 5.5-7 hulls long, gouged into the ground with spoil banks shoved up either side (kept off
+## the hull), and a darker strip of turned earth draped over the bed.
+func _crash_scar() -> void:
+	var raw: Array[Vector3] = []
+	for p in scar_path: raw.append(Vector3(p.x, 0, p.z))
+	raw.append(Vector3(pos.x, 0, pos.z))
+	if raw.size() < 2:
+		var a0 := randf() * TAU
+		raw.push_front(raw[0] + Vector3(cos(a0), 0, sin(a0)) * R * 2.5)
+	var rects: Array[Rect2i] = []
+	var L := 0.0
+	for i in range(1, raw.size()): L += Vector2(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z).length()
+	var want := R * randf_range(5.5, 7.0)
+	if L < want:
+		var d0 := in_dir if in_dir != Vector3.ZERO else (raw[1] - raw[0]).normalized()
+		var hd := -Vector2(d0.x, d0.z).normalized()
+		var bend := randf_range(-0.004, 0.004)
+		var x := raw[0].x; var z := raw[0].z
+		var ext: Array[Vector3] = []
+		var d := 0.0
+		while d < want - L:
+			hd = hd.rotated(bend * 6.0); x += hd.x * 6.0; z += hd.y * 6.0
+			if absf(x) > Core.EDGE - 20 or absf(z) > Core.EDGE - 20: break
+			ext.push_front(Vector3(x, 0, z)); d += 6.0
+		for i in ext.size():
+			if i % 2 == 0:
+				var t := float(i) / ext.size()
+				rects.append(Core.deform(ext[i].x, ext[i].z, R * lerpf(0.2, 0.38, t), lerpf(0.4, 1.1, t), 0.6))
+		raw = ext + raw
+	var pts: Array[Vector3] = []
+	for i in raw.size() - 1:
+		var a := raw[i]; var b := raw[i + 1]
+		var n := maxi(1, ceili(Vector2(b.x - a.x, b.z - a.z).length() / 2.0))
+		for k in n: pts.append(a.lerp(b, float(k) / n))
+	pts.append(raw[-1])
+	for it in 3:
+		for i in range(1, pts.size() - 1): pts[i] = (pts[i - 1] + pts[i] * 2.0 + pts[i + 1]) / 4.0
+	var np := pts.size()
+	var lens := PackedFloat32Array(); lens.resize(np)
+	var tot := 0.0
+	for i in np:
+		if i > 0: tot += pts[i].distance_to(pts[i - 1])
+		lens[i] = tot
+	var side := func(i: int) -> Vector2:
+		var dv: Vector3 = pts[mini(np - 1, i + 1)] - pts[maxi(0, i - 1)]
+		var v2 := Vector2(dv.x, dv.z).normalized()
+		return Vector2(-v2.y, v2.x)
+	var near_wreck := func(x: float, z: float) -> bool: return Vector2(x - pos.x, z - pos.z).length() < R * 1.15
+	# spoil banks
+	var nb := 0
+	var i := 0
+	while i < np and nb < 36:
+		var t := lens[i] / maxf(tot, 1.0)
+		var sd: Vector2 = side.call(i)
+		var hw := R * lerpf(0.32, 0.55, t)
+		for sg in [-1.0, 1.0]:
+			var x: float = pts[i].x + sd.x * sg * hw * 1.2
+			var z: float = pts[i].z + sd.y * sg * hw * 1.2
+			if near_wreck.call(x, z): continue
+			rects.append(Core.deform(x, z, hw * 0.55 + 3.0, -lerpf(0.5, 1.4, t), 0.0)); nb += 1
+		i += 5
+	var all := rects[0] if rects.size() > 0 else Rect2i()
+	for rc in rects: all = all.merge(rc)
+	if rects.size() > 0: G.world.refresh_rect(all)
+	# the furrow bed: a strip of turned, darker earth draped over the deformed ground, in the terrain's own material
+	var XS := 9
+	var verts := PackedVector3Array(); var norms := PackedVector3Array(); var cols := PackedColorArray(); var tans := PackedFloat32Array()
+	var idx := PackedInt32Array()
+	var col := Core.COLMAP
+	for j in np:
+		var t := lens[j] / maxf(tot, 1.0)
+		var sd: Vector2 = side.call(j)
+		var hw := R * lerpf(0.32, 0.55, t) * 1.15 * lerpf(0.25, 1.0, Core.sstep(0.0, 0.08, t))   # tapers in where it first touched down
+		var dk := lerpf(0.62, 0.42, t)
+		if j % 3 == 0: Core.CLEARS.append([pts[j].x, pts[j].z, hw * 0.9])
+		for k in XS:
+			var u := float(k) / (XS - 1)
+			var o := (u - 0.5) * 2.0 * hw * (1.0 + 0.08 * sin(j * 0.7 + k))
+			var x: float = pts[j].x + sd.x * o
+			var z: float = pts[j].z + sd.y * o
+			verts.append(Vector3(x, Core.height_at(x, z) + 0.12, z))
+			norms.append(Core.normal_at(x, z))
+			tans.append_array([1.0, 0.0, 0.0, 1.0])
+			var gi := clampi(roundi((x + Core.HALF) / Core.CELL), 0, Core.N)
+			var gj := clampi(roundi((z + Core.HALF) / Core.CELL), 0, Core.N)
+			var c := col.get_pixel(gi, gj)
+			var edge := 1.0 - pow(absf(u - 0.5) * 2.0, 3.0)   # soften into the ground at the sides
+			var f := lerpf(1.0, dk, edge)
+			cols.append(Color(c.r * f + 0.03 * edge, c.g * f + 0.025 * edge, c.b * f + 0.02 * edge, Core.BIO[gj * Core.NV + gi] / 7.0))
+	for j in np - 1:
+		for k in XS - 1:
+			var a := j * XS + k; var b := a + XS
+			idx.append_array([a, b, a + 1, a + 1, b, b + 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts; arr[Mesh.ARRAY_NORMAL] = norms; arr[Mesh.ARRAY_TANGENT] = tans
+	arr[Mesh.ARRAY_COLOR] = cols; arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	mi.material_override = G.world.terrain_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "CrashScar"
+	G.world.add_child(mi)
+	scar_len = tot
+	if G.world.plants and G.world.plants.has_method("refill_near"): G.world.plants.refill_near()
+	print("crash scar %.0f m, %d banks" % [tot, nb])
+
 func _settle() -> void:
 	state = "wrecked"
 	vel = Vector3.ZERO
@@ -303,6 +418,7 @@ func _settle() -> void:
 	var yaw := randf() * TAU
 	var b := Basis(Vector3.UP, yaw)
 	b = Basis(Quaternion(Vector3.UP, n)) * b
+	_crash_scar()
 	var rect := Core.deform(pos.x, pos.z, R * 1.3, 0.7, 0.5)
 	G.world.refresh_rect(rect, pos, R * 1.3)
 	basis = b

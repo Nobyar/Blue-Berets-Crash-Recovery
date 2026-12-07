@@ -146,6 +146,10 @@ func _near_init(s: Dictionary) -> void:
 	add_child(mi)
 	near_sets.append({ "s": s, "mi": mi, "mm": mm, "cx": 999999, "cz": 999999 })
 
+## Refill every near set on the next update (after the crash furrow clears ground).
+func refill_near() -> void:
+	for ns in near_sets: ns.cx = 999999
+
 ## Called every frame with the camera / player position; rebuilds at most two sets a frame.
 func update_near(c: Vector3, budget: int = 2) -> void:
 	for ns in near_sets:
@@ -185,7 +189,7 @@ func _near_fill(ns: Dictionary, c: Vector3) -> void:
 			var z := (j + Core.hash2(i + seed, j)) * cell
 			if (x - c.x) * (x - c.x) + (z - c.z) * (z - c.z) > R2 or absf(x) > Core.EDGE or absf(z) > Core.EDGE: continue
 			if not mask[Core.biome_at(x, z)]: continue
-			if Core.in_pad(x, z, 0.6): continue
+			if Core.in_pad(x, z, 0.6) or (not Core.CLEARS.is_empty() and Core.in_clear(x, z)): continue
 			var sc := lerpf(s0, s1, h / prob)
 			var a := h * 97.0
 			var ca := cos(a) * sc; var sa := sin(a) * sc
