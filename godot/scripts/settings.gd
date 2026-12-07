@@ -31,6 +31,11 @@ static func defaults() -> Dictionary:
 		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": "hold", "padSens": 1.0, "padInvert": false,
 		"rumble": true, "aimAssist": true, "touchSens": 1.0, "touchUI": "auto", "bob": 1.0, "shake": 1.0,
 		"flashSafe": false, "horror": true, "binds": {}}
+	# phones and tablets start a step down (the browser game started touch devices on its lightest preset), until the
+	# player picks a preset themselves
+	if not FileAccess.file_exists(path) and DisplayServer.is_touchscreen_available():
+		var p: Dictionary = PRESETS.medium
+		d.preset = "medium"; d.scale = p.scale; d.shadows = p.shadows; d.bloom = p.bloom; d.dens = p.dens
 	if FileAccess.file_exists(path):
 		var s = JSON.parse_string(FileAccess.get_file_as_string(path))
 		if s is Dictionary:
