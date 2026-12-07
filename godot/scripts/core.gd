@@ -189,6 +189,60 @@ func load_terrain() -> void:
 	var tex: Texture2D = load("res://data/%s_col.png" % map_id)
 	COLMAP = tex.get_image()
 	if COLMAP.is_compressed(): COLMAP.decompress()
+	_undulate()
+
+## Gentle ups and downs over the open ground (Raybon, Dec 7: "slight ups and downs so the player gets a sense of a
+## natural terrain", no extremes). Two soft noise layers on top of the baked height field, a broad swell and a
+## shorter roll, faded out over the pads (FOB, gas stop, bunkers, camps, guard post), the lake, the road and the
+## canyon floor, and eased along the FOB-to-crash view corridor and around the crash area.
+const UNDULATE := {"swell": 3.4, "swell_m": 170.0, "roll": 1.2, "roll_m": 60.0, "pad_in": 1.0, "pad_out": 1.7, "corridor": 0.45, "area": 0.5}
+var undulate_k := 1.0   # tests set 0 to compare against the plain bake
+func _undulate() -> void:
+	if undulate_k <= 0.0 or OS.get_environment("BB_FLAT") == "1": return
+	var U := UNDULATE
+	var seed_k := hash(map_id) % 997
+	var nz := FastNoiseLite.new()
+	nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	nz.fractal_type = FastNoiseLite.FRACTAL_NONE
+	nz.seed = seed_k
+	nz.frequency = CELL / U.swell_m
+	var swell := nz.get_image(NV, NV, false, false, false)
+	nz.seed = seed_k + 31
+	nz.frequency = CELL / U.roll_m
+	var roll := nz.get_image(NV, NV, false, false, false)
+	# soft masks: lake / road / canyon floor cells blurred by a down-and-up resize, then the pads stamped on
+	var wm := Image.create(NV, NV, false, Image.FORMAT_RF)
+	wm.fill(Color(1, 0, 0))
+	for g in NV * NV:
+		var b := BIO[g]
+		if b == 2 or b == 4 or b == 5: wm.set_pixel(g % NV, g / NV, Color(0, 0, 0))
+	wm.resize(65, 65, Image.INTERPOLATE_BILINEAR)
+	wm.resize(NV, NV, Image.INTERPOLATE_CUBIC)
+	var m := PackedFloat32Array(); m.resize(NV * NV)
+	for g in NV * NV: m[g] = clampf(wm.get_pixel(g % NV, g / NV).r, 0.0, 1.0) ** 2
+	for p in PADS:
+		var r1: float = p[2] * U.pad_out
+		var i0 := maxi(0, floori((p[0] - r1 + HALF) / CELL)); var i1 := mini(N, ceili((p[0] + r1 + HALF) / CELL))
+		var j0 := maxi(0, floori((p[1] - r1 + HALF) / CELL)); var j1 := mini(N, ceili((p[1] + r1 + HALF) / CELL))
+		for j in range(j0, j1 + 1):
+			for i in range(i0, i1 + 1):
+				var d := Vector2(i * CELL - HALF - p[0], j * CELL - HALF - p[1]).length()
+				m[gi(i, j)] *= sstep(p[2] * U.pad_in, r1, d)
+	var F: Vector3 = LM.fob
+	var A := Vector2(SITES.area[0], SITES.area[1])
+	var ux := A.x - F.x; var uz := A.y - F.z; var ul := ux * ux + uz * uz
+	for j in NV:
+		var z := j * CELL - HALF
+		for i in NV:
+			var g := j * NV + i
+			if m[g] <= 0.001: continue
+			var x := i * CELL - HALF
+			var t := clampf(((x - F.x) * ux + (z - F.z) * uz) / ul, 0.0, 1.0)
+			var hc := Vector2(x - F.x - ux * t, z - F.z - uz * t).length()
+			var k: float = m[g] * lerpf(U.corridor, 1.0, sstep(VIEW_W, VIEW_W * 2.5, hc)) * lerpf(U.area, 1.0, sstep(160.0, 420.0, Vector2(x - A.x, z - A.y).length()))
+			var sw := swell.get_pixel(i, j).r * 2.0 - 1.0
+			var rl := roll.get_pixel(i, j).r * 2.0 - 1.0
+			H[g] += (sw * U.swell + rl * U.roll) * k * undulate_k
 
 func height_at(x: float, z: float) -> float:
 	var fx := clampf((x + HALF) / CELL, 0.0, N - 1e-3)
