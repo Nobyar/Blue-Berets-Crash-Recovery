@@ -82,7 +82,7 @@ var vm_root: Node3D
 var vms := []
 var flash_light: SpotLight3D
 var muzzle_light: OmniLight3D
-var muzzle_flash: MeshInstance3D
+var muzzle_flash: MuzzleFlash
 var beam: MeshInstance3D
 var beam_mat: StandardMaterial3D
 var beam_light: OmniLight3D
@@ -122,17 +122,8 @@ func _ready() -> void:
 	muzzle_light.omni_range = 9; muzzle_light.light_color = Color(1.0, 0.7, 0.35); muzzle_light.light_energy = 0
 	cam.add_child(muzzle_light)
 	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
-	var fm := StandardMaterial3D.new()
-	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fm.albedo_color = Color(1.0, 0.75, 0.4)
-	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
-	fm.albedo_texture = _flash_tex()
-	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	fm.emission_enabled = true; fm.emission = Color(1.0, 0.6, 0.25); fm.emission_energy_multiplier = 6.0
-	var q := QuadMesh.new(); q.size = Vector2(0.22, 0.22)
-	muzzle_flash = Mk.inst(cam, q, fm, Vector3(0.1, -0.06, -0.85))
-	muzzle_flash.visible = false
-	muzzle_flash.layers = 2
+	muzzle_flash = MuzzleFlash.new()
+	cam.add_child(muzzle_flash)
 	beam_mat = StandardMaterial3D.new()
 	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -147,18 +138,6 @@ func _ready() -> void:
 	beam_light = OmniLight3D.new(); beam_light.omni_range = 18; beam_light.light_color = Color(0.5, 0.85, 1.0); beam_light.visible = false
 	G.root3d.add_child(beam_light)
 	select(0)
-
-func _flash_tex() -> Texture2D:
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in 64:
-		for x in 64:
-			var d := Vector2(x - 31.5, y - 31.5)
-			var a := atan2(d.y, d.x)
-			var r := d.length() / 32.0
-			var star := 0.5 + 0.5 * pow(absf(cos(a * 3.0)), 6.0)
-			var v := clampf(1.0 - r / (0.45 + 0.55 * star), 0, 1)
-			img.set_pixel(x, y, Color(1, 1, 1, v * v))
-	return ImageTexture.create_from_image(img)
 
 func spawn_at(p: Vector3, y: float) -> void:
 	pos = p
@@ -434,7 +413,7 @@ func _weapons(dt: float) -> void:
 	fire_cd -= dt
 	knife_t = maxf(0.0, knife_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
-	if muzzle_light.light_energy < 0.1: muzzle_flash.visible = false
+	muzzle_flash.tick(dt)
 	beam_on = false
 	_grenades(dt)
 	_designator(dt, trig and wd.id == "designator" and swap_t <= 0)
@@ -486,19 +465,18 @@ func _fire(wd: Dictionary) -> void:
 	pitch += wd.rec[0] * 0.35
 	shake = maxf(shake, 0.15)
 	muzzle_light.light_energy = 6.0
-	muzzle_flash.visible = true
-	muzzle_flash.rotation.z = randf() * TAU
 	# at the muzzle of the gun model, as MUZZLE in 04_chars.js (z along the barrel, flash size)
 	var mz: Array = {"carbine": [-0.57, 1.0], "dmr": [-0.96, 0.55], "pistol": [-0.21, 0.7]}.get(wd.id, [-0.57, 1.0])
 	if muzzle_flash.get_parent() != vms[w]: muzzle_flash.reparent(vms[w], false)
 	muzzle_flash.position = Vector3(0, 0.004, mz[0])
-	muzzle_flash.scale = Vector3.ONE * mz[1] * randf_range(0.8, 1.25) * 1.6
+	muzzle_flash.rotation = Vector3.ZERO
+	muzzle_flash.fire(mz[1] * 1.8)
 	G.sfx(wd.snd + str(1 + randi() % 3), Vector3.INF, -3.0, randf_range(0.96, 1.04))
 	var spread: float = lerpf(wd.hip, wd.spread, ads) + Vector2(vel.x, vel.z).length() * 0.002
 	var from := cam.global_position
 	var dir := (-cam.global_basis.z + cam.global_basis.x * randf_range(-spread, spread) + cam.global_basis.y * randf_range(-spread, spread)).normalized()
 	var res := shoot_ray(from, dir, 1200.0)
-	if G.mission: G.mission.tracer(from + dir * 1.2 + cam.global_basis.x * 0.12 - cam.global_basis.y * 0.08, res.point, Color(1.0, 0.75, 0.4))
+	if G.mission and res.point.distance_to(from) > 4.0: G.mission.tracer(from + dir * 2.5 + cam.global_basis.x * 0.12 - cam.global_basis.y * 0.08, res.point, Color(1.0, 0.75, 0.4))
 	if res.has("char"):
 		var ch: Char = res.char
 		var dmg: float = wd.dmg * (2.2 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
