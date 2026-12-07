@@ -11,7 +11,7 @@ static var loading := {}
 static var last_err := ""
 
 ## Start fetching a map's pack in the background (the menu calls this for the chosen site), so it is usually there by
-## the time the briefing ends.
+## the time the player taps DEPLOY.
 static func prefetch(id: String) -> void:
 	if have(id) or not OS.has_feature("web"): return
 	JavaScriptBridge.eval("window.bbFetchPack && window.bbFetchPack('%s')" % id, true)

@@ -1,28 +1,14 @@
 extends Node
-## Entry point: menu (live 3D backdrop of the chosen site), typed briefing, the game loop, pause, and test modes.
+## Entry point: menu (live 3D backdrop of the chosen site), the game loop, pause, and test modes.
 ##   -- --check                         compile every script
 ##   -- --shot <map> <x> <z> <yaw> <pitch> <h> <tod> <out.png> [species]   one still
 ##   -- --scene <map> <species> <outdir>  scripted run: summon, bring-down, crash, breach, fight, extract; stills + timeline
 ##   -- --combat                        combat-rule test (nothing from the craft hurts anyone before it crashes)
 
-const INTRO := [
-	["This briefing does not exist.", 3.3],
-	["Since nineteen forty-seven, craft of non-human origin have entered our airspace at will. For most of that time, all we could do was watch.", 10.0],
-	["That changed when we learned to bring them down. Directed energy against the hull. Pulse arrays. And the psionic assets, who see them long before any radar does.", 11.1],
-	["Every craft we have recovered came down because we put it there. Roswell was the first. It was not the last.", 8.1],
-	["You are Blue Berets. Your job is simple. Bring it down. Secure the site. Breach the hull. Recover what matters. Leave nothing behind.", 10.7],
-	["Nothing you see tonight leaves this room. Mount up.", 4.5],
-]
-
 var world: Node3D
 var hud: Control
 var layer: CanvasLayer
 var menu: Control
-var brief: Control
-var brief_label: Label
-var brief_i := -1
-var brief_t := 0.0
-var brief_dur := 0.0
 var map_sel := "desert"
 var sp_sel := "grey"
 var menu_cam: Camera3D
@@ -69,13 +55,13 @@ func _ready() -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		JavaScriptBridge.eval("window.bbReady && window.bbReady()")
-		Packs.prefetch(map_sel)   # the chosen site's map downloads while the player is on the menu and in the briefing
+		Packs.prefetch(map_sel)   # the chosen site's map downloads while the player is on the menu
 
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
 var load_lbl: Label
 ## Text and panels are laid out for a screen about 720 pixels tall. A phone screen is two to three times denser
-## (a Pixel 7 sideways is ~1080 px tall in a 6.3" screen), so the HUD, briefing and pause menu came out tiny. On touch
+## (a Pixel 7 sideways is ~1080 px tall in a 6.3" screen), so the HUD and pause menu came out tiny. On touch
 ## screens the 2D layer is scaled so it works out to a ~560 px tall layout; the 3D view keeps its full resolution.
 const UI_ROWS := 560.0
 func _fit_ui() -> void:
@@ -115,6 +101,7 @@ func _ensure_map(id: String) -> void:
 		load_lbl.text = "Couldn't load the %s map%s. Tap or press any key to try again." % [Core.MAPS[id].name, " (%s)" % Packs.last_err if Packs.last_err != "" else ""]
 		load_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		load_lbl.visible = true
+		layer.move_child(load_lbl, -1)   # above the DEPLOYING cover
 		retry_wait = true
 		while retry_wait: await get_tree().process_frame
 	if load_lbl: load_lbl.visible = false
@@ -126,9 +113,6 @@ func _input(e: InputEvent) -> void:
 	# the debrief: a phone has no Enter key either, so a tap or click (after a moment, so a stray shot doesn't) goes back
 	if playing and G.phase == "done" and not (e is InputEventKey) and done_ms != 0 and Time.get_ticks_msec() - done_ms > 1500:
 		get_viewport().set_input_as_handled(); _to_menu(); return
-	# a phone has no Enter key: a tap skips the briefing (after its first half second, so the DEPLOY tap doesn't)
-	if brief and not (e is InputEventKey) and (brief_i > 0 or brief_t > 0.5):
-		get_viewport().set_input_as_handled(); _brief_end()
 
 func _load_world(id: String) -> void:
 	await _ensure_map(id)
@@ -279,7 +263,7 @@ func _build_menu() -> void:
 	var expect := _lab(c3, "", 12, DIM); expect.name = "expect"
 	# actions
 	var c4 := _col(flow, 200)
-	var go := _btn(c4, "DEPLOY", _brief_start)
+	var go := _btn(c4, "DEPLOY", _deploy)
 	go.custom_minimum_size = Vector2(200, 60); go.add_theme_font_size_override("font_size", 24)
 	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
 	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
@@ -353,40 +337,29 @@ func _record_open() -> void:
 	v.add_child(msg)
 	_btn(v, "Close", func(): rec_box.queue_free(); rec_box = null)
 
-func _brief_start() -> void:
+var deploying := false
+
+## DEPLOY: straight into the sortie (the typed briefing that used to play first is out until it is rebuilt).
+func _deploy() -> void:
+	if G.phase != "menu" or playing or deploying: return
+	deploying = true
 	menu.visible = false
-	brief = ColorRect.new()
-	(brief as ColorRect).color = Color(0.012, 0.02, 0.04)
-	brief.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(brief)
-	brief_label = Label.new()
-	brief_label.set_anchors_preset(Control.PRESET_CENTER)
-	brief_label.custom_minimum_size = Vector2(760, 300)
-	brief_label.position = Vector2(-380, -150)
-	brief_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	brief_label.add_theme_font_size_override("font_size", 22)
-	brief_label.add_theme_color_override("font_color", Color(0.93, 0.9, 0.84))
-	brief.add_child(brief_label)
-	var skip := Label.new(); skip.text = "Tap or press Enter to skip the briefing"; skip.position = Vector2(24, 20)
-	skip.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5)); brief.add_child(skip)
-	brief_i = -1
-	_brief_next()
-
-func _brief_next() -> void:
-	brief_i += 1
-	if brief_i >= INTRO.size():
-		_brief_end(); return
-	var line: String = INTRO[brief_i][0]
-	brief_t = 0.0
-	var d := G.play_brief(line)
-	brief_dur = (d + 0.9) if d > 0 else INTRO[brief_i][1]
-	brief_label.text = ""
-
-func _brief_end() -> void:
-	if brief: brief.queue_free(); brief = null
 	G.clear_radio()
-	G._voice.stop()
-	_start_game()
+	# a plain cover while the site builds (a second or two on a phone), so the menu doesn't sit frozen on screen
+	var cover := ColorRect.new()
+	cover.color = Color(0.012, 0.02, 0.04)
+	cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var l := Label.new(); l.text = "DEPLOYING"
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
+	cover.add_child(l)
+	layer.add_child(cover)
+	await get_tree().process_frame; await get_tree().process_frame
+	await _start_game()
+	cover.queue_free()
+	deploying = false
 
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
@@ -397,12 +370,6 @@ func _process(dt: float) -> void:
 			G.controls.vhit.erase("pause")
 			set_paused(not paused)
 
-	if brief:
-		brief_t += dt
-		var line: String = INTRO[brief_i][0]
-		brief_label.text = line.substr(0, int(brief_t * 38.0))
-		if brief_t > brief_dur: _brief_next()
-		return
 	if G.phase == "menu" and room and not playing:
 		room.tick(dt)
 		return
@@ -439,8 +406,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		if hit != "": _pick_site(hit)
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
-		if brief and (e.physical_keycode == KEY_ENTER or e.physical_keycode == KEY_ESCAPE or e.physical_keycode == KEY_SPACE):
-			_brief_end(); return
 		if not playing: return
 		if G.phase == "done" and e.physical_keycode == KEY_ENTER:
 			_to_menu(); return
@@ -471,14 +436,10 @@ func _exit_to_menu() -> void:
 	G.phase = "menu"; G.clear_radio()
 	if not test_no_reload: get_tree().reload_current_scene()
 
-## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys,
-## and on the briefing A begins nothing and B or Start skips it.
+## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys.
 func _pad_menu() -> void:
 	var h: Dictionary = G.controls.menu_hit
 	if h.is_empty(): return
-	if brief:
-		if h.has(JOY_BUTTON_B) or h.has(JOY_BUTTON_START): _brief_end()
-		return
 	if G.phase == "done":
 		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _to_menu()
 		return
@@ -493,7 +454,7 @@ func _pad_menu() -> void:
 	if h.has(JOY_BUTTON_DPAD_UP) or h.has(JOY_BUTTON_DPAD_DOWN):
 		var j := (sps.find(sp_sel) + (1 if h.has(JOY_BUTTON_DPAD_DOWN) else sps.size() - 1)) % sps.size()
 		sp_btns[j].emit_signal("pressed")
-	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _brief_start()
+	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _deploy()
 
 ## Main menu: --menu <outdir>. The command center with the live globe, a site picked on the console and one on the
 ## screen. Prints MENU PASS / FAIL.
