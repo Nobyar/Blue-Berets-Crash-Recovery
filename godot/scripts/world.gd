@@ -31,61 +31,6 @@ func build(map_id: String) -> void:
 	bunker = load("res://scripts/bunker.gd").new()
 	add_child(bunker)
 	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
-	_place_boulders(map_id)
-
-# ---------------------------------------------------------------- big boulders (PR 44)
-## BOULDER + placeBoulders() in 02_world.js: eight big boulders per map, placed fresh each deploy, kept off the
-## FOB-to-crash route, the crash area, the trails and each other, on ground that isn't lakebed / gravel / mud. Each has
-## a collider, so they stop the player and the trucks and give the aliens real cover.
-const BOULDER := {"n": 8, "s": [2.4, 3.8], "route": 160.0, "area": 320.0, "trail": 50.0, "gap": 350.0}
-var boulders: Array = []
-
-static func trail_dist(x: float, z: float) -> float:
-	var best := 1e9
-	for pts in Core.TRAILS:
-		for i in pts.size() - 1:
-			var ax: float = pts[i][0]; var az: float = pts[i][1]
-			if absf(x - ax) > 80 and absf(z - az) > 80: continue
-			var dx: float = pts[i + 1][0] - ax; var dz: float = pts[i + 1][1] - az
-			var t := clampf(((x - ax) * dx + (z - az) * dz) / maxf(dx * dx + dz * dz, 1e-6), 0.0, 1.0)
-			best = minf(best, Vector2(x - ax - dx * t, z - az - dz * t).length())
-	return best
-
-func _place_boulders(map_id: String) -> void:
-	boulders.clear()
-	var col: Array = {"desert": [0.6, 0.42, 0.32], "antarctic": [0.3, 0.3, 0.35], "jungle": [0.34, 0.38, 0.28]}.get(map_id, [0.5, 0.5, 0.52])
-	var F: Vector3 = Core.LM.fob
-	var A: Vector3 = Core.AREA
-	var ax := A.x - F.x; var az := A.z - F.z; var al2 := ax * ax + az * az
-	var rng := RandomNumberGenerator.new(); rng.randomize()
-	var tries := 0
-	var lo := -Core.EDGE + 60.0; var hi := Core.EDGE - 60.0
-	while boulders.size() < BOULDER.n and tries < 4000:
-		tries += 1
-		var x := rng.randf_range(lo, hi); var z := rng.randf_range(lo, hi)
-		var b := Core.biome_at(x, z)
-		if b == 2 or b == 4 or b == 6 or Core.in_pad(x, z, 1.4): continue
-		var t := clampf(((x - F.x) * ax + (z - F.z) * az) / al2, 0.0, 1.0)
-		if Vector2(x - F.x - ax * t, z - F.z - az * t).length() < BOULDER.route or Vector2(x - A.x, z - A.z).length() < BOULDER.area: continue
-		if trail_dist(x, z) < BOULDER.trail: continue
-		var near := false
-		for o in boulders: if Vector2(o.x - x, o.z - z).length() < BOULDER.gap: near = true; break
-		if near: continue
-		var sc := rng.randf_range(BOULDER.s[0], BOULDER.s[1])
-		var y := Core.height_at(x, z) - 0.3 * sc
-		var mi := MeshInstance3D.new()
-		mi.mesh = Mk.rock_mesh(rng.randi(), 1.0, 0.85)
-		var v := rng.randf_range(0.8, 1.05)
-		mi.material_override = Mk.rock(Color(col[0] * v, col[1] * v, col[2] * v).linear_to_srgb())
-		mi.position = Vector3(x, y, z)
-		mi.rotation = Vector3(rng.randf_range(-0.25, 0.25), rng.randf_range(0, TAU), rng.randf_range(-0.25, 0.25))
-		mi.scale = Vector3(sc, sc * rng.randf_range(0.8, 1.05), sc)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		add_child(mi)
-		var hw := sc * 0.7
-		colliders.append({"x": x, "z": z, "hw": hw, "hd": hw, "cs": 1.0, "sn": 0.0, "rad": Vector2(hw, hw).length(), "y0": y - 1.0, "y1": y + sc * 0.9})
-		boulders.append({"x": x, "z": z, "r": sc})
-	print("boulders %d (%d tries)" % [boulders.size(), tries])
 
 # ---------------------------------------------------------------- environment, sky, light
 func _build_env() -> void:
