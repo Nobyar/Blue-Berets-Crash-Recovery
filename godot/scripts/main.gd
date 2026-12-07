@@ -921,6 +921,21 @@ func _craft_shot(a: Array) -> void:
 		var t0 := Time.get_ticks_msec()
 		c._settle()
 		print("settle ms ", Time.get_ticks_msec() - t0, " hatch ", c.hatch_p, " n ", c.hatch_n, " above ground ", c.hatch_p.y - Core.height_at(c.hatch_p.x, c.hatch_p.z))
+		if a.size() > 5 and a[5] == "charge":
+			# the breaching charge on the hatch, close up, 2.6 s into its fuse
+			var bc := BreachCharge.new()
+			world.add_child(bc)
+			bc.mount(c.hatch_p, c.hatch_n)
+			bc.tick(2.6)
+			var cc := Camera3D.new(); cc.fov = 40; cc.near = 0.02; add_child(cc)
+			var side := Vector3.UP.cross(c.hatch_n).normalized()
+			cc.position = c.hatch_p + c.hatch_n * 0.75 + side * 0.25 + Vector3(0, 0.18, 0)
+			cc.look_at(c.hatch_p + c.hatch_n * 0.03, Vector3.UP)
+			cc.current = true
+			for k in 5: await get_tree().process_frame
+			await _save(a[2])
+			get_tree().quit()
+			return
 		Mk.sphere(world, 0.35, Mk.emissive(Color(1, 0, 0), 4.0), c.hatch_p, Vector3.ONE, 12)
 	c._set_lights(1.0 if not wreck else c.light_k)
 	var cam := Camera3D.new(); cam.fov = 45; cam.far = 4000; add_child(cam)
