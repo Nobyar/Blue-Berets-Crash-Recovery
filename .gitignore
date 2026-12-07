@@ -7,3 +7,5 @@ pub_*/
 __pycache__/
 tools/out/
 tools/models/
+godot/.godot/
+build/

@@ -1,0 +1,99 @@
+{
+ "carbine": {
+  "ads": [
+   0,
+   -0.068,
+   -0.3
+  ],
+  "parts": {
+   "dot": [
+    "dot"
+   ],
+   "mag": [
+    "mag"
+   ],
+   "rear": [
+    "rear"
+   ]
+  },
+  "magDrop": 0.24,
+  "dropped": false
+ },
+ "dmr": {
+  "ads": [
+   0,
+   -0.075,
+   -0.24
+  ],
+  "parts": {
+   "rear": [
+    "rear_0",
+    "rear_1"
+   ],
+   "mag": [
+    "mag"
+   ]
+  }
+ },
+ "pistol": {
+  "ads": [
+   0,
+   -0.034,
+   -0.3
+  ],
+  "parts": {
+   "mag": [
+    "mag"
+   ]
+  },
+  "magDrop": 0.1,
+  "pistol": 1
+ },
+ "knife": {
+  "ads": [
+   0.06,
+   -0.09,
+   -0.32
+  ],
+  "parts": {
+   "knife": [
+    "knife"
+   ]
+  }
+ },
+ "emitter": {
+  "ads": [
+   0.17,
+   -0.2,
+   -0.36
+  ],
+  "parts": {
+   "glow": [
+    "glow"
+   ]
+  }
+ },
+ "designator": {
+  "ads": [
+   0,
+   -0.02,
+   -0.1
+  ],
+  "parts": {}
+ },
+ "rad": {
+  "ads": [
+   0.04,
+   -0.1,
+   -0.28
+  ],
+  "parts": {
+   "needle": [
+    "needle"
+   ],
+   "lamp": [
+    "lamp"
+   ]
+  }
+ }
+}

@@ -1,0 +1,870 @@
+extends Node
+## Mission flow (intercept → bring it down → secure → recover → extract), radio beats, team and occupant AI,
+## projectiles and effects. Line texts are copied verbatim from 055_lines.js / 06_game.js so the voice pack plays them.
+
+const SUMMON_BEATS := [[2.5, "open"], [6.0, "ack"], [9.0, "pull"], [12.5, "near"]]
+const SPOT_BEATS := [0.0, 7.0, 14.0]
+const SUMMON := {
+	"open": ["Session is open. All three of us are on it. We are reaching out past the weather.", "We have a mind out there. Very far. We are reaching for it now.", "Eyes closed, hands on the table. We are calling it in.", "We have a thread to it. Thin. We are pulling on it."],
+	"ack": {"lead": ["Copy, Oracle. All elements, eyes on the sky. Nobody fires until it is here.", "Copy. Bring it to us, Oracle. Everyone else, quiet on the net."],
+		"a1": ["Bravo One copies. Eyes up on the ridgeline.", "Bravo One, scanning north to east. Nothing yet."],
+		"weapons": ["Hammer is up. Emitter is warm. Waiting on the tent.", "Hammer copies. Array is charged. Give me something to shoot."]},
+	"pull": ["It hears us. It does not want to come. We are pulling.", "It is resisting. Hold the picture. Hold it.", "We have its attention. It is turning toward the valley.", "It is fighting the thread. Two of us are holding, one is pulling.", "It is heavy. Like dragging a boat ashore with our minds."],
+	"near": ["It is close. It is coming through. Any second.", "Almost here. Watch the sky over the camp.", "Here it comes. It is crossing over now.", "It is slipping through. Eyes up, all of you."],
+	"ping": ["Not yet. We are still pulling it in.", "It is not here yet. Give us a few seconds.", "We are holding the thread. It is on its way.", "Wait. The session is working. It is coming."],
+	"arrive": ["That is the one we called.", "It came through. That is our contact.", "There. That is the mind we were holding."],
+	"spot": {"a1": ["Contact, contact!", "Eyes on! Bravo One has it.", "Still on it. Tracking."], "a2": ["Contact! I have it!", "Bravo Two, eyes on.", "Moving. Updating."],
+		"a3": ["Contact! There, there!", "Bravo Three has the craft.", "It is moving. New fix."], "weapons": ["Hammer has it.", "Hammer, eyes on. Tracking.", "Hammer, still on it."]},
+	"tok": ["Bearing", "Range", "meters.", "Low on the horizon.", "High.", "Almost overhead."],
+}
+const BRIEF := {"grey": "a classic saucer. Silver disc, domed top. One white light underneath, pulsing slow.", "insectoid": "a cluster of saucers — one large, several small, ribbed like shell. Green light along the rim.", "reptilian": "white, smooth, oblong — a tic tac. No wings, no exhaust. A dull orange glow around it. It will come in low.", "nordic": "a boomerang. Wide, silent, a yellow sheen on it. It… it is aware of us."}
+const FORM := {"lead": [-2.5, 3.5], "a1": [3.0, 2.5], "a2": [-5.0, 6.0], "a3": [5.5, 6.5], "tech": [0.5, 8.5]}
+const WRECK_HOLD := 33.0
+
+var world: Node3D
+var fob: Node3D
+var killcam: Node
+var player: Node3D
+var craft: Node3D
+var trucks: Array = []
+var parked: Array = []   # vehicles parked at the FOB for the player: pulse-array truck, Antarctic snowmobiles
+var bolts: Array = []
+var fx: Array = []
+var summon_s := {}
+var spot_s := {}
+var last_b := 0
+var objective := ""
+var objsub := ""
+var fix := Vector3.INF      # compass fix from the psionic assets / spotters
+var fix_label := ""
+var ping_cd := 0.0
+var lz := Vector3.INF
+var lz_node: Node3D
+var item: Node3D
+var hatch_mark: Node3D
+var charge_t := -1.0
+var timers: Array = []
+var team_mounted := false
+var arrived := false
+var visited := false
+var hatch_open := false
+var tagged := false
+var wreck_t := 0.0
+var finished := false
+
+func later(sec: float, f: Callable) -> void:
+	timers.append([G.t + sec, f])
+
+func digits3(n: float) -> String:
+	return str(roundi(n) % 360).pad_zeros(3)
+
+func spell(s: String) -> Array:
+	var o := []
+	for ch in s: o.append(ch)
+	return o
+
+func rng_str(p: Vector3, step: int) -> String:
+	return str(maxi(step, roundi(Vector2(p.x - player.pos.x, p.z - player.pos.z).length() / step) * step))
+
+func elev_idx(p: Vector3) -> int:
+	var el := rad_to_deg(atan2(p.y - (player.pos.y + 1.6), Vector2(p.x - player.pos.x, p.z - player.pos.z).length()))
+	return 2 if el > 55 else (1 if el > 16 else 0)
+
+func set_objective(a: String, b: String) -> void:
+	objective = a; objsub = b
+
+# ---------------------------------------------------------------- start
+func start(w: Node3D, sp: String) -> void:
+	world = w
+	G.mission = self
+	G.species = sp
+	G.stats = {"species": sp, "start": G.t, "shots": 0, "hits": 0, "killed": 0, "captured": 0, "casualties": 0, "escaped": 0, "deaths": 0}
+	killcam = load("res://scripts/killcam.gd").new()
+	add_child(killcam)
+	fob = load("res://scripts/fob.gd").new()
+	world.add_child(fob)
+	fob.build()
+	var tc := {"desert": Color(0.62, 0.55, 0.42), "antarctic": Color(0.85, 0.86, 0.86), "jungle": Color(0.3, 0.34, 0.24), "tundra": Color(0.4, 0.42, 0.36)}
+	for i in 2:
+		var v = load("res://scripts/vehicle.gd").new()
+		world.add_child(v)
+		var s: Array = fob.truck_spots[i]
+		v.setup(s[0], s[1], tc.get(Core.map_id, Color(0.5, 0.5, 0.45)))
+		trucks.append(v)
+	trucks[1].ai = false
+	G.vehicles = trucks.duplicate()
+	# the pulse-array truck parks beside them (drivable)
+	if fob.truck_spots.size() > 2:
+		var pv = load("res://scripts/vehicle.gd").new()
+		world.add_child(pv)
+		pv.setup(fob.truck_spots[2][0], fob.truck_spots[2][1], Color.WHITE, "pulse")
+		parked.append(pv)
+		G.vehicles.append(pv)
+	# two snowmobiles parked beside the 4x4 line on the Antarctic map, as SLED_PARK in 05b_sled.js
+	if Core.map_id == "antarctic":
+		var F: Vector3 = Core.LM.fob
+		for sp_ in [[19.0, 21.0, 2.6], [22.5, 18.5, 2.6]]:
+			var sv = load("res://scripts/vehicle.gd").new()
+			world.add_child(sv)
+			sv.setup(Vector3(F.x + sp_[0], 0, F.z + sp_[1]), sp_[2], Color.WHITE, "sled")
+			parked.append(sv)
+			G.vehicles.append(sv)
+	player = load("res://scripts/player.gd").new()
+	G.player = player
+	world.add_child(player)
+	if world.bunker and not world.bunker.BK.is_empty():
+		var sp_: Array = world.bunker.spawn_point()
+		world.bunker.reset_door()
+		player.spawn_at(sp_[0], sp_[1])
+	else:
+		player.spawn_at(fob.spawn, fob.face)
+	_build_team()
+	craft = load("res://scripts/craft.gd").new()
+	world.add_child(craft)
+	craft.setup(sp)
+	G.craft = craft
+	G.phase = "intercept"
+	set_objective("INTERCEPT", "Get eyes on the craft: follow the bearing on the compass")
+	G.radio("lead", "All stations, this is Actual. Psionic assets have a lock. This is not a drill. Mount up.")
+	summon_s = {"t0": G.t, "i": 0}
+
+func _build_team() -> void:
+	var roles := ["lead", "a1", "a2", "a3", "tech"]
+	for i in roles.size():
+		var a := TAU * i / roles.size()
+		var p: Vector3 = fob.dish_slots.get(roles[i], fob.dish_spot + Vector3(cos(a) * 2.2, 0, sin(a) * 2.2))
+		var c := Char.new()
+		world.add_child(c)
+		c.setup("soldier", p, {"role": roles[i], "hp": 150.0})
+		c.yaw = Core.yaw_to(fob.dish_spot.x - p.x, fob.dish_spot.z - p.z)
+		if roles[i] == "tech": c.pose = "kneel"
+		G.team.append(c)
+
+# ---------------------------------------------------------------- per frame
+func tick(dt: float) -> void:
+	for i in range(timers.size() - 1, -1, -1):
+		if G.t >= timers[i][0]:
+			var f: Callable = timers[i][1]
+			timers.remove_at(i)
+			f.call()
+	ping_cd -= dt
+	_summon()
+	_phase(dt)
+	if player.veh:
+		player.veh.tick(dt)
+		player.pos = player.veh.pos
+		player.position = player.veh.position
+		player.veh.chase_cam(player.cam, player.vyaw, player.pitch, dt)
+	for tr in trucks + parked:
+		if tr != player.veh and tr.ai: tr.tick(dt)
+		elif tr != player.veh: tr._place(dt)
+	_team(dt)
+	_aliens(dt)
+	_bolts(dt)
+	_fx(dt)
+	fob.tick(dt, world.is_night())
+	if world.bunker:
+		world.bunker.tick(dt)
+		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
+	world.under_k = lerpf(world.under_k, 1.0 if world.bunker and world.bunker.under else 0.0, minf(1.0, dt * 2.5))
+	if G.phase == "intercept" and objective == "INTERCEPT":
+		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
+		if objsub != want and (objsub.begins_with("Take the stairs") or objsub.begins_with("Get eyes")): objsub = want
+	world.update_grass(player.pos)
+	if lz_node: lz_node.get_child(0).material_override.albedo_color.a = 0.25 + 0.15 * sin(G.t * 4.0)
+	if hatch_mark: hatch_mark.visible = not hatch_open and arrived
+
+func _summon() -> void:
+	if summon_s.size() > 0 and craft.summon > 0:
+		var i: int = summon_s.i
+		if i < SUMMON_BEATS.size() and G.t - summon_s.t0 >= SUMMON_BEATS[i][0]:
+			summon_s.i += 1
+			var b: String = SUMMON_BEATS[i][1]
+			if b == "ack":
+				var r: String = G.pick(SUMMON.ack.keys())
+				G.radio(r, G.pick(SUMMON.ack[r]))
+			else:
+				G.radio("viewer", G.pick(SUMMON[b]), {"pri": 2})
+	if spot_s.size() > 0 and craft.state == "flying":
+		var k: int = spot_s.i + 1
+		if k >= SPOT_BEATS.size(): spot_s = {}
+		elif G.t - spot_s.t0 >= SPOT_BEATS[k]:
+			spot_s.i = k
+			if craft.visible: spot_call(spot_s.who[k], k)
+
+func on_craft_arrived(c: Node3D) -> void:
+	summon_s = {}
+	fix = c.pos; fix_label = "CONTACT"
+	var who := ["a1", "a2", "a3", "weapons"]
+	who.shuffle()
+	spot_s = {"t0": G.t, "i": 0, "who": who}
+	spot_call(who[0], 0)
+	var ar: String = G.pick(SUMMON.arrive)
+	G.radio("viewer", ar + " " + BRIEF[c.species], {"vo": [ar, BRIEF[c.species]], "pri": 2})
+	G.radio("lead", "Six, take the emitter and get eyes on it. Call the psionic assets if you lose it. Bring it down close.", {"pri": 2})
+	spark_burst(c.pos, c.S.light, 40)
+
+func spot_call(role: String, k: int) -> void:
+	var head: String = SUMMON.spot[role][k]
+	var b := digits3(Core.bearing_deg(craft.pos.x - player.pos.x, craft.pos.z - player.pos.z))
+	var r := rng_str(craft.pos, 50)
+	var el: String = SUMMON.tok[3 + elev_idx(craft.pos)]
+	fix = craft.pos; fix_label = "CONTACT"
+	var vo := [head, "Bearing"] + spell(b) + ["Range"] + spell(r) + ["meters.", el]
+	G.radio(role, "%s Bearing %s. Range %s meters. %s" % [head, "-".join(spell(b)), r, el], {"vo": vo, "pri": 2})
+
+func on_craft_moved(c: Node3D) -> void:
+	fix = c.tgt
+
+func _phase(dt: float) -> void:
+	var c := craft
+	if G.phase == "intercept" and c.summon <= 0:
+		if c.dis > 1 or (c.pos.distance_to(player.pos) < 1500 and Core.terrain_los(player.cam.global_position, c.pos)):
+			G.phase = "bringdown"
+			set_objective("BRING IT DOWN", "Slot 5: hold the emitter on the craft until its systems fail")
+			G.radio("lead", "Six, Actual. You have visual. Weapons free. Bring it down.")
+	elif G.phase == "bringdown" and c.state == "flying":
+		var b := int(c.dis / 25.0)
+		if b > last_b:
+			last_b = b
+			var lines := ["", "Effect on target. Lights are stuttering.", "Half its systems are gone. Stay on it.", "Hull is failing. Stay on it!"]
+			if b < lines.size(): G.radio("weapons", lines[b])
+	elif G.phase == "secure" and G.wreck.has("pos"):
+		wreck_t += dt
+		var wp: Vector3 = G.wreck.pos
+		var d := Vector2(player.pos.x - wp.x, player.pos.z - wp.z).length()
+		if d < 70: visited = true
+		if d < 150 and not arrived:
+			arrived = true
+			fix = c.hatch_p; fix_label = "HATCH"
+			G.radio("lead", G.pick(["Visual on the wreck. It is burning.", "Eyes on the wreck. Still burning. Nobody touch anything that glows."]))
+			G.radio("a1", "Popping flares. Marking the perimeter.")
+			G.radio("viewer", "I can feel the heat from here. It is not all fire.")
+			_flares()
+		var live := live_aliens()
+		if not visited: objsub = "Wreck %d m" % d
+		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Find the hatch on the hull and place a breaching charge (F)"
+		else: objsub = "Occupants unresolved: %d" % live.size()
+		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
+			G.phase = "recover"
+			set_objective("RECOVER THE TECH", "One piece worth taking, close to the hull. Find it and tag it (F)")
+			G.radio("lead", "Site is secure. Salvage, you are up. Six, tag anything that matters. Clock is running.")
+			later(6.0, func(): G.radio("tech", "Kit is down. Work light on the hull. Bring me what you tag."))
+			_place_item()
+	elif G.phase == "recover":
+		objsub = "Find the piece of tech by the hull and tag it [F]"
+	elif G.phase == "extract":
+		var d := Vector2(player.pos.x - lz.x, player.pos.z - lz.z).length()
+		objsub = "LZ %d m" % d
+		if d < 9 and not finished: finish()
+	if charge_t > 0:
+		charge_t -= dt
+		if charge_t <= 0: _breach()
+
+func live_aliens() -> Array:
+	var o := []
+	for a in G.aliens:
+		if not (a.dead or a.captured or a.beh == "gone" or (a.beh == "playdead" and a.hostile == false and a.kind == "grey")): o.append(a)
+	return o
+
+func _all_released() -> bool:
+	for a in G.aliens:
+		if a.inside: return false
+	return true
+
+# ---------------------------------------------------------------- craft events
+func on_craft_disabled(c: Node3D) -> void:
+	G.radio("weapons", G.pick(["Systems failure! It is coming down!", "Target is dead in the air. Falling!"]))
+	G.radio("viewer", "It is falling. We are tracking the impact.")
+	fix = c.fall_goal; fix_label = "IMPACT"
+	spark_burst(c.pos, c.S.light, 60)
+
+func on_craft_impact(c: Node3D, pw: float, first: bool) -> void:
+	explosion(c.pos, 1.0 + pw, first)
+	if first:
+		later(2.5, func():
+			var bd := digits3(Core.bearing_deg(c.pos.x - player.pos.x, c.pos.z - player.pos.z))
+			var rg := str(roundi(c.pos.distance_to(player.pos) / 50.0) * 50)
+			G.radio("viewer", "Impact. Bearing %s, range %s meters." % ["-".join(spell(bd)), rg], {"vo": ["Impact. Bearing"] + spell(bd) + ["Range"] + spell(rg) + ["meters."], "pri": 2}))
+
+func on_wreck_settled(c: Node3D) -> void:
+	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species}
+	G.phase = "secure"
+	fix = c.pos; fix_label = "WRECK"
+	set_objective("SECURE THE SITE", "Drive to the wreck. Clear or capture the occupants")
+	G.radio("lead", G.pick(["Impact. All elements, sound off, then move to the site.", "Quiet on the net. All elements, converge on the crash. Slow."]))
+	later(9.0, func(): G.radio("a2", G.pick(["No wind. No insects. Nothing.", "Nobody trained us for what is in there."])))
+	_spawn_occupants(c)
+	# LZ 230 m from the wreck toward the FOB
+	var F: Vector3 = Core.LM.fob
+	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
+	lz = Vector3(clampf(c.pos.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(c.pos.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
+	lz.y = Core.height_at(lz.x, lz.z)
+	# breach point marking: paint ring and a chemlight
+	hatch_mark = Node3D.new()
+	world.add_child(hatch_mark)
+	hatch_mark.global_position = c.hatch_p
+	var tor := TorusMesh.new(); tor.inner_radius = 0.7; tor.outer_radius = 0.82
+	var ring := Mk.inst(hatch_mark, tor, Mk.emissive(Color(1.0, 0.85, 0.2), 1.5), Vector3.ZERO, Vector3(PI / 2, 0, 0))
+	ring.look_at_from_position(c.hatch_p, c.hatch_p + c.hatch_n, Vector3.UP)
+	ring.rotate_object_local(Vector3.RIGHT, PI / 2)
+	var cl := OmniLight3D.new(); cl.light_color = Color(0.3, 1.0, 0.4); cl.omni_range = 6; cl.light_energy = 1.5
+	hatch_mark.add_child(cl)
+	cl.position = c.hatch_n * 0.6
+
+func _flares() -> void:
+	var wp: Vector3 = G.wreck.pos
+	var base := atan2(player.pos.z - wp.z, player.pos.x - wp.x)
+	for i in 4:
+		var o: float = [-0.9, 0.0, 0.9, PI][i]
+		later(2.5 + i * 1.8, func():
+			var a := base + o
+			var r: float = G.wreck.R + randf_range(20, 28)
+			var p := Vector3(wp.x + cos(a) * r, 0, wp.z + sin(a) * r)
+			p.y = Core.height_at(p.x, p.z)
+			var fl := OmniLight3D.new(); fl.light_color = Color(1.0, 0.18, 0.08); fl.omni_range = 28; fl.light_energy = 3.0
+			world.add_child(fl); fl.global_position = p + Vector3(0, 0.6, 0)
+			fl.set_meta("flare", true)
+			var m := Mk.cyl(world, 0.025, 0.025, 0.3, Mk.emissive(Color(1, 0.12, 0.05), 6.0), p + Vector3(0, 0.08, 0), Vector3(0, 0, 1.4), 6)
+			fx.append({"kind": "flare", "light": fl, "t": 0.0}))
+
+# ---------------------------------------------------------------- occupants
+func _spawn_occupants(c: Node3D) -> void:
+	var sp: String = c.species
+	var wp: Vector3 = c.pos
+	var base := atan2(player.pos.z - wp.z, player.pos.x - wp.x)
+	var slot := [0]
+	var mk := func(beh: String, o: Dictionary) -> Char:
+		var a := Char.new()
+		world.add_child(a)
+		var d := {"beh": beh, "hidden": true, "inside": true, "hostile": false}
+		d.merge(o, true)
+		a.setup(sp, wp + Vector3(randf_range(-2, 2), 0, randf_range(-2, 2)), d)
+		a.visible = not a.hidden
+		G.aliens.append(a)
+		return a
+	var out := func(beh: String, o: Dictionary) -> Char:
+		o.merge({"inside": false, "hidden": false}, true)
+		var a: Char = mk.call(beh, o)
+		var s: int = slot[0]
+		var ang := base + PI + (1 if s % 2 else -1) * (0.5 + 0.55 * (s >> 1)) + randf_range(-0.15, 0.15)
+		slot[0] += 1
+		var d: float = c.R * 0.9 + randf_range(2.5, 6)
+		a.pos = Vector3(wp.x + cos(ang) * d, 0, wp.z + sin(ang) * d)
+		a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		a.yaw = Core.yaw_to(player.pos.x - a.pos.x, player.pos.z - a.pos.z)
+		a.visible = true
+		return a
+	match sp:
+		"grey":
+			out.call("stare", {"hostile": true}); mk.call("stare", {"hostile": true, "delay": 1.5}); mk.call("flee", {})
+			var d: Char = out.call("playdead", {}); d.pose = "down"; d.fall_over(Vector3.RIGHT)
+		"insectoid":
+			for i in 2: out.call("swarm", {"hostile": true, "life": randf_range(20, 34)})
+			for i in 4: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
+		"reptilian":
+			out.call("stalk", {"hostile": true}); mk.call("stalk", {"hostile": true, "delay": 1.0})
+			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
+		"nordic":
+			out.call("plead", {})
+			for i in 2: mk.call("plead", {"delay": i * 1.5})
+
+func _release_occupants() -> void:
+	for a in G.aliens:
+		if a.inside:
+			a.inside = false
+			a.delay = maxf(0.05, a.delay)
+
+func _alien_ai(a: Char, dt: float) -> void:
+	if a.dead or a.captured: return
+	if a.inside: return
+	if a.delay > 0:
+		a.delay -= dt
+		if a.delay <= 0:
+			a.hidden = false; a.visible = true
+			var hp_: Vector3 = craft.hatch_p
+			a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
+			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		return
+	if a.stun > 0:  # flashbanged: stands dazed, no moving or shooting
+		a.stun -= dt
+		a.vel = Vector3.ZERO
+		return
+	var tgt := _nearest_human(a.pos)
+	var tp: Vector3 = tgt[1]
+	var td: float = tgt[2]
+	a.fire_cd -= dt
+	match a.beh:
+		"stare":
+			if td > 22: a.move_toward(tp, 1.6, dt, 20.0)
+			else: a.move_toward(a.pos, 0.0, dt); a.face(tp, dt)
+			a.aim = 1.0 if td < 60 else 0.0
+			if a.fire_cd <= 0 and td < 70 and _los(a.center(), tp + Vector3(0, 1.4, 0)):
+				a.fire_cd = randf_range(2.5, 4.0)
+				_alien_shoot(a, tp + Vector3(0, 1.3, 0), 12.0, Color(0.6, 0.85, 1.0), 38.0)
+		"swarm":
+			a.hostile = true
+			a.move_toward(tp, 5.5, dt, 1.2)
+			if a.life > 0:
+				a.life -= dt
+				if a.life <= 0: _kill(a, Vector3.UP, "burnout"); return
+			if td < 1.8 and a.fire_cd <= 0:
+				a.fire_cd = 0.8
+				if G.hostile_gate("claw"): _hurt_human(tgt[0], 9.0)
+		"stalk":
+			if a.target_pos == Vector3.INF or a.pos.distance_to(a.target_pos) < 2.0 or randf() < dt * 0.15:
+				var ang := randf() * TAU
+				a.target_pos = tp + Vector3(cos(ang), 0, sin(ang)) * randf_range(22, 36)
+			a.move_toward(a.target_pos, 3.4, dt, 1.0)
+			if td < 50: a.face(tp, dt * 0.5); a.aim = 1.0
+			if a.fire_cd <= 0 and td < 80 and _los(a.center(), tp + Vector3(0, 1.4, 0)):
+				a.fire_cd = randf_range(3.0, 5.0)
+				for k in 3:
+					later(k * 0.18, func(): if not a.dead: _alien_shoot(a, tp + Vector3(0, 1.3, 0), 14.0, Color(1.0, 0.45, 0.12), 70.0))
+		"plead":
+			a.pose = "plead"
+			a.move_toward(a.pos, 0, dt)
+			a.face(player.pos, dt)
+		"flee":
+			var away := (a.pos - tp).normalized()
+			a.move_toward(a.pos + away * 20.0, 4.2, dt, 0.5)
+			if a.pos.distance_to(G.wreck.pos) > 160:
+				a.beh = "gone"; a.visible = false; a.dead = true; G.stats.escaped += 1
+		"playdead":
+			if a.kind == "reptilian" and player.pos.distance_to(a.pos) < 4.0 and G.hostile_enabled():
+				a.beh = "stalk"; a.hostile = true; a.dead = false; a.pose = "stand"
+				a.basis = Basis(Vector3.UP, a.yaw)
+				G.radio("a1", "Contact! The dead one is up!")
+
+func _nearest_human(p: Vector3) -> Array:
+	var best: Variant = null
+	var bp := p
+	var bd := 1e9
+	if not player.dead:
+		best = player; bp = player.pos; bd = p.distance_to(player.pos)
+	for c in G.team:
+		if c.dead or c.in_vehicle: continue
+		var d := p.distance_to(c.pos)
+		if d < bd: bd = d; best = c; bp = c.pos
+	return [best, bp, bd]
+
+func _los(a: Vector3, b: Vector3) -> bool:
+	return Core.terrain_los(a, b)
+
+func _alien_shoot(a: Char, tp: Vector3, dmg: float, col: Color, speed: float) -> void:
+	if not G.hostile_gate("projectile_spawn"): return
+	var o := a.center() + Vector3(0, a.height * 0.15, 0)
+	var dir := (tp - o).normalized()
+	dir += Vector3(randf_range(-0.03, 0.03), randf_range(-0.02, 0.02), randf_range(-0.03, 0.03))
+	var m := Mk.sphere(world, 0.12, Mk.emissive(col, 8.0), o, Vector3(1, 1, 3), 8)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var l := OmniLight3D.new(); l.light_color = col; l.omni_range = 6; l.light_energy = 1.5; m.add_child(l)
+	bolts.append({"p": o, "v": dir.normalized() * speed, "life": 4.0, "dmg": dmg, "m": m})
+	G.sfx("sup1", o, -10, 1.6)
+
+func _bolts(dt: float) -> void:
+	for i in range(bolts.size() - 1, -1, -1):
+		var b: Dictionary = bolts[i]
+		var p0: Vector3 = b.p
+		b.p = p0 + b.v * dt
+		b.life -= dt
+		var m: MeshInstance3D = b.m
+		m.global_position = b.p
+		m.look_at(b.p + b.v, Vector3.UP)
+		var done: bool = b.life <= 0 or Core.height_at(b.p.x, b.p.z) > b.p.y
+		# hits on the player and the team
+		var eye: Vector3 = player.pos + Vector3(0, 1.2, 0)
+		if not done and _seg_near(p0, b.p, eye, 0.7):
+			if G.hostile_enabled(): player.hurt(b.dmg, "bolt")
+			done = true
+		for c in G.team:
+			if done or c.dead or c.in_vehicle: continue
+			if _seg_near(p0, b.p, c.center(), 0.55):
+				if G.hostile_enabled(): _hurt_human(c, b.dmg)
+				done = true
+		if done:
+			impact_fx(b.p, Vector3.UP, Color(1, 0.6, 0.3))
+			m.queue_free()
+			bolts.remove_at(i)
+
+func _seg_near(a: Vector3, b: Vector3, p: Vector3, r: float) -> bool:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0, 1)
+	return (a + ab * t).distance_to(p) < r
+
+func _hurt_human(h: Variant, dmg: float) -> void:
+	if h == null: return
+	if h == player: player.hurt(dmg, "alien"); return
+	var c: Char = h
+	c.hp -= dmg
+	if c.hp <= 0 and not c.dead:
+		c.fall_over(Core.fwd_of(c.yaw) * -1)
+		G.stats.casualties += 1
+		G.radio("lead", "Man down! Man down!")
+
+func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
+	if a.dead: return
+	a.hp -= dmg
+	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
+	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
+	if a.beh == "playdead": a.hp = 0
+	if a.hp <= 0:
+		_kill(a, dir, "shot")
+		if _src == "player" and killcam: killcam.maybe(a, dir)
+
+func _kill(a: Char, dir: Vector3, _how: String) -> void:
+	a.fall_over(dir)
+	a.hostile = false
+	G.stats.killed += 1
+
+func _aliens(dt: float) -> void:
+	for a in G.aliens:
+		if a.dead and a.beh != "playdead": continue
+		_alien_ai(a, dt)
+		if not a.dead: a.animate(dt)
+
+# ---------------------------------------------------------------- team
+func _team(dt: float) -> void:
+	var leader_truck: Node3D = trucks[1]
+	var pv: Node3D = player.veh
+	# boarding: once the player drives off in one truck, the team takes the other
+	if pv and not team_mounted:
+		var other: Node3D = trucks[0] if pv == trucks[1] else trucks[1]
+		var all_in := true
+		for c in G.team:
+			if c.dead or c.in_vehicle: continue
+			var door: Vector3 = other.pos + Core.right_of(other.yaw) * 1.8
+			c.pose = "stand"
+			c.move_toward(door, 4.4, dt, 0.8)
+			c.animate(dt)
+			if c.pos.distance_to(door) < 2.0 or pv.pos.distance_to(other.pos) > 120: c.in_vehicle = other; c.visible = false
+			else: all_in = false
+		if all_in:
+			team_mounted = true
+			other.ai = true
+			other.enter(false)
+			G.radio("lead", "Bravo is mounted. Right behind you, Six.")
+		return
+	if team_mounted:
+		var other: Node3D = trucks[0] if (pv == trucks[1] or (pv == null and trucks[1].ai == false and trucks[0].ai)) else trucks[1]
+		var drv: Node3D = trucks[0] if trucks[0].ai else trucks[1]
+		if pv == null and drv.speed < 0.5 and drv.pos.distance_to(player.pos) < 40:
+			# dismount next to the truck
+			for i in G.team.size():
+				var c: Char = G.team[i]
+				if c.dead: continue
+				c.in_vehicle = null; c.visible = true
+				c.pos = drv.pos + Core.right_of(drv.yaw) * (1.8 if i % 2 else -1.8) + Core.fwd_of(drv.yaw) * (i - 2)
+				c.pos.y = Core.height_at(c.pos.x, c.pos.z)
+			team_mounted = false
+			drv.ai = false
+			return
+		if pv == null and drv.speed < 0.5:
+			pass
+		return
+	var at_camp: bool = G.phase in ["intercept", "bringdown"] and player.pos.distance_to(fob.dish_spot) < 60.0 and craft.state == "flying"
+	var hostiles := []
+	for a in G.aliens:
+		if not a.dead and not a.hidden and not a.inside and a.hostile: hostiles.append(a)
+	for c in G.team:
+		if c.dead: continue
+		if at_camp and c.role != "":
+			c.animate(dt)
+			continue
+		c.pose = "stand"
+		var goal: Vector3
+		if G.wreck.has("pos") and not hatch_open and visited:
+			var wp: Vector3 = G.wreck.pos
+			var base := atan2(player.pos.z - wp.z, player.pos.x - wp.x)
+			var o: float = {"lead": 0.3, "a1": -0.3, "a2": 0.7, "a3": -0.7, "tech": 0.0}.get(c.role, 0.0)
+			var r: float = G.wreck.R + WRECK_HOLD * 0.5 + (8.0 if c.role == "tech" else 0.0)
+			goal = Vector3(wp.x + cos(base + o) * r, 0, wp.z + sin(base + o) * r)
+		else:
+			var f: Array = FORM.get(c.role, [0, 6])
+			goal = player.pos + Core.right_of(player.yaw) * f[0] - Core.fwd_of(player.yaw) * f[1]
+		var dist = c.pos.distance_to(goal)
+		var sp := 1.4 if dist < 4 else (4.4 if dist < 15 else 6.8)
+		# engage
+		var tgt: Char = null
+		var bd := 90.0
+		for a in hostiles:
+			var d = c.pos.distance_to(a.pos)
+			if d < bd and Core.terrain_los(c.center(), a.center()): bd = d; tgt = a
+		c.aim = lerpf(c.aim, 1.0 if tgt else 0.0, dt * 4.0)
+		if tgt:
+			c.move_toward(goal, minf(sp, 2.2), dt, 1.5)
+			c.face(tgt.pos, dt * 2.0)
+			c.fire_cd -= dt
+			if c.fire_cd <= 0:
+				c.fire_cd = randf_range(0.15, 0.25)
+				if randf() < 0.18: c.fire_cd = randf_range(0.8, 1.6)
+				var from = c.center() + Vector3(0, 0.3, 0)
+				var to = tgt.center() + Vector3(randf_range(-0.5, 0.5), randf_range(-0.4, 0.4), randf_range(-0.5, 0.5))
+				tracer(from + Core.fwd_of(c.yaw) * 0.7, to, Color(1.0, 0.75, 0.4))
+				G.sfx("car" + str(1 + randi() % 3), from, -8, randf_range(0.95, 1.05), 600)
+				if randf() < 0.35: damage_char(tgt, 20.0, (to - from).normalized(), "team")
+		else:
+			c.move_toward(goal, sp, dt, 1.2)
+		c.animate(dt)
+
+# ---------------------------------------------------------------- player actions
+func interact() -> void:
+	if world.bunker and world.bunker.can_open(player.pos):
+		world.bunker.open_door()
+		return
+	# vehicles
+	for v in trucks + parked:
+		if v.ai: continue
+		if player.pos.distance_to(v.driver_door()) < 3.0 or player.pos.distance_to(v.pos) < 3.2:
+			player.veh = v
+			player.vyaw = 0.0
+			v.cam_yaw = v.yaw
+			v.enter(true)
+			return
+	if G.wreck.has("pos"):
+		# breaching charge on the marked hatch
+		if not hatch_open and charge_t < 0 and player.pos.distance_to(craft.hatch_p) < 4.5:
+			charge_t = 5.0
+			var pack := Mk.box(world, Vector3(0.34, 0.2, 0.1), Mk.mat(Color(0.29, 0.32, 0.22), 0.9), craft.hatch_p + craft.hatch_n * 0.1)
+			pack.name = "charge"
+			pack.look_at_from_position(pack.position, craft.hatch_p + craft.hatch_n * 2.0, Vector3.UP)
+			fx.append({"kind": "charge", "node": pack, "t": 0.0})
+			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
+			later(2.6, func(): if charge_t > 0: G.radio("a1", "Fire in the hole!", {"pri": 3}))
+			return
+		# restrain a pleading / downed occupant
+		for a in G.aliens:
+			if a.dead or a.captured or a.hidden: continue
+			if player.pos.distance_to(a.pos) < 2.5 and (a.beh == "plead" or a.beh == "playdead" or a.hp < a.hp_max * 0.35):
+				a.captured = true
+				a.pose = "kneel"
+				a.beh = "captured"
+				G.stats.captured += 1
+				G.radio("a2", "Restrained. Keep its head down.")
+				return
+		# tag the tech
+		if G.phase == "recover" and item and player.pos.distance_to(item.global_position) < 3.0:
+			tagged = true
+			item.visible = false
+			G.phase = "extract"
+			set_objective("EXTRACT", "Get to the green LZ beacon — move!")
+			later(9.0, func(): G.radio("a1", "Bravo set for extract. Moving."))
+			_build_lz()
+			fix = lz; fix_label = "LZ"
+
+func _breach() -> void:
+	hatch_open = true
+	var p: Vector3 = craft.hatch_p
+	explosion(p, 1.2, false)
+	var d := p.distance_to(player.pos)
+	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
+	for f in fx:
+		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
+	var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
+	hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
+	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
+	world.add_child(ember); ember.global_position = p + craft.hatch_n
+	_release_occupants()
+	G.radio("lead", "Hatch is open. Move in. Watch the dark.")
+
+func _place_item() -> void:
+	var sp: String = craft.species
+	var name_: String = G.pick(Core.SPECIES[sp].keys)
+	item = Node3D.new()
+	world.add_child(item)
+	var p: Vector3 = craft.hatch_p + craft.hatch_n * 4.0 + Core.right_of(randf() * TAU) * 2.0
+	p.y = Core.height_at(p.x, p.z) + 0.25
+	item.global_position = p
+	var col: Color = craft.S.light
+	Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))
+	Mk.sphere(item, 0.09, Mk.emissive(col, 6.0), Vector3(0.1, 0.1, 0))
+	var l := OmniLight3D.new(); l.light_color = col; l.omni_range = 5; l.light_energy = 1.5; item.add_child(l); l.position = Vector3(0, 0.6, 0)
+	item.set_meta("name", name_)
+	fix = p; fix_label = name_.to_upper()
+
+func _build_lz() -> void:
+	lz_node = Node3D.new()
+	world.add_child(lz_node)
+	lz_node.global_position = lz
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(0.25, 1.0, 0.5, 0.3); m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var c := CylinderMesh.new(); c.top_radius = 7; c.bottom_radius = 7; c.height = 0.4; c.cap_top = false; c.cap_bottom = false
+	Mk.inst(lz_node, c, m, Vector3(0, 0.3, 0))
+	var beam := CylinderMesh.new(); beam.top_radius = 0.25; beam.bottom_radius = 0.4; beam.height = 400
+	var bm := m.duplicate(); bm.albedo_color = Color(0.3, 1.0, 0.5, 0.25)
+	Mk.inst(lz_node, beam, bm, Vector3(0, 200, 0))
+	var l := OmniLight3D.new(); l.light_color = Color(0.3, 1.0, 0.5); l.omni_range = 20; l.light_energy = 2; lz_node.add_child(l); l.position.y = 2
+
+func ping() -> void:
+	if ping_cd > 0: return
+	ping_cd = 12.0
+	var c := craft
+	if c.summon > 0: G.radio("viewer", G.pick(SUMMON.ping), {"pri": 2}); return
+	var target := Vector3.INF
+	var lead_txt := ""
+	if G.phase == "extract": target = lz; lead_txt = "LZ"
+	elif c.state == "flying": target = c.pos; lead_txt = "CONTACT"
+	elif c.state == "falling": target = c.fall_goal; lead_txt = "IMPACT"
+	elif G.wreck.has("pos"): target = c.pos; lead_txt = "WRECK"
+	if target == Vector3.INF: return
+	fix = target; fix_label = lead_txt
+	var b := digits3(Core.bearing_deg(target.x - player.pos.x, target.z - player.pos.z))
+	var r := rng_str(target, 50)
+	G.radio("viewer", "Bearing %s. Range %s meters." % ["-".join(spell(b)), r], {"vo": ["Bearing"] + spell(b) + ["Range"] + spell(r) + ["meters."], "pri": 2})
+
+func on_exit_vehicle(_v: Node3D) -> void:
+	pass
+
+func on_player_dead() -> void:
+	G.stats.deaths = G.stats.get("deaths", 0) + 1
+	if killcam: killcam.finish()
+	G.radio("lead", "Six is down! Six is down!", {"pri": 3})
+
+func respawn() -> void:
+	var p: Vector3 = fob.spawn
+	if world.bunker and not world.bunker.BK.is_empty(): p = world.bunker.spawn_point()[0]
+	if G.wreck.has("pos"): p = lz if lz != Vector3.INF else p
+	player.spawn_at(p, player.yaw)
+	player.eye = 1.68
+
+func finish() -> void:
+	finished = true
+	G.phase = "done"
+	G.radio("lead", "Solid copy, all elements. Good work. Wheels up in two. " + Core.MAP.outro, {"vo": ["Solid copy, all elements. Good work. Wheels up in two.", Core.MAP.outro]})
+	if G.hud: G.hud.debrief()
+
+# ---------------------------------------------------------------- effects
+func tracer(a: Vector3, b: Vector3, col: Color) -> void:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(col.r, col.g, col.b, 0.9)
+	m.emission_enabled = true; m.emission = col; m.emission_energy_multiplier = 6
+	var L := a.distance_to(b)
+	var bx := BoxMesh.new(); bx.size = Vector3(0.025, 0.025, minf(L, 18.0))
+	var mi := Mk.inst(world, bx, m)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.global_position = a
+	if a.distance_to(b) > 0.01: mi.look_at_from_position(a, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
+	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L})
+
+func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> void:
+	var c := CPUParticles3D.new()
+	world.add_child(c)
+	c.global_position = p
+	c.one_shot = true; c.explosiveness = 0.95; c.amount = 14; c.lifetime = 0.9
+	var q := QuadMesh.new(); q.size = Vector2(0.25, 0.25)
+	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
+	q.material = m; c.mesh = q
+	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
+	c.scale_amount_min = 0.5; c.scale_amount_max = 1.6
+	c.color = Color(col.r, col.g, col.b, 0.8)
+	c.emitting = true
+	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 1.5})
+
+func spark_burst(p: Vector3, col: Color, n: int) -> void:
+	var c := CPUParticles3D.new()
+	world.add_child(c)
+	c.global_position = p
+	c.one_shot = true; c.explosiveness = 0.9; c.amount = n; c.lifetime = 1.6
+	var q := QuadMesh.new(); q.size = Vector2(1.2, 1.2)
+	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
+	q.material = m; c.mesh = q
+	c.spread = 180; c.initial_velocity_min = 10; c.initial_velocity_max = 40; c.gravity = Vector3(0, -9, 0)
+	c.color = Color(col.r * 3, col.g * 3, col.b * 3, 1)
+	c.emitting = true
+	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 2.0})
+
+func explosion(p: Vector3, k: float, big: bool) -> void:
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.7, 0.4); l.omni_range = 60 * k; l.light_energy = 12
+	world.add_child(l); l.global_position = p + Vector3(0, 3, 0)
+	fx.append({"kind": "flash", "node": l, "t": 0.0})
+	spark_burst(p, Color(1.0, 0.6, 0.25), int(40 * k))
+	var c := CPUParticles3D.new()
+	world.add_child(c)
+	c.global_position = p
+	c.one_shot = true; c.explosiveness = 0.85; c.amount = int(36 * k); c.lifetime = 5.0
+	var q := QuadMesh.new()
+	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
+	q.material = m; c.mesh = q
+	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; c.emission_sphere_radius = 3.0 * k
+	c.direction = Vector3.UP; c.spread = 70; c.initial_velocity_min = 4 * k; c.initial_velocity_max = 14 * k; c.gravity = Vector3(0, -2, 0); c.damping_min = 2; c.damping_max = 4
+	c.scale_amount_min = 4 * k; c.scale_amount_max = 9 * k
+	c.color_ramp = load("res://scripts/craft.gd")._ramp(Color(1.0, 0.7, 0.4, 0.9), Color(0.3, 0.27, 0.24, 0.7), Color(0.4, 0.38, 0.35, 0.0))
+	c.emitting = true
+	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 6.0})
+	var d := p.distance_to(player.pos)
+	get_tree().create_timer(d / 343.0).timeout.connect(func():
+		G.sfx("exp" + str(1 + randi() % 2), p, 6.0 if big else 0.0, 0.8 if big else 1.0, 4000)
+		player.shake = maxf(player.shake, clampf(3.0 * k / (1.0 + d / 60.0), 0, 2.0)))
+
+func _fx(dt: float) -> void:
+	for i in range(fx.size() - 1, -1, -1):
+		var f: Dictionary = fx[i]
+		f.t += dt
+		match f.kind:
+			"tracer":
+				var n: MeshInstance3D = f.node
+				var sp := 900.0
+				var tt: float = f.t * sp
+				if tt > f.L: n.queue_free(); fx.remove_at(i); continue
+				n.global_position = (f.a as Vector3).lerp(f.b, minf(1.0, tt / f.L))
+			"once":
+				if f.t > f.life: f.node.queue_free(); fx.remove_at(i)
+			"flash":
+				var l: OmniLight3D = f.node
+				l.light_energy = 12.0 * exp(-f.t * 5.0)
+				if f.t > 1.2: l.queue_free(); fx.remove_at(i)
+			"flare":
+				f.light.light_energy = 2.4 + randf() * 1.2
+			"charge":
+				pass
+			"done":
+				fx.remove_at(i)
+
+# ---------------------------------------------------------------- combat rule test (as BB.combatRuleTest)
+## Puts hostile occupants of each species next to the player and team while the craft is still flying and checks
+## nothing can hurt anyone; then crashes the craft and checks that they can. Returns [passed, total, notes].
+func combat_rule_test() -> Array:
+	var passed := 0
+	var total := 0
+	var notes := []
+	for sp in ["grey", "insectoid", "reptilian", "nordic"]:
+		for crashed in [false, true]:
+			total += 1
+			craft.crashed = crashed
+			player.hp = 100.0
+			player.dead = false
+			var hp0: float = player.hp
+			var a := Char.new()
+			world.add_child(a)
+			var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "stare"}[sp]
+			a.setup(sp, player.pos + Core.fwd_of(player.yaw) * 1.2, {"beh": beh, "hostile": true, "hidden": false, "inside": false, "life": 99.0})
+			G.aliens.append(a)
+			if not G.wreck.has("pos"): G.wreck = {"pos": player.pos + Vector3(500, 0, 0), "R": 1.0}
+			for k in 240:
+				a.fire_cd = minf(a.fire_cd, 0.0)
+				_alien_ai(a, 1.0 / 30.0)
+				_bolts(1.0 / 30.0)
+				G.t += 1.0 / 30.0
+				for tm in timers.duplicate():
+					if G.t >= tm[0]: timers.erase(tm); (tm[1] as Callable).call()
+			var hurt = player.hp < hp0
+			var ok = (not hurt) if not crashed else hurt
+			if ok: passed += 1
+			else: notes.append("%s crashed=%s hurt=%s" % [sp, crashed, hurt])
+			for b in bolts: b.m.queue_free()
+			bolts.clear()
+			G.aliens.erase(a)
+			a.queue_free()
+	craft.crashed = false
+	player.hp = 100.0
+	return [passed, total, notes]
