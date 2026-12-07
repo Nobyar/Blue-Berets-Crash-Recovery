@@ -289,6 +289,7 @@ func on_craft_impact(c: Node3D, pw: float, first: bool) -> void:
 	explosion(c.pos, 1.0 + pw, first)
 	player.shake_at(c.pos, (9.0 if first else 2.5) * pw)
 	if first:
+		CrashImpact.spawn(world, c.pos, c.in_dir, c.R, pw, c.species)
 		_shellshock(c)
 		later(2.5, func():
 			var bd := digits3(Core.bearing_deg(c.pos.x - player.pos.x, c.pos.z - player.pos.z))
@@ -772,7 +773,7 @@ func pulse(manual: bool) -> void:
 	var q := QuadMesh.new(); q.size = Vector2(6, 6)
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.vertex_color_use_as_albedo = true
-	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = m; ring.mesh = q
+	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); ring.mesh = q
 	ring.direction = Vector3(1, 0.25, 0); ring.spread = 180; ring.flatness = 0.92; ring.initial_velocity_min = 150; ring.initial_velocity_max = 165
 	ring.gravity = Vector3.ZERO; ring.color = Color(0.5, 0.8, 2.4, 1)
 	ring.emitting = true
@@ -835,7 +836,7 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> voi
 	var q := QuadMesh.new(); q.size = Vector2(0.25, 0.25)
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
 	c.scale_amount_min = 0.5; c.scale_amount_max = 1.6
 	c.color = Color(col.r, col.g, col.b, 0.8)
@@ -851,7 +852,7 @@ func spark_burst(p: Vector3, col: Color, n: int) -> void:
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.spread = 180; c.initial_velocity_min = 10; c.initial_velocity_max = 40; c.gravity = Vector3(0, -9, 0)
 	c.color = Color(col.r * 3, col.g * 3, col.b * 3, 1)
 	c.emitting = true
@@ -870,7 +871,7 @@ func explosion(p: Vector3, k: float, big: bool) -> void:
 	var q := QuadMesh.new()
 	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = m; c.mesh = q
+	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
 	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; c.emission_sphere_radius = 3.0 * k
 	c.direction = Vector3.UP; c.spread = 70; c.initial_velocity_min = 4 * k; c.initial_velocity_max = 14 * k; c.gravity = Vector3(0, -2, 0); c.damping_min = 2; c.damping_max = 4
 	c.scale_amount_min = 4 * k; c.scale_amount_max = 9 * k
