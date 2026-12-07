@@ -65,6 +65,7 @@ func _process(dt: float) -> void:
 		var scope: float = p.ads if p.wdef().id == "dmr" or p.wdef().id == "designator" else 0.0
 		ov_mat.set_shader_parameter("white", p.whiteout)
 		ov_mat.set_shader_parameter("scope", scope)
+		ov_mat.set_shader_parameter("dread", G.mission.horror.distort() if G.mission and G.mission.horror else 0.0)
 	queue_redraw()
 
 func _txt(s: String, pos: Vector2, size: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
@@ -82,7 +83,9 @@ func _draw() -> void:
 	var cw := minf(640.0, W * 0.5)
 	var cx := W / 2
 	draw_rect(Rect2(cx - cw / 2, cy - 16, cw, 32), Color(0, 0, 0, 0.35))
-	var head: float = fposmod(rad_to_deg(-(p.yaw if p.veh == null else p.veh.yaw + p.vyaw)), 360.0)
+	var hz = G.mission.horror if G.mission else null
+	var wob: float = sin(G.t * 0.7) * hz.v * 28.0 if hz and hz.on() else 0.0   # psionic distortion: the compass drifts
+	var head: float = fposmod(rad_to_deg(-(p.yaw if p.veh == null else p.veh.yaw + p.vyaw)) + wob, 360.0)
 	var span := 120.0
 	for deg in range(0, 360, 5):
 		var dd := Core.ang_diff(deg_to_rad(deg), deg_to_rad(head))
@@ -101,6 +104,34 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 14), Vector2(x - 7, cy - 24), Vector2(x + 7, cy - 24)]), Color(1.0, 0.75, 0.2))
 		var dist := Vector2(m.fix.x - p.pos.x, m.fix.z - p.pos.z).length()
 		_txt("%s %dm" % [m.fix_label, dist], Vector2(x - 60, cy - 28), 12, Color(1.0, 0.8, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 120)
+	if hz:
+		for f in hz.false_c:
+			if randf() < 0.3: continue
+			var fb := Core.bearing_deg(f.x - p.pos.x, f.z - p.pos.z)
+			var fd := Core.ang_diff(deg_to_rad(fb), deg_to_rad(head))
+			if absf(rad_to_deg(fd)) > span / 2: continue
+			var fx := cx + rad_to_deg(fd) / span * cw
+			draw_colored_polygon(PackedVector2Array([Vector2(fx, cy - 14), Vector2(fx - 6, cy - 23), Vector2(fx + 6, cy - 23)]), Color(1, 0.19, 0.19))
+		# words in the player's head
+		if hz.head_t > 0:
+			var ha := clampf(hz.head_t, 0.0, 1.0) * (0.75 + 0.25 * sin(G.t * 9.0))
+			_txt(hz.head_text, Vector2(W / 2 - 300, H * 0.42), 26, Color(0.85, 0.8, 1.0, ha * 0.8), HORIZONTAL_ALIGNMENT_CENTER, 600)
+		# Bravo-Two's helmet camera
+		var ctex: Texture2D = hz.cam_texture()
+		if ctex:
+			var r := Rect2(W - 344, 70, 320, 180)
+			var lost: bool = hz.cam_t > 5.0
+			draw_rect(r.grow(3), Color(0, 0, 0, 0.7))
+			if not lost: draw_texture_rect(ctex, r, false, Color(0.85, 1.0, 0.85))
+			else:
+				draw_rect(r, Color(0.05, 0.05, 0.05))
+				for i in 140:
+					var g := randf()
+					var sx := randf() * (r.size.x - 4)
+					draw_rect(Rect2(r.position + Vector2(sx, randf() * (r.size.y - 2)), Vector2(minf(randf_range(4, 40), r.size.x - sx), 2)), Color(g, g, g, 0.8))
+			draw_rect(r, Color(0.27, 0.96, 0.6, 0.6), false, 1.0)
+			if not lost and fmod(G.t, 1.0) < 0.5: draw_circle(r.position + Vector2(r.size.x - 14, 14), 4, Color(1, 0.2, 0.2))
+			_txt("BRAVO-2 — SIGNAL LOST" if lost else "BRAVO-2 HELMET CAM", r.position + Vector2(8, 18), 13, Color(1, 0.35, 0.3) if lost else NEON)
 	# objective
 	if m:
 		_txt(m.objective, Vector2(24, 80), 20, NEON)
