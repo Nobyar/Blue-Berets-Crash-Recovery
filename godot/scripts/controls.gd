@@ -1,0 +1,320 @@
+class_name Controls
+extends Node
+## Every input that isn't the keyboard and mouse, fed into the same actions the keyboard drives, as 069_gamepad.js and
+## setupTouch() in 07_ui.js do it. Also holds the key bindings (BINDS in 01_core.js), which the Controls tab can change.
+##   Controller: left stick move / steer, right stick look; RT fire or throttle, LT aim or brake; A jump / handbrake,
+##   B crouch (hold: prone), X reload, Y interact; LB frag, RB flashbang, LB+RB pulse array; L3 sprint, R3 night vision;
+##   d-pad up psionic assets, down flashlight, left / right weapon; Back map; Start pause.
+##   Touch: left 40% of the screen is a floating move stick, the rest drags the view; FIRE, AIM, JUMP, RLD, USE, PSI and a
+##   ••• tray (MAP, CROUCH, LIGHT, NVG, FRAG, FLASH, PULSE, MENU).
+
+## action, label, default key (the keys the game code asks for; a rebinding maps the default onto the new key)
+const ACTIONS := [
+	["forward", "Move forward", KEY_W], ["back", "Move back", KEY_S], ["left", "Strafe left", KEY_A], ["right", "Strafe right", KEY_D],
+	["sprint", "Sprint", KEY_SHIFT], ["jump", "Jump / vault / handbrake", KEY_SPACE], ["crouch", "Crouch", KEY_C], ["prone", "Prone", KEY_Z],
+	["leanL", "Lean left", KEY_Q], ["leanR", "Lean right", KEY_E], ["reload", "Reload", KEY_R], ["interact", "Interact / enter vehicle / tag", KEY_F],
+	["ping", "Psionic assets: request update", KEY_X], ["sense", "Psionic assets (same as above)", KEY_V], ["nv", "Night vision", KEY_N],
+	["light", "Flashlight", KEY_L], ["map", "Tactical map", KEY_M], ["frag", "Frag grenade", KEY_G], ["flash", "Flashbang", KEY_B],
+	["pulse", "Pulse array (from the truck)", KEY_T],
+	["slot1", "Carbine", KEY_1], ["slot2", "Marksman rifle", KEY_2], ["slot3", "Sidearm", KEY_3], ["slot4", "Knife", KEY_4],
+	["slot5", "DEW-7 emitter", KEY_5], ["slot6", "Designator", KEY_6], ["slot7", "RAD-7 meter", KEY_7],
+	["wprev", "Previous weapon", KEY_LEFT], ["wnext", "Next weapon", KEY_RIGHT], ["pause", "Pause / menu", KEY_P],
+]
+## right stick: round dead zone, curve on the push, aimed slow-down, short ramp in / quick stop (PAD_LOOK in the JS)
+const PAD_LOOK := {"dz": 0.12, "ads": 0.55, "rise": 0.06, "fall": 0.015, "assist": 0.45, "cone": 0.05}
+const TOUCH_LOOK := 2.4
+
+var binds := {}        # action -> Key in use
+var act_of := {}       # default Key -> action
+var vheld := {}        # action -> held by pad / touch
+var vhit := {}         # action -> pressed this frame by pad / touch (cleared by the player each tick)
+var move := Vector2.ZERO   # pad / touch move, x right, y back (+1 = pulling back)
+var look := Vector2.ZERO   # pad / touch look, in mouse counts, taken by the player each tick
+var throttle := 0.0        # pad triggers while driving: RT - LT
+var fire := false
+var fire_pressed := false
+var aim := false
+var pad_on := false
+var touch := false
+var note := ""
+var note_t := 0.0
+var menu_hit := {}         # pad buttons pressed this frame, for the menus (A / B / Start / d-pad / shoulders)
+
+var _prev := {}
+var _hold_b := 0.0
+var _prone_sent := false
+var _pulse := false
+var _sprint := false
+var _pad_fire := false
+var _pad_aim := false
+var _lx := 0.0
+var _ly := 0.0
+var hud_touch: Control
+
+func _ready() -> void:
+	for a in ACTIONS:
+		binds[a[0]] = a[2]
+		act_of[a[2]] = a[0]
+	var saved = G.settings.get("binds", {})
+	if saved is Dictionary:
+		for k in saved: if binds.has(k): binds[k] = int(saved[k])
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	Input.joy_connection_changed.connect(func(_d, c): _note("Controller connected" if c else "Controller disconnected"))
+
+## The key now bound to the action whose default is k (k itself when it isn't an action key).
+func bound(k: int) -> int:
+	var a = act_of.get(k)
+	return binds[a] if a != null else k
+
+func action(k: int) -> String:
+	return act_of.get(k, "")
+
+func rebind(act: String, k: int) -> void:
+	for a in binds: if binds[a] == k and a != act: binds[a] = binds[act]   # swap with whatever had that key
+	binds[act] = k
+	var out := {}
+	for a in ACTIONS:
+		if binds[a[0]] != a[2]: out[a[0]] = binds[a[0]]
+	G.settings["binds"] = out
+	Settings.save()
+
+func reset_binds() -> void:
+	for a in ACTIONS: binds[a[0]] = a[2]
+	G.settings["binds"] = {}
+	Settings.save()
+
+func _note(t: String) -> void:
+	note = t.to_upper(); note_t = 2.6
+
+func _pad_set(a: String, down: bool) -> void:
+	if down and not vheld.get(a, false): vhit[a] = true
+	vheld[a] = down
+
+func consume() -> void:
+	vhit.clear()
+	fire_pressed = false
+	look = Vector2.ZERO
+
+func rumble(strong: float, weak: float, sec: float) -> void:
+	if pad_on and G.settings.get("rumble", true): Input.start_joy_vibration(0, clampf(weak, 0, 1), clampf(strong, 0, 1), sec)
+
+# ---------------------------------------------------------------- controller
+func _process(dt: float) -> void:
+	note_t = maxf(0.0, note_t - dt)
+	menu_hit.clear()
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		if pad_on:
+			pad_on = false
+			move = Vector2.ZERO; throttle = 0.0
+			for a in vheld.keys(): if not touch: vheld[a] = false
+			if _pad_fire: fire = false; _pad_fire = false
+			if _pad_aim: aim = false; _pad_aim = false
+		return
+	var d: int = pads[0]
+	pad_on = true
+	var b := func(i: int) -> bool: return Input.is_joy_button_pressed(d, i)
+	var hitb := func(i: int) -> bool: return Input.is_joy_button_pressed(d, i) and not _prev.get(i, false)
+	for i in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_START, JOY_BUTTON_BACK, JOY_BUTTON_DPAD_UP,
+			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+		if hitb.call(i): menu_hit[i] = true
+	var playing: bool = G.phase != "menu" and G.player != null and not get_tree().paused
+	if not playing or (G.main and G.main.paused):
+		if hitb.call(JOY_BUTTON_START) and G.phase != "menu": vhit["pause"] = true
+		_done(d); return
+	if hitb.call(JOY_BUTTON_START): vhit["pause"] = true
+	var drive: bool = G.player.veh != null
+	var lx := _dead(Input.get_joy_axis(d, JOY_AXIS_LEFT_X))
+	var ly := _dead(Input.get_joy_axis(d, JOY_AXIS_LEFT_Y))
+	var rt := Input.get_joy_axis(d, JOY_AXIS_TRIGGER_RIGHT)
+	var lt := Input.get_joy_axis(d, JOY_AXIS_TRIGGER_LEFT)
+	if not touch:
+		move = Vector2(lx, ly if drive else ly * 0.9)
+		throttle = (rt - lt) if drive else 0.0
+	if hitb.call(JOY_BUTTON_LEFT_STICK): _sprint = true
+	if ly > -0.3: _sprint = false   # full stick is a run; click the stick to sprint until it's let go
+	var lk := _pad_look(Input.get_joy_axis(d, JOY_AXIS_RIGHT_X), Input.get_joy_axis(d, JOY_AXIS_RIGHT_Y), dt)
+	var k := dt / (0.0022 * float(G.settings.get("sens", 1.0)))   # counts that turn look.x * 3.1 rad/s at the hip
+	look += Vector2(lk.x * 3.1 * k, lk.y * 2.1 * k * (-1.0 if G.settings.get("padInvert", false) else 1.0))
+	var f := not drive and rt > 0.35
+	var am := not drive and lt > 0.35
+	if f and not _pad_fire: fire = true; fire_pressed = true
+	elif not f and _pad_fire: fire = false
+	_pad_fire = f
+	if am != _pad_aim: aim = am; _pad_aim = am
+	_pad_set("jump", b.call(JOY_BUTTON_A)); _pad_set("reload", b.call(JOY_BUTTON_X)); _pad_set("interact", b.call(JOY_BUTTON_Y))
+	_pad_set("sprint", _sprint and not drive)
+	# B: tap to crouch, hold to go prone
+	if b.call(JOY_BUTTON_B):
+		_hold_b += dt
+		if _hold_b > 0.45 and not _prone_sent: vhit["prone"] = true; _prone_sent = true
+	else:
+		if _prev.get(JOY_BUTTON_B, false) and not _prone_sent: vhit["crouch"] = true
+		_hold_b = 0.0; _prone_sent = false
+	var l1: bool = b.call(JOY_BUTTON_LEFT_SHOULDER); var r1: bool = b.call(JOY_BUTTON_RIGHT_SHOULDER)
+	if l1 and r1:
+		if not _pulse: vhit["pulse"] = true; _pulse = true
+	else:
+		if _prev.get(JOY_BUTTON_LEFT_SHOULDER, false) and not l1 and not _pulse: vhit["frag"] = true
+		if _prev.get(JOY_BUTTON_RIGHT_SHOULDER, false) and not r1 and not _pulse: vhit["flash"] = true
+		if not l1 and not r1: _pulse = false
+	if hitb.call(JOY_BUTTON_RIGHT_STICK): vhit["nv"] = true
+	if hitb.call(JOY_BUTTON_DPAD_UP): vhit["ping"] = true
+	if hitb.call(JOY_BUTTON_DPAD_DOWN): vhit["light"] = true
+	if hitb.call(JOY_BUTTON_BACK): vhit["map"] = true
+	if hitb.call(JOY_BUTTON_DPAD_LEFT): vhit["wprev"] = true
+	if hitb.call(JOY_BUTTON_DPAD_RIGHT): vhit["wnext"] = true
+	_done(d)
+
+func _done(d: int) -> void:
+	for i in 16: _prev[i] = Input.is_joy_button_pressed(d, i)
+
+func _dead(v: float, dz := 0.16) -> float:
+	return 0.0 if absf(v) < dz else (v - signf(v) * dz) / (1.0 - dz)
+
+func _pad_look(x: float, y: float, dt: float) -> Vector2:
+	var r := Vector2(x, y).length()
+	var m := 0.0 if r < PAD_LOOK.dz else minf(1.0, (r - PAD_LOOK.dz) / (1.0 - PAD_LOOK.dz))
+	var s := (m * m * 0.7 + m * 0.3) / r if r > 0 else 0.0
+	var rate: float = float(G.settings.get("padSens", 1.0)) * lerpf(1.0, PAD_LOOK.ads, G.player.ads) * aim_friction()
+	var tx := x * s * rate; var ty := y * s * rate
+	var kf := 1.0 - exp(-dt / (PAD_LOOK.fall if Vector2(tx, ty).length() < Vector2(_lx, _ly).length() else PAD_LOOK.rise))
+	_lx = lerpf(_lx, tx, kf); _ly = lerpf(_ly, ty, kf)
+	return Vector2(_lx, _ly)
+
+## Aim slow-down (setting "Aim slow-down on targets"): while aimed, look speed drops toward PAD_LOOK.assist with the
+## crosshair on an occupant in sight, easing back at the edge of a small cone. It never moves the aim by itself.
+func aim_friction() -> float:
+	var p = G.player
+	if p == null or not G.settings.get("aimAssist", true) or p.ads < 0.5 or G.mission == null: return 1.0
+	var cam: Camera3D = p.cam
+	var fwd := -cam.global_transform.basis.z
+	var cone := deg_to_rad(cam.fov) * PAD_LOOK.cone
+	var f := 1.0
+	for e in G.aliens:
+		if e == null or not is_instance_valid(e) or e.dead or e.hidden: continue
+		var t: Vector3 = e.pos + Vector3(0, 0.9, 0) - cam.global_position
+		var dd := t.length()
+		if dd > 600 or dd < 1: continue
+		var ang := t.angle_to(fwd)
+		if ang < cone and Core.terrain_los(cam.global_position, e.pos + Vector3(0, 0.9, 0)): f = minf(f, lerpf(PAD_LOOK.assist, 1.0, ang / cone))
+	return lerpf(1.0, f, minf(1.0, (p.ads - 0.5) * 2.0))
+
+# ---------------------------------------------------------------- touch
+## Shown the first time the screen is touched (or at start on a touch device); hidden again by a mouse move.
+func touch_on() -> void:
+	if touch: return
+	touch = true
+	if hud_touch == null:
+		hud_touch = TouchHud.new()
+		hud_touch.ctrl = self
+		var cl := CanvasLayer.new(); cl.layer = 5; add_child(cl)
+		cl.add_child(hud_touch)
+	hud_touch.visible = G.phase != "menu"
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch and e.pressed and not touch:
+		touch_on()
+		hud_touch.visible = G.phase != "menu" and G.player != null
+		hud_touch._input(e)   # the first touch already counts
+
+class TouchHud extends Control:
+	var ctrl: Controls
+	var mv := -1; var mv0 := Vector2.ZERO; var mvp := Vector2.ZERO
+	var lk := -1; var lkp := Vector2.ZERO; var lk_btn := false
+	var tray := false
+	var btn_touch := {}   # touch index -> action
+	const MAIN := [["fire", "FIRE", Vector2(-0.10, -0.40), 62.0], ["ads", "AIM", Vector2(-0.22, -0.31), 46.0],
+		["jump", "JUMP", Vector2(-0.07, -0.21), 38.0], ["reload", "RLD", Vector2(-0.17, -0.18), 34.0],
+		["interact", "USE", Vector2(-0.30, -0.47), 42.0], ["ping", "PSI", Vector2(-0.07, -0.62), 34.0], ["more", "•••", Vector2(-0.16, -0.62), 30.0]]
+	const TRAY := [["map", "MAP"], ["crouch", "CROUCH"], ["light", "LIGHT"], ["nv", "NVG"], ["frag", "FRAG"], ["flash", "FLASH"], ["pulse", "PULSE"], ["menu", "MENU"]]
+
+	func _ready() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _btns() -> Array:
+		var s := get_viewport_rect().size
+		var out := []
+		var u := minf(s.x, s.y) / 720.0
+		for b in MAIN: out.append([b[0], b[1], Vector2(s.x + b[2].x * s.y * 1.6, s.y + b[2].y * s.y), b[3] * u])
+		if tray:
+			for i in TRAY.size():
+				out.append([TRAY[i][0], TRAY[i][1], Vector2(s.x - (0.18 + 0.15 * (i % 4)) * s.y * 1.6, s.y * (0.18 + 0.12 * int(i / 4))), 30.0 * u])
+		return out
+
+	func _hit(p: Vector2) -> Array:
+		for b in _btns():
+			if p.distance_to(b[2]) < b[3]: return b
+		return []
+
+	func _input(e: InputEvent) -> void:
+		if not visible or G.phase == "menu" or G.player == null: return
+		if G.main and G.main.paused: return
+		if e is InputEventScreenTouch:
+			var s := get_viewport_rect().size
+			if e.pressed:
+				var b := _hit(e.position)
+				if not b.is_empty():
+					_press(b[0], e.index, e.position)
+				elif e.position.x < s.x * 0.4 and mv < 0:
+					mv = e.index; mv0 = e.position; mvp = e.position
+				elif lk < 0 or lk_btn:
+					lk = e.index; lkp = e.position; lk_btn = false   # a finger on the view takes the aim over from one dragging off FIRE / AIM
+				get_viewport().set_input_as_handled()
+			else:
+				if e.index == mv: mv = -1; ctrl.move = Vector2.ZERO
+				if e.index == lk: lk = -1
+				var a = btn_touch.get(e.index)
+				if a != null:
+					btn_touch.erase(e.index)
+					if a == "fire": ctrl.fire = false
+					elif a != "ads": ctrl.vheld[a] = false
+				get_viewport().set_input_as_handled()
+			queue_redraw()
+		elif e is InputEventScreenDrag:
+			if e.index == mv:
+				mvp = e.position
+				var dv: Vector2 = ((mvp - mv0) / 50.0).clamp(Vector2(-1, -1), Vector2(1, 1))
+				ctrl.move = dv
+				queue_redraw()
+			elif e.index == lk:
+				var k: float = ctrl.TOUCH_LOOK * float(G.settings.get("touchSens", 1.0)) / (0.0022 * 450.0) * ctrl.aim_friction()
+				ctrl.look += (e.position - lkp) * k
+				lkp = e.position
+			get_viewport().set_input_as_handled()
+
+	func _press(a: String, idx: int, p: Vector2) -> void:
+		if a == "more": tray = not tray; return
+		if TRAY.any(func(t): return t[0] == a): tray = false
+		if (a == "fire" or a == "ads") and lk < 0: lk = idx; lkp = p; lk_btn = true   # a drag from FIRE or AIM steers (PR 55)
+		btn_touch[idx] = a
+		match a:
+			"fire": ctrl.fire = true; ctrl.fire_pressed = true
+			"ads": ctrl.aim = not ctrl.aim
+			"menu": ctrl.vhit["pause"] = true
+			_: ctrl.vhit[a] = true; ctrl.vheld[a] = true
+
+	func _process(_dt: float) -> void:
+		var want: bool = G.phase != "menu" and G.player != null and not (G.main and G.main.paused)
+		if visible != want: visible = want
+		if visible: queue_redraw()
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		if mv >= 0:
+			draw_circle(mv0, 50, Color(1, 1, 1, 0.10)); draw_arc(mv0, 50, 0, TAU, 40, Color(1, 1, 1, 0.35), 2)
+			draw_circle(mv0 + ctrl.move * 30, 22, Color(1, 1, 1, 0.35))
+		var p = G.player
+		var use_on: bool = p != null and G.hud != null and G.hud._prompt(p) != ""
+		for b in _btns():
+			if b[0] == "interact" and not use_on: continue
+			var on: bool = (b[0] == "ads" and ctrl.aim) or btn_touch.values().has(b[0])
+			draw_circle(b[2], b[3], Color(0.03, 0.05, 0.06, 0.42) if not on else Color(0.9, 0.88, 0.8, 0.55))
+			draw_arc(b[2], b[3], 0, TAU, 36, Color(0.91, 0.89, 0.81, 0.5), 1.5)
+			var label: String = b[1]
+			if p != null and b[0] == "frag": label = "FRAG %d" % p.frags
+			if p != null and b[0] == "flash": label = "FLASH %d" % p.flashes
+			var fs := int(clampf(b[3] * 0.36, 10, 18))
+			var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			draw_string(font, b[2] + Vector2(-w / 2, fs * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.93, 0.91, 0.84))

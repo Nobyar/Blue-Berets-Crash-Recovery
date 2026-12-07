@@ -42,6 +42,9 @@ func _ready() -> void:
 		print("check done, bad=", bad)
 		get_tree().quit(bad)
 		return
+	G.main = self
+	G.controls = Controls.new()
+	add_child(G.controls)
 	layer = CanvasLayer.new()
 	add_child(layer)
 	if args.size() > 0 and args[0] == "--shot": await _shot(args); return
@@ -52,6 +55,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	_build_menu()
 	_load_world(map_sel)
 
@@ -89,6 +93,7 @@ func _load_world(id: String) -> void:
 	world.add_child(fob)
 	fob.build()
 	world.set_meta("menu_fob", fob)
+	Settings.apply()
 	menu_cam = Camera3D.new()
 	menu_cam.far = 9000
 	world.add_child(menu_cam)
@@ -110,7 +115,8 @@ func _start_game() -> void:
 	hud = load("res://scripts/hud.gd").new()
 	layer.add_child(hud)
 	playing = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Settings.apply()
+	if not G.controls.touch: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # ---------------------------------------------------------------- menu
 func _btn(parent: Control, text: String, cb: Callable) -> Button:
@@ -122,6 +128,24 @@ func _btn(parent: Control, text: String, cb: Callable) -> Button:
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
+
+var map_btns: Array = []
+var sp_btns: Array = []
+## The chosen site and contact glow neon green (--neon #46f59a, PR 19).
+func _mark_sel() -> void:
+	var ids: Array = Core.MAPS.keys(); var sps: Array = Core.SPECIES.keys()
+	for i in map_btns.size(): _neon(map_btns[i], ids[i] == map_sel)
+	for i in sp_btns.size(): _neon(sp_btns[i], sps[i] == sp_sel)
+
+func _neon(b: Button, on: bool) -> void:
+	if on:
+		var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.27, 0.96, 0.6, 0.16); sb.border_color = Color(0.27, 0.96, 0.6)
+		sb.set_border_width_all(2); sb.set_corner_radius_all(4); sb.shadow_color = Color(0.27, 0.96, 0.6, 0.45); sb.shadow_size = 8
+		for st in ["normal", "hover", "pressed", "focus"]: b.add_theme_stylebox_override(st, sb)
+		b.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
+	else:
+		for st in ["normal", "hover", "pressed", "focus"]: b.remove_theme_stylebox_override(st)
+		b.remove_theme_color_override("font_color")
 
 func _build_menu() -> void:
 	G.phase = "menu"
@@ -149,8 +173,10 @@ func _build_menu() -> void:
 	info.add_theme_font_size_override("font_size", 13)
 	for id in Core.MAPS:
 		var mid: String = id
-		_btn(v, Core.MAPS[id].name, func():
+		map_btns.append(null)
+		map_btns[-1] = _btn(v, Core.MAPS[id].name, func():
 			map_sel = mid
+			_mark_sel()
 			info.text = "%s · %s\n%s" % [Core.MAPS[mid].site, Core.MAPS[mid].cond, Core.MAPS[mid].blurb]
 			_load_world(mid))
 	info.text = "%s · %s\n%s" % [Core.MAPS[map_sel].site, Core.MAPS[map_sel].cond, Core.MAPS[map_sel].blurb]
@@ -160,7 +186,8 @@ func _build_menu() -> void:
 	var sl := Label.new(); sl.add_theme_font_size_override("font_size", 13)
 	for id in Core.SPECIES:
 		var sid: String = id
-		var b := _btn(h, Core.SPECIES[id].name, func(): sp_sel = sid; sl.text = "Expect: " + Core.SPECIES[sid].craft)
+		var b := _btn(h, Core.SPECIES[id].name, func(): sp_sel = sid; sl.text = "Expect: " + Core.SPECIES[sid].craft; _mark_sel())
+		sp_btns.append(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sl.text = "Expect: " + Core.SPECIES[sp_sel].craft
 	v.add_child(sl)
@@ -169,6 +196,7 @@ func _build_menu() -> void:
 	go.custom_minimum_size = Vector2(0, 50)
 	go.add_theme_font_size_override("font_size", 20)
 	rec_btn = _btn(v, "", _record_open)
+	_mark_sel()
 	_record_badge()
 	var help := Label.new()
 	help.add_theme_font_size_override("font_size", 12)
@@ -252,6 +280,13 @@ func _brief_end() -> void:
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
+	if G.controls:
+		_pad_menu()
+		if G.controls.vhit.get("pause", false):
+			G.controls.vhit.erase("pause")
+			set_paused(not paused)
+		if G.controls.vhit.get("map", false) and hud and hud.has_method("toggle_map"):
+			G.controls.vhit.erase("map")
 	if brief:
 		brief_t += dt
 		var line: String = INTRO[brief_i][0]
@@ -290,17 +325,134 @@ func _unhandled_input(e: InputEvent) -> void:
 		if not playing: return
 		if G.phase == "done" and e.physical_keycode == KEY_ENTER:
 			get_tree().reload_current_scene(); G.phase = "menu"; G.clear_radio(); return
-		if e.physical_keycode == KEY_ESCAPE or e.physical_keycode == KEY_P:
-			paused = not paused
-			if paused:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				hud.show_panel("[center][font_size=24]PAUSED[/font_size][/center]\n\nWASD move · Shift sprint · Space jump · C crouch · Z prone · Q/E lean\nLMB fire · RMB aim · R reload · 1 carbine · 2 marksman · 3 sidearm · 4 knife · 5 DEW-7 · 6 designator · 7 RAD-7 · G frag · B flashbang\nF interact / drive / breach / tag / restrain · X psionic assets\nN night vision · L flashlight · F1 debug (god mode + combat-rule test)\n\n[center]Esc to resume[/center]")
-			else:
-				hud.hide_panel(); Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if e.physical_keycode == KEY_ESCAPE or e.physical_keycode == G.controls.binds.pause:
+			if pause_menu and pause_menu.get_viewport().gui_get_focus_owner() and pause_menu.get_viewport().gui_get_focus_owner().has_meta("rebind"): return
+			set_paused(not paused)
 		if e.physical_keycode == KEY_F1:
 			G.god = not G.god
 			var r: Array = G.mission.combat_rule_test()
 			hud.debug_txt = "god mode %s · combat rule %d/%d %s" % ["ON" if G.god else "off", r[0], r[1], " ".join(r[2])]
+
+# ---------------------------------------------------------------- pause menu (Settings.build_menu)
+var pause_menu: Control
+func set_paused(on: bool) -> void:
+	if on == paused or not playing or G.phase == "done": return
+	paused = on
+	if paused:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		G.player._lmb = false; G.player._rmb = false
+		if G.controls: G.controls.fire = false
+		pause_menu = Settings.build_menu(layer, set_paused.bind(false), _exit_to_menu)
+	else:
+		if pause_menu: pause_menu.queue_free(); pause_menu = null
+		if not (G.controls and G.controls.touch): Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _exit_to_menu() -> void:
+	paused = false
+	G.phase = "menu"; G.clear_radio()
+	get_tree().reload_current_scene()
+
+## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys,
+## and on the briefing A begins nothing and B or Start skips it.
+func _pad_menu() -> void:
+	var h: Dictionary = G.controls.menu_hit
+	if h.is_empty(): return
+	if brief:
+		if h.has(JOY_BUTTON_B) or h.has(JOY_BUTTON_START): _brief_end()
+		return
+	if G.phase == "done":
+		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): get_tree().reload_current_scene(); G.phase = "menu"; G.clear_radio()
+		return
+	if playing:
+		if paused and h.has(JOY_BUTTON_B): set_paused(false)
+		return
+	if G.phase != "menu" or menu == null or not menu.visible: return
+	var ids: Array = Core.MAPS.keys(); var sps: Array = Core.SPECIES.keys()
+	if h.has(JOY_BUTTON_DPAD_LEFT) or h.has(JOY_BUTTON_DPAD_RIGHT):
+		var i := (ids.find(map_sel) + (1 if h.has(JOY_BUTTON_DPAD_RIGHT) else ids.size() - 1)) % ids.size()
+		map_btns[i].emit_signal("pressed")
+	if h.has(JOY_BUTTON_DPAD_UP) or h.has(JOY_BUTTON_DPAD_DOWN):
+		var j := (sps.find(sp_sel) + (1 if h.has(JOY_BUTTON_DPAD_DOWN) else sps.size() - 1)) % sps.size()
+		sp_btns[j].emit_signal("pressed")
+	if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _brief_start()
+
+## Touch, rebinding, pause menu and settings in a live sortie: --controls <outdir>. Prints CONTROLS PASS / FAIL.
+func _touch(i: int, p: Vector2, down: bool) -> void:
+	var e := InputEventScreenTouch.new(); e.index = i; e.position = p; e.pressed = down
+	Input.parse_input_event(e)
+
+func _drag(i: int, p: Vector2, rel: Vector2) -> void:
+	var e := InputEventScreenDrag.new(); e.index = i; e.position = p; e.relative = rel
+	Input.parse_input_event(e)
+
+func _controls_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/controls"
+	DirAccess.make_dir_recursive_absolute(out)
+	Settings.path = "user://test_settings.json"
+	G.settings = Settings.defaults()
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var fails: Array = []
+	await _step(10)
+	# touch: stick forward on the left, look drag on the right
+	_touch(0, Vector2(200, 520), true)
+	await get_tree().process_frame
+	if not G.controls.touch: fails.append("touch HUD did not come up")
+	var p0: Vector3 = P.pos
+	_drag(0, Vector2(200, 460), Vector2(0, -60))
+	await _step(30)
+	var walked: float = Vector2(P.pos.x - p0.x, P.pos.z - p0.z).length()
+	print("touch walk %.2f m" % walked)
+	if walked < 1.0: fails.append("touch stick did not move the player (%.2f m)" % walked)
+	await _save(out + "/touch_hud.png")
+	_touch(0, Vector2(200, 460), false)
+	var y0: float = P.yaw
+	_touch(1, Vector2(800, 300), true)
+	_drag(1, Vector2(900, 300), Vector2(100, 0))
+	await _step(2)
+	_touch(1, Vector2(900, 300), false)
+	print("touch look %.3f rad" % (y0 - P.yaw))
+	if absf(P.yaw - y0) < 0.05: fails.append("touch drag did not turn the view")
+	# FIRE button
+	P.select(0); await _step(20)
+	var am: int = P.ammo[0]
+	var fire_p := Vector2.ZERO
+	for b in G.controls.hud_touch._btns(): if b[0] == "fire": fire_p = b[2]
+	_touch(2, fire_p, true)
+	await _step(12)
+	_touch(2, fire_p, false)
+	await _step(2)
+	print("touch fire: ammo %d -> %d" % [am, P.ammo[0]])
+	if P.ammo[0] >= am: fails.append("FIRE did not shoot")
+	# rebinding: forward on I
+	G.controls.rebind("forward", KEY_I)
+	P.yaw = y0 + PI   # back the way the stick walk came: open floor in the ops room
+	var k := InputEventKey.new(); k.physical_keycode = KEY_I; k.keycode = KEY_I; k.pressed = true
+	Input.parse_input_event(k)
+	p0 = P.pos
+	await _step(30)
+	k = k.duplicate(); k.pressed = false; Input.parse_input_event(k)
+	var w2: float = Vector2(P.pos.x - p0.x, P.pos.z - p0.z).length()
+	print("rebound forward walk %.2f m" % w2)
+	if w2 < 1.0: fails.append("rebound key did not move the player")
+	G.controls.reset_binds()
+	# pause menu (as Start / the touch MENU button send it) and settings
+	G.controls.vhit["pause"] = true
+	await get_tree().process_frame; await get_tree().process_frame
+	if not paused or pause_menu == null: fails.append("pause menu did not open")
+	await _save(out + "/pause_settings.png")
+	G.settings.preset = "low"; Settings.apply(true)
+	if get_viewport().scaling_3d_scale > 0.71 or G.world.sun.shadow_enabled: fails.append("low preset not applied")
+	G.settings.preset = "high"; Settings.apply(true)
+	if get_viewport().scaling_3d_scale < 0.99 or not G.world.sun.shadow_enabled: fails.append("high preset not applied")
+	set_paused(false)
+	await get_tree().process_frame
+	if paused: fails.append("menu did not close")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	print("CONTROLS ", "PASS" if fails.is_empty() else "FAIL " + "; ".join(fails))
+	get_tree().quit()
 
 # ---------------------------------------------------------------- tests
 func _shot(a: Array) -> void:

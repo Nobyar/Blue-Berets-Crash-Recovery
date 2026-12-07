@@ -29,7 +29,9 @@ var species := "grey"
 var stats := {}
 var combat_log: Array = []
 var god := false
-var settings := {"sens": 1.0, "vol": 0.8, "voices": true}
+var settings := Settings.defaults()
+var main: Node            # the entry scene (pause state, menus)
+var controls: Controls     # controller / touch input and key bindings
 
 var vo_dur := {}
 var sfx_dur := {}
