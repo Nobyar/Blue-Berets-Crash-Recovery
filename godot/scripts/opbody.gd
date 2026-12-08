@@ -28,8 +28,10 @@ static func parts(role: String, baked: Dictionary, meta := {}) -> Dictionary:
 		var sd := -1.0 if i < 6 else 1.0     # limb4/5 left leg, limb6/7 right leg
 		out["limb%d" % i] = thigh(M, sd, i == 4) if i % 2 == 0 else shin(M, sd)
 		out.len[i] = LEG.thigh if i % 2 == 0 else LEG.shin
-	out["chest"] = chest(M, baked, meta)
+	out["chest"] = chest(M, baked, meta, role)
 	out["pelvis"] = pelvis(M, baked, meta)
+	if baked.has("head"): out["head"] = head_gear(M, baked.head, role)
+	out["gun"] = rifle(M)
 	out["neck"] = neck(M, baked)
 	out["boot0"] = boot(M, -1.0)
 	out["boot1"] = boot(M, 1.0)
@@ -48,6 +50,8 @@ static func _mats(b: Dictionary) -> Dictionary:
 		"shirt": g.call("limb0", 0, Color(0.34, 0.36, 0.39)), "nylon": g.call("limb0", 1, Color(0.23, 0.24, 0.26)),
 		"hard": g.call("limb1", 1, Color(0.11, 0.12, 0.13)), "pants": g.call("limb4", 0, Color(0.31, 0.32, 0.35)),
 		"strap": g.call("limb4", 1, Color(0.14, 0.15, 0.16)), "glove": g.call("hand0", 0, Color(0.23, 0.24, 0.25)),
+		"metal": g.call("gun", 0, Color(0.05, 0.05, 0.055)), "poly": g.call("gun", 1, Color(0.08, 0.08, 0.085)),
+		"holster": g.call("pelvis", 3, Color(0.15, 0.16, 0.17)),
 		"molle": g.call("chest", 1, Color(0.24, 0.25, 0.27)), "skin": g.call("neck", 0, Color(0.6, 0.45, 0.35)),
 		"sole": g.call("boot0", 0, Color(0.04, 0.04, 0.04)), "leather": g.call("boot0", 1, Color(0.23, 0.2, 0.17)),
 	}
@@ -63,7 +67,7 @@ class Mb:
 		return surf[m]
 
 	## A grid of points rows x cols (cols wrap round when `wrap`), smooth normals pointing away from each row's centre.
-	func grid(m: Material, P: Array, ctr: Array, wrap := true, cap0 := false, cap1 := false) -> void:
+	func grid(m: Material, P: Array, ctr: Array, wrap := true, cap0 := false, cap1 := false, inward := false) -> void:
 		var S := _s(m)
 		var rows := P.size()
 		var cols: int = (P[0] as PackedVector3Array).size()
@@ -80,7 +84,7 @@ class Mb:
 				var dv: Vector3 = (P[mini(i + 1, rows - 1)] as PackedVector3Array)[jj] - (P[maxi(i - 1, 0)] as PackedVector3Array)[jj]
 				var n := du.cross(dv)
 				if n.length_squared() < 1e-14: n = row[jj] - c
-				if n.dot(row[jj] - c) < 0: n = -n
+				if (n.dot(row[jj] - c) < 0) != inward: n = -n
 				S[0].append(xf * row[jj])
 				S[1].append((bs * n).normalized())
 				S[2].append(Vector2(float(j) / cols * 4.0, row[jj].y * 9.0))
@@ -447,7 +451,7 @@ static func _bsc(meta: Dictionary, part: String) -> Transform3D:
 ## sloping up into the neck, broad across the chest and lats, narrowing to the waist, in the combat shirt; over it the
 ## plate carrier: front and back plates curved to the body with the shooter's cut at the top corners, cummerbund round
 ## the sides, padded shoulder straps. The browser game's pouches, pack and radio stay on it (sculpted in the gear pass).
-static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary) -> ArrayMesh:
+static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary, role := "") -> ArrayMesh:
 	var mb := Mb.new()
 	var sculpt := func(y: float, a: float) -> float:
 		var k := 1.0
@@ -487,8 +491,9 @@ static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary) -> ArrayMe
 		var pth := [Vector3(sd * 0.1, -0.075, 0.15), Vector3(sd * 0.105, -0.01, 0.085), Vector3(sd * 0.11, 0.012, 0.0),
 			Vector3(sd * 0.105, -0.01, -0.08), Vector3(sd * 0.1, -0.07, -0.13)]
 		tube(mb, M.molle, pth, [[0.03, 0.009], [0.032, 0.011], [0.033, 0.012], [0.032, 0.011], [0.03, 0.009]], 8, true, Vector3(1, 0, 0))
-	# the browser game's pouches, pack, radio, tapes and kit, minus its own torso and plates
-	if baked.has("chest"): mb.add_mesh(baked.chest, _bsc(meta, "chest"), [M.shirt, M.molle])
+	chest_gear(mb, M, role)
+	# the browser game's call-sign tapes and role kit (medic pouch, tablet, flag patch) stay as they were
+	if baked.has("chest"): mb.add_mesh(baked.chest, _bsc(meta, "chest"), [M.shirt, M.molle, M.nylon, M.hard, M.strap])
 	return mb.commit()
 
 ## Pelvis (origin between the hip joints, +X the operator's LEFT, +Z the front): hips and seat in the combat trousers,
@@ -508,7 +513,7 @@ static func pelvis(M: Dictionary, baked: Dictionary, meta: Dictionary) -> ArrayM
 		[-0.13, 0.05, 0.04, 0.045],
 		[-0.14, 0.015, 0.015, 0.015],
 	], 22, true, sculpt)
-	if baked.has("pelvis"): mb.add_mesh(baked.pelvis, _bsc(meta, "pelvis"), [M.pants])
+	belt_kit(mb, M)
 	return mb.commit()
 
 ## Neck (placed along the line from the base of the neck to the skull, length 1 here): thick, flaring into the
@@ -520,3 +525,245 @@ static func neck(M: Dictionary, baked: Dictionary) -> ArrayMesh:
 			return 1.0 + _bump(a, PI / 2, 0.35, 0.06) * exp(-pow((y - 0.05) / 0.18, 2)))   # Adam's apple / throat
 	loft(mb, M.shirt, [[-0.58, 0.08, 0.07, 0.083], [-0.36, 0.068, 0.063, 0.073], [-0.3, 0.07, 0.066, 0.076]], SEG, false)
 	return mb.commit()
+
+# ---------------------------------------------------------------- gear
+## MOLLE webbing: rows of stitched strap across a face of width w at the given heights (local to the current xf).
+static func _molle(mb: Mb, M: Dictionary, c: Vector3, w: float, rows: int, pitch := 0.025, b := Basis.IDENTITY) -> void:
+	for k in rows:
+		block(mb, M.strap, Vector3(w, 0.01, 0.004), c + b * Vector3(0, -k * pitch, 0), b, 0.0015, 6)
+
+## A pouch: body, lid flap overhanging the top edge, a webbing row, a snap/tab on the flap.
+static func _pouch(mb: Mb, M: Dictionary, size: Vector3, c: Vector3, b := Basis.IDENTITY, flap := true) -> void:
+	block(mb, M.nylon, size, c, b, minf(0.008, size.z * 0.3), 10)
+	if flap:
+		block(mb, M.nylon, Vector3(size.x + 0.004, size.y * 0.32, size.z * 0.4), c + b * Vector3(0, size.y * 0.36, size.z * 0.36), b, 0.004, 10)
+		block(mb, M.strap, Vector3(0.016, size.y * 0.2, 0.004), c + b * Vector3(0, size.y * 0.2, size.z * 0.58), b, 0.0015, 6)
+	block(mb, M.strap, Vector3(size.x + 0.002, 0.01, size.z + 0.003), c + b * Vector3(0, -size.y * 0.15, 0), b, 0.002, 8)
+
+## Chest rig on the plate carrier (frame of chest(): +X the operator's left, +Z front, metres): three rifle-mag
+## pouches with mags and pull tabs, admin pouch, push-to-talk, radio with its whip antenna and cable, the assault pack
+## with zip, compression straps, outer pocket and drag handle. The weapons sergeant carries two extra ammo pouches.
+static func chest_gear(mb: Mb, M: Dictionary, role: String) -> void:
+	var tf := Basis(Vector3(1, 0, 0), -0.06)
+	for px in [-0.088, 0.0, 0.088]:
+		var c := Vector3(px, -0.285, 0.19)
+		block(mb, M.nylon, Vector3(0.074, 0.12, 0.038), c, tf, 0.008, 10)
+		block(mb, M.strap, Vector3(0.076, 0.012, 0.04), c + Vector3(0, -0.02, 0), tf, 0.002, 8)
+		block(mb, M.strap, Vector3(0.076, 0.012, 0.04), c + Vector3(0, -0.045, 0), tf, 0.002, 8)
+		block(mb, M.poly, Vector3(0.062, 0.05, 0.025), c + Vector3(0, 0.07, -0.002), tf.rotated(Vector3(1, 0, 0), 0.05), 0.004, 8)   # mag
+		tube(mb, M.strap, [c + Vector3(0, 0.09, 0.0), c + Vector3(0, 0.112, 0.006), c + Vector3(0, 0.104, 0.016)], [0.004, 0.005, 0.004], 5, true)  # pull tab
+		block(mb, M.strap, Vector3(0.05, 0.02, 0.006), c + Vector3(0, 0.08, 0.017), tf, 0.002, 6)   # bungee
+	_molle(mb, M, Vector3(0, -0.15, 0.174), 0.25, 2, 0.022, tf)
+	_pouch(mb, M, Vector3(0.155, 0.075, 0.03), Vector3(0.02, -0.105, 0.178), tf.rotated(Vector3(1, 0, 0), -0.02), true)   # admin
+	block(mb, M.hard, Vector3(0.042, 0.054, 0.026), Vector3(0.118, -0.07, 0.15), Basis.IDENTITY, 0.007, 10)      # push-to-talk
+	ellipsoid(mb, M.hard, Vector3(0.118, -0.07, 0.165), Vector3(0.014, 0.014, 0.006), Basis(Vector3(1, 0, 0), PI / 2), 8, 4)
+	# radio on the left side: pouch, radio top with knobs, whip antenna, coiled cable to the push-to-talk
+	var rc := Vector3(0.195, -0.27, -0.025)
+	_pouch(mb, M, Vector3(0.075, 0.13, 0.055), rc, Basis(Vector3(0, 1, 0), PI / 2), false)
+	block(mb, M.hard, Vector3(0.066, 0.05, 0.048), rc + Vector3(0, 0.085, 0), Basis.IDENTITY, 0.006, 10)
+	for kx in [-0.016, 0.014]:
+		tube(mb, M.hard, [rc + Vector3(kx, 0.108, 0), rc + Vector3(kx, 0.125, 0)], [0.008, 0.008], 8, true, Vector3(1, 0, 0))
+	tube(mb, M.hard, [rc + Vector3(0.006, 0.11, -0.012), rc + Vector3(0.0, 0.25, -0.03), rc + Vector3(-0.012, 0.45, -0.05)], [0.006, 0.004, 0.0025], 5, true, Vector3(1, 0, 0))
+	tube(mb, M.strap, [rc + Vector3(-0.02, 0.1, 0.02), Vector3(0.17, -0.13, 0.11), Vector3(0.14, -0.1, 0.15), Vector3(0.122, -0.085, 0.152)], [0.004, 0.0045, 0.0045, 0.004], 5, false)
+	# assault pack
+	var pc := Vector3(0, -0.185, -0.184)
+	var keep := mb.xf
+	mb.xf = keep * Transform3D(Basis.IDENTITY, pc)
+	loft(mb, M.nylon, [[-0.155, 0.1, 0.03, 0.026, 0, 0, 5.0], [-0.14, 0.118, 0.04, 0.038, 0, 0, 6.0], [0.1, 0.122, 0.042, 0.04, 0, 0, 6.0],
+		[0.14, 0.112, 0.036, 0.03, 0, -0.004, 5.0], [0.158, 0.08, 0.018, 0.014, 0, -0.006, 4.0]], 16)
+	mb.xf = keep
+	tube(mb, M.strap, [pc + Vector3(-0.11, 0.12, -0.034), pc + Vector3(0, 0.15, -0.032), pc + Vector3(0.11, 0.12, -0.034)], [0.0035, 0.0035, 0.0035], 4, false)   # zip line
+	for sx in [-0.075, 0.075]:
+		block(mb, M.strap, Vector3(0.022, 0.25, 0.006), pc + Vector3(sx, -0.02, -0.043), Basis.IDENTITY, 0.002, 6)
+		block(mb, M.hard, Vector3(0.03, 0.018, 0.01), pc + Vector3(sx, -0.06, -0.047), Basis.IDENTITY, 0.003, 6)   # buckles
+	_pouch(mb, M, Vector3(0.16, 0.1, 0.045), pc + Vector3(0, -0.085, -0.055), Basis(Vector3(0, 1, 0), PI), true)
+	tube(mb, M.strap, [Vector3(-0.045, -0.02, -0.15), Vector3(-0.03, 0.01, -0.165), Vector3(0.03, 0.01, -0.165), Vector3(0.045, -0.02, -0.15)], [0.006, 0.008, 0.008, 0.006], 6, true)  # drag handle
+	if role == "weapons":
+		for px in [-0.16, 0.16]:
+			_pouch(mb, M, Vector3(0.06, 0.12, 0.05), Vector3(px * 1.15, -0.27, 0.14), Basis(Vector3(0, 1, 0), 0.5 if px > 0 else -0.5), true)
+
+## Rigger's belt on a padded sleeve (pelvis frame: +X the operator's LEFT, +Z front): cobra buckle, drop holster with
+## the pistol on the right hip, two pistol-mag pouches on the left, dump pouch and the trauma kit behind.
+static func belt_kit(mb: Mb, M: Dictionary) -> void:
+	loft(mb, M.nylon, [[0.045, 0.186, 0.118, 0.14], [0.11, 0.19, 0.118, 0.142]], 22, false)
+	loft(mb, M.strap, [[0.06, 0.192, 0.12, 0.144], [0.095, 0.192, 0.12, 0.144]], 22, false)
+	block(mb, M.hard, Vector3(0.056, 0.042, 0.014), Vector3(0, 0.078, 0.124), Basis.IDENTITY, 0.006, 10)
+	block(mb, M.hard, Vector3(0.022, 0.03, 0.01), Vector3(0, 0.078, 0.133), Basis.IDENTITY, 0.003, 8)
+	# holster on the right hip (-X), hanging from the belt on a short drop, the pistol's grip and slide in it
+	var hc := Vector3(-0.205, -0.03, 0.012)
+	var hb := Basis(Vector3(0, 0, 1), -0.06).rotated(Vector3(1, 0, 0), 0.1)
+	block(mb, M.holster, Vector3(0.032, 0.11, 0.05), Vector3(-0.2, 0.055, 0.0), hb, 0.006, 8)             # drop adapter
+	block(mb, M.holster, Vector3(0.05, 0.17, 0.11), hc, hb, 0.014, 12)
+	block(mb, M.hard, Vector3(0.032, 0.085, 0.045), hc + Vector3(-0.003, 0.11, -0.04), Basis(Vector3(1, 0, 0), -0.3), 0.008, 10)   # grip
+	block(mb, M.hard, Vector3(0.03, 0.03, 0.08), hc + Vector3(0, 0.09, 0.012), hb, 0.006, 8)              # slide back
+	block(mb, M.holster, Vector3(0.054, 0.03, 0.06), hc + Vector3(0, 0.07, 0.03), hb, 0.006, 8)           # retention hood
+	for px in [0.118, 0.168]:
+		var mb_b := Basis(Vector3(0, 1, 0), 0.6 if px > 0.15 else 0.2)
+		block(mb, M.holster, Vector3(0.034, 0.085, 0.024), Vector3(px, 0.04, 0.124 - (px - 0.118) * 0.7), mb_b, 0.005, 8)
+		block(mb, M.hard, Vector3(0.026, 0.02, 0.016), Vector3(px, 0.09, 0.124 - (px - 0.118) * 0.7), mb_b, 0.003, 6)
+	_pouch(mb, M, Vector3(0.12, 0.13, 0.06), Vector3(0.135, 0.0, -0.125), Basis(Vector3(0, 1, 0), PI - 0.5), false)    # dump pouch
+	_pouch(mb, M, Vector3(0.11, 0.075, 0.055), Vector3(-0.025, 0.06, -0.165), Basis(Vector3(0, 1, 0), PI), true)       # trauma kit
+	block(mb, Mk.mat(Color(0.55, 0.08, 0.06), 0.8), Vector3(0.03, 0.03, 0.002), Vector3(-0.025, 0.06, -0.193), Basis.IDENTITY, 0.001, 6)
+
+## The rifle (frame: +Y the muzzle, +Z up, X across; origin at the receiver, as drawHuman holds it): M4-pattern carbine
+## with a free-float M-LOK handguard, suppressor, collapsible stock, curved polymer magazine, vertical grip, red dot on
+## a riser, laser/illuminator up front and a light on the right rail.
+static func rifle(M: Dictionary) -> ArrayMesh:
+	var mb := Mb.new()
+	var m: Material = M.metal
+	var pl: Material = M.poly
+	var up := Basis(Vector3(1, 0, 0), PI / 2)   # boxes are built Y-up: turn them so their Y runs along the barrel
+	var bx := func(mt: Material, s: Vector3, c: Vector3, r := 0.003, b := Basis.IDENTITY) -> void: block(mb, mt, Vector3(s.x, s.y, s.z), c, b, r, 8)
+	# upper receiver with its rail, ejection port and forward assist; lower with magwell and trigger guard
+	bx.call(m, Vector3(0.03, 0.17, 0.042), Vector3(0, -0.005, 0.02), 0.005)
+	bx.call(m, Vector3(0.022, 0.16, 0.008), Vector3(0, 0.0, 0.045), 0.0015)
+	for k in 8: bx.call(m, Vector3(0.024, 0.006, 0.004), Vector3(0, -0.07 + k * 0.02, 0.05), 0.001)
+	bx.call(pl, Vector3(0.004, 0.05, 0.016), Vector3(0.016, 0.0, 0.02), 0.001)
+	tube(mb, m, [Vector3(0.016, -0.045, 0.03), Vector3(0.03, -0.05, 0.03)], [0.007, 0.007], 8, true, Vector3(0, 1, 0))
+	bx.call(m, Vector3(0.028, 0.15, 0.04), Vector3(0, -0.02, -0.02), 0.005)
+	bx.call(m, Vector3(0.03, 0.06, 0.05), Vector3(0, 0.04, -0.04), 0.004)   # magwell
+	tube(mb, m, [Vector3(0, 0.005, -0.04), Vector3(0, -0.005, -0.058), Vector3(0, -0.04, -0.06), Vector3(0, -0.055, -0.045)], [0.003, 0.003, 0.003, 0.003], 5, true, Vector3(1, 0, 0))
+	tube(mb, m, [Vector3(0, -0.02, -0.035), Vector3(0, -0.017, -0.05)], [0.0025, 0.0018], 5, true, Vector3(1, 0, 0))   # trigger
+	# pistol grip, raked back
+	bx.call(pl, Vector3(0.03, 0.04, 0.085), Vector3(0, -0.075, -0.075), 0.01, Basis(Vector3(1, 0, 0), 0.38))
+	# magazine: curved polymer mag in three steps, ridges on the base
+	tube(mb, pl, [Vector3(0, 0.04, -0.035), Vector3(0, 0.044, -0.07), Vector3(0, 0.056, -0.12), Vector3(0, 0.078, -0.168), Vector3(0, 0.086, -0.18)],
+		[[0.029, 0.0125], [0.03, 0.0125], [0.03, 0.0125], [0.03, 0.0125], [0.027, 0.0135]], 10, true, Vector3(1, 0, 0))
+	bx.call(pl, Vector3(0.03, 0.07, 0.012), Vector3(0, 0.088, -0.184), 0.004, Basis(Vector3(1, 0, 0), -0.45))   # base plate
+	# handguard: long, octagonal, slotted, top rail; vertical grip under it
+	var hk := mb.xf
+	mb.xf = hk * Transform3D(Basis(Vector3(1, 0, 0), 0), Vector3(0, 0, 0.012))
+	loft(mb, m, [[0.08, 0.019, 0.022, 0.024, 0, 0, 3.0], [0.088, 0.021, 0.024, 0.026, 0, 0, 3.4], [0.38, 0.021, 0.024, 0.026, 0, 0, 3.4], [0.386, 0.018, 0.02, 0.022, 0, 0, 3.0]], 12)
+	mb.xf = hk
+	for k in 6:
+		for sd in [-1.0, 1.0]:
+			bx.call(pl, Vector3(0.003, 0.03, 0.009), Vector3(sd * 0.021, 0.12 + k * 0.045, 0.012), 0.001)
+	bx.call(m, Vector3(0.02, 0.3, 0.007), Vector3(0, 0.235, 0.04), 0.0015)
+	for k in 14: bx.call(m, Vector3(0.022, 0.006, 0.004), Vector3(0, 0.1 + k * 0.02, 0.045), 0.001)
+	tube(mb, pl, [Vector3(0, 0.26, -0.012), Vector3(0, 0.262, -0.05), Vector3(0, 0.264, -0.09)], [0.014, 0.013, 0.013], 10, true, Vector3(0, 1, 0))
+	# barrel, flash hider and suppressor
+	tube(mb, m, [Vector3(0, 0.38, 0.012), Vector3(0, 0.45, 0.012)], [0.009, 0.009], 10, false, Vector3(0, 0, 1))
+	var sk := mb.xf
+	mb.xf = sk * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.012))
+	loft(mb, m, [[0.44, 0.012, 0.012, 0.012], [0.445, 0.02, 0.02, 0.02], [0.452, 0.021, 0.021, 0.021], [0.62, 0.021, 0.021, 0.021], [0.628, 0.019, 0.019, 0.019], [0.632, 0.008, 0.008, 0.008]], 14)
+	mb.xf = sk
+	# buffer tube and collapsible stock with cheek riser and butt pad
+	tube(mb, m, [Vector3(0, -0.09, 0.02), Vector3(0, -0.25, 0.02)], [0.015, 0.015], 10, true, Vector3(0, 0, 1))
+	bx.call(pl, Vector3(0.036, 0.15, 0.05), Vector3(0, -0.27, 0.012), 0.012)
+	bx.call(pl, Vector3(0.03, 0.07, 0.03), Vector3(0, -0.255, 0.045), 0.01)
+	bx.call(pl, Vector3(0.04, 0.02, 0.12), Vector3(0, -0.35, -0.02), 0.008)
+	bx.call(pl, Vector3(0.03, 0.06, 0.06), Vector3(0, -0.315, -0.04), 0.008, Basis(Vector3(1, 0, 0), 0.4))
+	# red dot on a riser, lens caps flipped up
+	bx.call(m, Vector3(0.024, 0.04, 0.028), Vector3(0, 0.02, 0.064), 0.003)
+	tube(mb, m, [Vector3(0, -0.012, 0.088), Vector3(0, 0.05, 0.088)], [0.017, 0.017], 12, true, Vector3(0, 0, 1))
+	bx.call(pl, Vector3(0.012, 0.02, 0.012), Vector3(0.022, 0.02, 0.088), 0.002)
+	# PEQ box on the top rail, weapon light on the right side
+	bx.call(pl, Vector3(0.036, 0.075, 0.03), Vector3(0, 0.32, 0.062), 0.004)
+	tube(mb, m, [Vector3(0.03, 0.27, 0.012), Vector3(0.03, 0.37, 0.012)], [0.012, 0.013], 10, true, Vector3(0, 0, 1))
+	bx.call(m, Vector3(0.014, 0.03, 0.012), Vector3(0.022, 0.31, 0.012), 0.002)
+	return mb.commit()
+
+## Head gear, in the head's own units (1 = about the skull's radius; +Z the face): the browser game's face and hair kept,
+## its helmet replaced by a high-cut ballistic shell (lower at the back, cut high over the ears) with a rubber edge trim,
+## side rails, NVG shroud, velcro panels, counterweight pouch, electronic ear defenders on a headband, boom mic and
+## chin strap; eye protection on the brim (or worn); NVG tubes flipped up for the lead and the rifleman, an IR strobe
+## for a1, a helmet camera for a3.
+static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMesh:
+	var mb := Mb.new()
+	var shell: Material = null
+	var lens: Material = null
+	for si in baked.get_surface_count():
+		var sm := baked.surface_get_material(si) as StandardMaterial3D
+		if sm == null: continue
+		if shell == null and sm.albedo_texture != null and absf(sm.roughness - 0.75) < 0.02: shell = sm
+		if lens == null and sm.roughness < 0.08: lens = sm
+	if shell == null: shell = M.hard
+	if lens == null: lens = Mk.mat(Color(0.03, 0.035, 0.04), 0.05, 0.3)
+	mb.add_mesh(baked, Transform3D.IDENTITY, [shell, lens, M.hard, M.strap, M.nylon])
+	var c := Vector3(0, 0.2, -0.06)
+	var R := Vector3(0.98, 1.0, 1.14)
+	var nu := 24
+	var nv := 9
+	var vmax := func(a: float) -> float:
+		return 1.47 + 0.34 * pow(maxf(0.0, -sin(a)), 2) - 0.36 * pow(cos(a), 2) * (1.0 if sin(a) > -0.3 else 0.4)
+	for layer in 2:
+		var P := []
+		var C := []
+		var k := 1.0 if layer == 0 else 0.93
+		for i in nv + 1:
+			var row := PackedVector3Array()
+			for j in nu:
+				var a := TAU * j / nu
+				var v: float = vmax.call(a) * i / nv
+				row.append(c + Vector3(sin(v) * cos(a) * R.x, cos(v) * R.y, sin(v) * sin(a) * R.z) * k)
+			P.append(row); C.append(c)
+		mb.grid(shell if layer == 0 else M.strap, P, C, true, false, false, layer == 1)
+	# rubber edge trim round the rim
+	var rim := []
+	var rr := []
+	for j in nu + 1:
+		var a := TAU * j / nu
+		var v: float = vmax.call(a)
+		rim.append(c + Vector3(sin(v) * cos(a) * R.x, cos(v) * R.y, sin(v) * sin(a) * R.z) * 0.965)
+		rr.append(0.045)
+	tube(mb, M.strap, rim, rr, 6, false, Vector3.UP)
+	for sd in [-1.0, 1.0]:
+		# side rail following the shell, with a mount on it
+		var pts := []
+		var rad := []
+		for k in 6:
+			var a: float = PI * (0.5 - sd * 0.5) + sd * (-0.75 + k * 0.28) * 0.6
+			var v: float = vmax.call(a) - 0.12
+			pts.append(c + Vector3(sin(v) * cos(a) * R.x, cos(v) * R.y, sin(v) * sin(a) * R.z) * 1.02)
+			rad.append([0.05, 0.07])
+		tube(mb, M.hard, pts, rad, 6, true, Vector3(sd, 0, 0))
+		# ear defender cup on a headband
+		var ec := Vector3(sd * 0.86, -0.28, -0.02)
+		ellipsoid(mb, M.hard, ec, Vector3(0.16, 0.34, 0.3), Basis.IDENTITY, 12, 7)
+		ellipsoid(mb, M.strap, ec - Vector3(sd * 0.08, 0, 0), Vector3(0.12, 0.3, 0.27), Basis.IDENTITY, 10, 5)
+		tube(mb, M.hard, [ec + Vector3(sd * 0.1, 0.12, -0.12), ec + Vector3(sd * 0.12, 0.17, -0.05)], [0.035, 0.035], 6, true, Vector3(0, 0, 1))   # volume knob
+		tube(mb, M.strap, [ec + Vector3(0, 0.3, 0), Vector3(sd * 0.92, 0.25, -0.05)], [[0.03, 0.1], [0.03, 0.1]], 6, false, Vector3(0, 0, 1))
+		# chin strap from the shell down round the jaw to the chin cup
+		tube(mb, M.strap, [Vector3(sd * 0.82, -0.1, 0.22), Vector3(sd * 0.72, -0.72, 0.28), Vector3(sd * 0.3, -1.18, 0.5), Vector3(0, -1.26, 0.55)],
+			[[0.012, 0.05], [0.012, 0.05], [0.012, 0.05], [0.012, 0.05]], 4, false, Vector3(sd, 0, 0))
+		# Y-harness straps over the ears to the back of the shell
+		tube(mb, M.strap, [Vector3(sd * 0.82, -0.1, 0.22), Vector3(sd * 0.8, -0.35, -0.45), Vector3(sd * 0.6, -0.15, -0.85)], [[0.012, 0.05], [0.012, 0.05], [0.012, 0.05]], 4, false, Vector3(sd, 0, 0))
+	block(mb, M.strap, Vector3(0.3, 0.08, 0.12), Vector3(0, -1.26, 0.55), Basis.IDENTITY, 0.03, 8)            # chin cup
+	# NVG shroud, velcro, counterweight pouch
+	block(mb, M.hard, Vector3(0.3, 0.24, 0.08), Vector3(0, 0.44, 1.06), Basis(Vector3(1, 0, 0), -0.42), 0.03, 10)
+	block(mb, M.nylon, Vector3(0.5, 0.012, 0.36), Vector3(0, 1.2, 0.2), Basis(Vector3(1, 0, 0), 0.25), 0.004, 8)
+	block(mb, M.nylon, Vector3(0.6, 0.012, 0.3), Vector3(0, 1.08, -0.55), Basis(Vector3(1, 0, 0), -0.75), 0.004, 8)
+	_pouch(mb, M, Vector3(0.38, 0.36, 0.14), Vector3(0, 0.25, -1.2), Basis(Vector3(0, 1, 0), PI).rotated(Vector3(1, 0, 0), 0.32), true)
+	# boom mic from the right cup
+	tube(mb, M.hard, [Vector3(0.88, -0.38, 0.2), Vector3(0.75, -0.6, 0.55), Vector3(0.42, -0.72, 0.82)], [0.022, 0.02, 0.02], 5, false)
+	ellipsoid(mb, M.strap, Vector3(0.4, -0.73, 0.84), Vector3(0.07, 0.06, 0.06), Basis.IDENTITY, 8, 5)
+	# eye protection: worn by a2 and a3, pushed up on the brim for the rest
+	if role == "a2" or role == "a3":
+		var gb := Basis.IDENTITY
+		loft_lens(mb, lens, Vector3(0, 0.12, 0.86), 0.32, 0.09, 0.4, gb)
+		for sd in [-1.0, 1.0]: block(mb, M.hard, Vector3(0.02, 0.03, 0.6), Vector3(sd * 0.56, 0.14, 0.55), Basis(Vector3(0, 1, 0), sd * 0.42), 0.008, 6)
+	else:
+		loft_lens(mb, lens, Vector3(0, 0.58, 1.05), 0.6, 0.16, 0.5, Basis(Vector3(1, 0, 0), -0.5))
+	# NVG: mount arm off the shroud, binocular tubes flipped up
+	if role == "lead" or role == "a1":
+		block(mb, M.hard, Vector3(0.16, 0.2, 0.2), Vector3(0, 0.62, 1.18), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
+		block(mb, M.hard, Vector3(0.5, 0.1, 0.16), Vector3(0, 0.78, 1.18), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
+		for sd in [-1.0, 1.0]:
+			var b0 := Vector3(sd * 0.2, 0.8, 1.15)
+			tube(mb, M.hard, [b0, b0 + Vector3(0, 0.36, -0.12)], [0.12, 0.11], 12, true, Vector3(0, 0, 1))
+			tube(mb, M.strap, [b0 + Vector3(0, 0.36, -0.12), b0 + Vector3(0, 0.42, -0.14)], [0.1, 0.1], 12, true, Vector3(0, 0, 1))
+		tube(mb, M.strap, [Vector3(-0.2, 0.9, 1.0), Vector3(-0.5, 0.7, 0.6), Vector3(-0.8, 0.3, -0.3)], [0.02, 0.02, 0.02], 4, false)  # power cable
+	if role == "a1":
+		block(mb, Mk.emissive(Color(0.5, 1.0, 0.82), 0.6), Vector3(0.2, 0.1, 0.2), Vector3(0, 1.08, -0.6), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
+		block(mb, M.hard, Vector3(0.24, 0.06, 0.24), Vector3(0, 1.02, -0.58), Basis(Vector3(1, 0, 0), -0.6), 0.02, 8)
+	if role == "a3":
+		block(mb, M.hard, Vector3(0.16, 0.16, 0.36), Vector3(0.98, 0.42, 0.3), Basis.IDENTITY, 0.03, 10)
+		tube(mb, lens, [Vector3(0.98, 0.42, 0.48), Vector3(0.98, 0.42, 0.52)], [0.06, 0.06], 10, true, Vector3(0, 1, 0))
+	return mb.commit()
+
+## Curved wrap-around lens band (ballistic glasses or goggles) centred at c, half width w, half height h, wrap depth d.
+static func loft_lens(mb: Mb, m: Material, c: Vector3, w: float, h: float, d: float, b: Basis) -> void:
+	var keep := mb.xf
+	mb.xf = keep * Transform3D(b, c)
+	loft(mb, m, [[-h, w * 0.95, 0.03, 0.03, 0, 0, 4.0], [-h * 0.7, w, 0.035, 0.035, 0, 0, 5.0], [h * 0.7, w, 0.035, 0.035, 0, 0, 5.0], [h, w * 0.95, 0.03, 0.03, 0, 0, 4.0]], 14, true, Callable(), d / (w * w))
+	mb.xf = keep
