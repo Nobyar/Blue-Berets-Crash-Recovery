@@ -260,6 +260,8 @@ class TouchHud extends Control:
 				if G.hud and G.player.veh == null and (G.hud.wprev_rect.grow(8).has_point(e.position) or G.hud.wnext_rect.grow(8).has_point(e.position)):
 					G.player.cycle(-1 if G.hud.wprev_rect.grow(8).has_point(e.position) else 1)
 					get_viewport().set_input_as_handled(); return
+				if G.hud and G.hud.gun_press(e.position):
+					get_viewport().set_input_as_handled(); return
 				var b := _hit(e.position)
 				if not b.is_empty():
 					_press(b[0], e.index, e.position)

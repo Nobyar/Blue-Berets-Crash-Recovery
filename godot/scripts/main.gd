@@ -80,6 +80,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
+	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
@@ -2474,3 +2475,78 @@ func _chatter_report() -> void:
 
 func _exit_tree() -> void:
 	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks
+
+## The on-screen .50 cal button: where around a parked 4x4 it shows (old reach vs the tailgate rule), that a tap on it
+## mounts the gun and a tap on LEAVE GUN gets off, that it never shows beside the cab. run.sh [--resolution WxH] --
+## --gunbtn <map> [out]; BB_UI_TOUCH=1 for the phone layout.
+func _gunbtn_test(a: Array) -> void:
+	map_sel = a[1]
+	var out: String = a[2] if a.size() > 2 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var H = G.hud
+	var v = M.trucks[0]
+	G.craft.visible = false; G.craft.set_process(false)
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	var fwd: Vector3 = Core.fwd_of(v.yaw); var rt: Vector3 = Core.right_of(v.yaw)
+	var W: Vector3 = v.pos + fwd * 300.0; W.y = Core.height_at(W.x, W.z)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	var fails := []
+	# coverage: a 0.25 m grid round the truck
+	var old_n := 0; var new_n := 0; var cab := 0; var old_cab := 0
+	for ix in range(-24, 25):
+		for iz in range(-36, 37):
+			var q: Vector3 = v.pos + rt * (ix * 0.25) + fwd * (iz * 0.25)
+			if absf(ix * 0.25) < 1.1 and absf(iz * 0.25) < v.half_l: continue   # inside the truck
+			P.pos = q
+			var drv: bool = q.distance_to(v.driver_door()) < 3.0 or q.distance_to(v.pos) < 3.2
+			if q.distance_to(v.rear_step()) < 2.4:
+				old_n += 1
+				if drv: old_cab += 1
+			if M.can_gun(v):
+				new_n += 1
+				if drv: cab += 1
+	print("gunbtn: button area round the truck: old reach %.1f m2 (%.1f m2 of it in the drive reach), tailgate rule %.1f m2 (%.1f m2 in the drive reach)" % [old_n * 0.0625, old_cab * 0.0625, new_n * 0.0625, cab * 0.0625])
+	if cab > old_cab: fails.append("takes more of the drive reach")
+	# stand 1.5 m behind the tailgate, facing the truck
+	P.spawn_at(v.rear_step() - fwd * 1.5, v.yaw)
+	for i in 3: _tick1(1.0 / 30.0)
+	H.queue_redraw()
+	await _save(out + "/1_at_tailgate.png") if out != "" else await get_tree().process_frame
+	for i in 3: await get_tree().process_frame
+	print("gunbtn: at the tailgate, button %s" % [H.gun_rect])
+	if H.gun_rect.size == Vector2.ZERO: fails.append("no button at the tailgate")
+	# a tap on it
+	var c: Vector2 = H.gun_rect.get_center()
+	var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = c; ev.pressed = true
+	G.controls.touch_on()
+	Input.parse_input_event(ev)
+	await get_tree().process_frame
+	var up: InputEventScreenTouch = ev.duplicate(); up.pressed = false; Input.parse_input_event(up)
+	for i in 6: await get_tree().process_frame
+	print("gunbtn: tapped -> on the gun %s" % [P.gun == v])
+	if P.gun != v: fails.append("tap did not mount")
+	for i in 20: _tick1(1.0 / 30.0)
+	H.queue_redraw()
+	if out != "": await _save(out + "/2_on_gun.png")
+	for i in 3: await get_tree().process_frame
+	print("gunbtn: on the gun, leave button %s" % [H.gun_rect])
+	if H.gun_rect.size == Vector2.ZERO: fails.append("no leave button")
+	ev.position = H.gun_rect.get_center(); Input.parse_input_event(ev)
+	await get_tree().process_frame
+	Input.parse_input_event(up)
+	for i in 6: await get_tree().process_frame
+	print("gunbtn: tapped leave -> on the gun %s, %.1f m from the tailgate" % [P.gun != null, P.pos.distance_to(v.rear_step())])
+	if P.gun != null: fails.append("leave did not work")
+	# beside the cab: the drive prompt, no gun button
+	P.spawn_at(v.driver_door(), v.yaw)
+	for i in 3: _tick1(1.0 / 30.0)
+	H.queue_redraw()
+	for i in 3: await get_tree().process_frame
+	print("gunbtn: at the cab door: button %s, prompt '%s'" % [H.gun_rect.size != Vector2.ZERO, H._prompt(P)])
+	if H.gun_rect.size != Vector2.ZERO: fails.append("button at the cab")
+	print("GUNBTN %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()

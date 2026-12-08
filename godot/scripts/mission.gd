@@ -721,7 +721,14 @@ func _drives_gun(c: Char) -> bool:
 ## The player can take the .50 on a parked 4x4 once there is a wreck to work.
 func can_gun(v: Node3D) -> bool:
 	return v.gun50 != null and not v.ai and v.run == null and G.wreck.has("pos") and not player.dead and G.phase != "done" \
-		and player.veh == null and player.gun == null and player.pos.distance_to(v.rear_step()) < 2.4
+		and player.veh == null and player.gun == null and at_tailgate(v)
+
+## Standing behind the 4x4: within GUN_REACH of the tailgate step and not beside the cab (where F drives).
+const GUN_REACH := 3.0
+func at_tailgate(v: Node3D) -> bool:
+	var d: Vector3 = player.pos - v.pos
+	var along: float = d.dot(Core.fwd_of(v.yaw))
+	return player.pos.distance_to(v.rear_step()) < GUN_REACH and along < -(v.half_l - 0.4)
 
 func gun_on(v: Node3D) -> void:
 	var others: Array = trucks.filter(func(t): return t != v and t.ai)
