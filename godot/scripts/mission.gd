@@ -323,7 +323,7 @@ func _blast_tick() -> void:
 	G.sfx("exp2", Vector3.INF, -3.0 + 4.0 * b.pw, 0.42, 0)
 
 func on_wreck_settled(c: Node3D) -> void:
-	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species}
+	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
 	set_objective("SECURE THE SITE", "Drive to the wreck. Clear or capture the occupants")
@@ -661,7 +661,7 @@ func interact() -> void:
 			return
 	if G.wreck.has("pos"):
 		# breaching charge on the marked hatch
-		if not hatch_open and charge_t < 0 and player.pos.distance_to(craft.hatch_p) < 4.5:
+		if not hatch_open and charge_t < 0 and craft.near_hatch(player.pos):
 			charge_t = 5.0
 			var pack := BreachCharge.new()
 			pack.name = "charge"

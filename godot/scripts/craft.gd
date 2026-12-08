@@ -46,6 +46,7 @@ var glow: OmniLight3D
 var hull: Node3D
 var drones: Array = []
 var hatch_p := Vector3.ZERO
+var hatch_stand_p := Vector3.ZERO   # where the player stands to work the hatch (hatch_stand)
 var hatch_n := Vector3.ZERO
 var smoke: CPUParticles3D
 var fire: CPUParticles3D
@@ -416,13 +417,19 @@ func _crash_scar() -> void:
 	if G.world.plants and G.world.plants.has_method("refill_near"): G.world.plants.refill_near()
 	print("crash scar %.0f m, %d banks" % [tot, nb])
 
+const WRECK_SINK := 0.4        # this share of the underside (by area) ends up below ground
+const WRECK_DIG := 0.3         # ...by this much, metres
+const WRECK_SINK_MAX := 0.16   # never sunk deeper than this fraction of R below where it came to rest
+const WRECK_TILT := {"grey": 0.14, "insectoid": 0.14, "reptilian": 0.12, "nordic": 0.06}   # random lean off the slope, radians
+
 func _settle() -> void:
 	state = "wrecked"
 	vel = Vector3.ZERO
 	if trail: trail.emitting = false
 	var gd := R * 0.5
 	var n := Vector3(Core.height_at(pos.x - gd, pos.z) - Core.height_at(pos.x + gd, pos.z), 2 * gd, Core.height_at(pos.x, pos.z - gd) - Core.height_at(pos.x, pos.z + gd)).normalized()
-	n = (n + Vector3(randf_range(-0.14, 0.14), 0, randf_range(-0.14, 0.14))).normalized()
+	var tl: float = WRECK_TILT.get(species, 0.14)
+	n = (n + Vector3(randf_range(-tl, tl), 0, randf_range(-tl, tl))).normalized()
 	var yaw := randf() * TAU
 	var b := Basis(Vector3.UP, yaw)
 	b = Basis(Quaternion(Vector3.UP, n)) * b
@@ -430,16 +437,33 @@ func _settle() -> void:
 	var rect := Core.deform(pos.x, pos.z, R * 1.3, 0.7, 0.5)
 	G.world.refresh_rect(rect, pos, R * 1.3)
 	basis = b
-	# half-buried like seatWreck: the lowest point of the tilted hull sits 18% of its height below ground
-	var lo := INF; var hi := -INF
+	# seatWreck: rest the hull on the ground, then sink it until WRECK_SINK of its underside (by area, 1 m cells) is
+	# WRECK_DIG below ground, never more than WRECK_SINK_MAX * R. Measured on the hull's own vertices. Before, the
+	# lowest bounding-box corner was put 18% of the height under the centre's ground: on the long reptilian hull a box
+	# corner hangs metres below the rounded nose, and a tilted hull rested on one end, so its belly floated 1-3 m up and
+	# the hatch search found only underside, leaving the hatch inside the hull out of reach.
+	var g0 := Core.height_at(pos.x, pos.z)
+	var under := {}
 	for mi in hull_meshes:
 		var m3 := mi as MeshInstance3D
 		var xf: Transform3D = Transform3D(b, Vector3.ZERO) * hull.transform * (global_transform.affine_inverse() * m3.global_transform)
-		var bb := m3.get_aabb()
-		for k in 8:
-			var y := (xf * bb.get_endpoint(k)).y
-			lo = minf(lo, y); hi = maxf(hi, y)
-	pos.y = Core.height_at(pos.x, pos.z) + (-lo - 0.18 * (hi - lo) if lo < INF else R * 0.06)
+		for si in m3.mesh.get_surface_count():
+			var mat := m3.get_surface_override_material(si)
+			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD: continue   # glow shells
+			var vs: PackedVector3Array = m3.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
+			for v0 in vs:
+				var v := xf * v0
+				var cell := Vector2i(floori(v.x), floori(v.z))
+				if not under.has(cell) or v.y < under[cell]: under[cell] = v.y
+	var cl: Array = []
+	for cell: Vector2i in under:
+		cl.append(under[cell] - (Core.height_at(pos.x + cell.x + 0.5, pos.z + cell.y + 0.5) - g0))
+	cl.sort()
+	if cl.is_empty(): pos.y = g0 + R * 0.06
+	else:
+		var rest: float = -cl[0]   # centre height above g0 with the lowest point just touching
+		var dy := clampf(cl[int(cl.size() * WRECK_SINK)] - cl[0] + WRECK_DIG, 0.0, R * WRECK_SINK_MAX)
+		pos.y = g0 + rest - dy
 	rotation = basis.get_euler()
 	position = pos
 	light_k = 0.6 if species == "nordic" else 0.35
@@ -463,7 +487,27 @@ func _settle() -> void:
 	hatch_p.y = maxf(Core.height_at(hatch_p.x, hatch_p.z) + 1.0, pos.y + 0.3)
 	hatch_n = side
 	_hatch_on_skin(side)
+	hatch_stand_p = hatch_stand()
 	if G.mission: G.mission.on_wreck_settled(self)
+
+## WRECK_FOOT from src/05a_wreck.js: the hull's ground footprint as circles [x, z, r] in model units, so the player can
+## walk right up to a long hull (one circle around the reptilian tic-tac kept everyone 21.6 m off its 8.4 m wide body).
+const FOOT := {
+	"grey": [[0, 0, 5.8]], "insectoid": [[0, 0, 5.0]],
+	"reptilian": [[0, -5.4, 2.6], [0, -2.7, 2.8], [0, 0, 2.8], [0, 2.7, 2.8], [0, 5.4, 2.6]],
+	"nordic": [[0, -2.9, 1.7], [2.1, -1.4, 1.5], [-2.1, -1.4, 1.5], [4.0, 0.3, 1.3], [-4.0, 0.3, 1.3], [5.8, 1.9, 1.1], [-5.8, 1.9, 1.1], [7.4, 3.3, 0.9], [-7.4, 3.3, 0.9]],
+}
+const FOOT_TOP := {"grey": 2.6, "insectoid": 2.0, "reptilian": 2.8, "nordic": 1.0}   # hull top above its centre, model units
+
+## The wreck's footprint in the world: Vector3(x, z, radius) per circle, turned with the settled hull (wreckFoot).
+func footprint() -> Array:
+	var mdl: Node3D = hull.get_child(0)
+	var xf: Transform3D = Transform3D(basis, pos) * hull.transform * (global_transform.affine_inverse() * mdl.global_transform)
+	var out: Array = []
+	for f in FOOT.get(species, FOOT.grey):
+		var p := xf * Vector3(f[0], 0, f[1])
+		out.append(Vector3(p.x, p.z, float(f[2]) * Core.CRAFT_SCALE))
+	return out
 
 ## crumpleWreck: the whole hull (skin and fittings together, so nothing floats off a dent) pushed in and squashed by
 ## low-frequency noise in model space, as the JS does it. Meshes are rebuilt per surface; materials stay as they are.
@@ -512,6 +556,47 @@ func _hatch_on_skin(side: Vector3) -> void:
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
 			for i in range(0, ix.size() - 2, 3): tris.append([xf * vs[ix[i]], xf * vs[ix[i + 1]], xf * vs[ix[i + 2]]])
+	# first pass wants an upright patch of side; the second takes the curve of a belly too (a long hull lying on the
+	# ground shows mostly underside at standing height)
+	for flat in [0.75, 0.92]:
+		if _hatch_rays(side, tris, flat): return
+	print("hatch: no reachable skin on the FOB side, footprint edge fallback (", species, ")")
+	var e := _foot_edge(side)
+	hatch_p = pos + side * maxf(1.0, e - 0.4)
+	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + 1.2
+
+## How far from the centre the wreck's footprint ends along horizontal unit dir (wreckEdge).
+func _foot_edge(dir: Vector3) -> float:
+	var e := 0.0
+	for f: Vector3 in footprint():
+		var cx := f.x - pos.x; var cz := f.y - pos.z
+		var t := cx * dir.x + cz * dir.z
+		var q := f.z * f.z - (cx * cx + cz * cz - t * t)
+		if q > 0: e = maxf(e, t + sqrt(q))
+	return e if e > 0 else R * 0.8
+
+## Where the player stands to work the hatch: just outside the footprint, in front of it.
+func hatch_stand() -> Vector3:
+	return _stand_for(hatch_p, hatch_n, footprint())
+
+func _stand_for(hp: Vector3, hn: Vector3, foot: Array) -> Vector3:
+	var p := Vector3(hp.x, 0, hp.z) + hn * 0.6
+	for it in 4:
+		for f: Vector3 in foot:
+			var d := Vector2(p.x - f.x, p.z - f.y)
+			if d.length() < f.z + 0.45:
+				var n := d.normalized() if d.length() > 0.01 else Vector2(hn.x, hn.z)
+				p.x = f.x + n.x * (f.z + 0.45); p.z = f.y + n.y * (f.z + 0.45)
+	p.y = Core.height_at(p.x, p.z)
+	return p
+
+## Close enough to the hatch to place the breaching charge: 4.5 m from it, or right at its standing spot (under an
+## overhanging hull the hatch itself can be a little further than 4.5 m from anywhere the player can stand).
+func near_hatch(p: Vector3) -> bool:
+	return p.distance_to(hatch_p) < 4.5 or Vector2(p.x - hatch_stand_p.x, p.z - hatch_stand_p.z).length() < 2.5
+
+func _hatch_rays(side: Vector3, tris: Array, flat: float) -> bool:
+	var foot := footprint()
 	for turn in [0.0, 0.35, -0.35, 0.7, -0.7]:
 		var dir := -side.rotated(Vector3.UP, turn)
 		var o := pos - dir * R * 2.5
@@ -526,14 +611,17 @@ func _hatch_on_skin(side: Vector3) -> void:
 					if d < best: best = d; hit = r; nrm = (tr[1] - tr[0]).cross(tr[2] - tr[0]).normalized()
 			if best < INF:
 				if nrm.dot(dir) > 0: nrm = -nrm
-				if absf(nrm.y) > 0.75: continue   # a near-flat patch of roof or belly: no door there
+				if absf(nrm.y) > flat: continue   # a near-flat patch of roof or belly: no door there
 				var ground := Core.height_at(hit.x, hit.z)
 				if hit.y - ground < 0.4 or hit.y - ground > 2.4: continue
+				# skin deep under a raised edge (a hull resting on a slope) can be out of the player's reach
+				var hn := Vector3(nrm.x, 0, nrm.z).normalized()
+				var st := _stand_for(hit, hn, foot)
+				if Vector2(st.x - hit.x, st.z - hit.z).length() > 3.0: continue
 				hatch_p = hit
-				hatch_n = Vector3(nrm.x, 0, nrm.z).normalized()
-				return
-	print("hatch: no reachable skin on the FOB side, rim fallback (", species, ")")
-	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + 1.2
+				hatch_n = hn
+				return true
+	return false
 
 func _wrecked(dt: float) -> void:
 	light_k = maxf(0.08, light_k - dt * 0.004)

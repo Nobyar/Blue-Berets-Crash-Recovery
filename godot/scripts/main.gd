@@ -55,6 +55,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
+	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
 	_build_menu()
 	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
 	if OS.has_feature("web"):
@@ -1445,3 +1446,88 @@ func _muzzle_test(a: Array) -> void:
 		await _step(10)
 	print("MUZZLE DONE")
 	get_tree().quit()
+
+## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a
+## player walks at the hatch from 20 m out along five headings, through the real Player._collide, and the test reports
+## how close each gets (the breaching charge needs 4.5 m). A wreck passes if any heading gets there: a straight walk
+## can stall in the crook of the nordic boomerang, where a player would step round. It also reports how much of the hull at body height
+## (0.2 to 2 m above the ground) the wreck's collision covers, so the fix doesn't let the player walk through the hull.
+func _reach_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	var seeds := int(a[1]) if a.size() > 1 else 6
+	var bad := 0
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	for sp in (a[2].split(",") if a.size() > 2 else ["grey", "insectoid", "reptilian", "nordic"]):
+		var ok := 0; var n := 0; var dsum := 0.0; var cov_in := 0; var cov_n := 0; var wrecks_ok := 0
+		for s in seeds:
+			seed(1000 + s)
+			var c = load("res://scripts/craft.gd").new()
+			world.add_child(c)
+			c.setup(sp)
+			# a fresh patch of ground for every wreck: each one digs a crater where it lands
+			var at: Vector3 = F + Vector3(150.0 * s, 0, 150.0 * ["grey", "insectoid", "reptilian", "nordic"].find(sp))
+			for tries in 40:   # clear of buildings, sandbags and rocks, which would block the walk on their own
+				var clear := absf(at.x) < Core.EDGE - 80 and absf(at.z) < Core.EDGE - 80
+				for col in world.colliders:
+					if Vector2(col.x - at.x, col.z - at.z).length() < 60.0: clear = false; break
+				if clear: break
+				at += Vector3(37, 0, -53)
+			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
+			c.position = c.pos; c.visible = true
+			c._settle()
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp}
+			if c.has_method("footprint"): G.wreck.foot = c.footprint()
+			var pl = load("res://scripts/player.gd").new()
+			var any := false
+			for k in 5:
+				var dir: Vector3 = c.hatch_n.rotated(Vector3.UP, deg_to_rad(-60.0 + 30.0 * k))
+				pl.pos = Vector3(c.hatch_p.x, 0, c.hatch_p.z) + dir * 20.0
+				var best := INF; var got := false
+				for st in 300:
+					var to := Vector3(c.hatch_p.x - pl.pos.x, 0, c.hatch_p.z - pl.pos.z)
+					if to.length() < 0.1: break
+					pl.pos += to.normalized() * minf(0.15, to.length())
+					pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+					pl._collide()
+					pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+					best = minf(best, pl.pos.distance_to(c.hatch_p))
+					if (c.near_hatch(pl.pos) if c.has_method("near_hatch") else pl.pos.distance_to(c.hatch_p) < 4.5): got = true
+				n += 1; dsum += best
+				if got: ok += 1; any = true
+				else:
+					var why := "hull"
+					for col in world.colliders:
+						if Vector2(col.x - pl.pos.x, col.z - pl.pos.z).length() < col.rad + 1.0: why = "collider"
+					print("  miss ", sp, " seed ", s, " heading ", k, " closest ", snappedf(best, 0.1), " stopped by ", why)
+					if OS.has_environment("BB_DBG"):
+						print("    at ", pl.pos, " hatch ", c.hatch_p, " n ", c.hatch_n, " stand ", c.hatch_stand_p, " ctr ", c.pos, " foot ", G.wreck.foot)
+			pl.free()
+			if any: wrecks_ok += 1
+			# hull at body height: is each such vertex inside the collision?
+			for mi in c.hull_meshes:
+				var m3 := mi as MeshInstance3D
+				var xf: Transform3D = Transform3D(c.basis, c.pos) * c.hull.transform * (c.global_transform.affine_inverse() * m3.global_transform)
+				var vs: PackedVector3Array = m3.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				for i in range(0, vs.size(), 7):
+					var v: Vector3 = xf * vs[i]
+					var h := v.y - Core.height_at(v.x, v.z)
+					if h < 0.2 or h > 2.0: continue
+					cov_n += 1
+					var q: Vector3 = G.wreck_push(Vector3(v.x, v.y, v.z), 0.0) if G.has_method("wreck_push") else _old_push(v, c)
+					if Vector2(q.x - v.x, q.z - v.z).length() > 0.001: cov_in += 1
+			c.queue_free()
+			await get_tree().process_frame
+		var pct := 100.0 * cov_in / maxf(1.0, cov_n)
+		print("REACH %-10s wrecks with a reachable hatch %d/%d  straight walks that got there %d/%d  mean closest %.1f m  low hull covered %.0f%%" % [sp, wrecks_ok, seeds, ok, n, dsum / n, pct])
+		if wrecks_ok < seeds: bad += 1
+	print("REACH DONE ", "PASS" if bad == 0 else "FAIL")
+	get_tree().quit(bad)
+
+func _old_push(v: Vector3, c) -> Vector3:
+	var d := Vector2(v.x - c.pos.x, v.z - c.pos.z)
+	var r: float = c.R * 0.8
+	if d.length() < r: return v + Vector3(1, 0, 0)
+	return v
