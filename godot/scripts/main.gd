@@ -580,11 +580,12 @@ func _menu_test(a: Array) -> void:
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
 
-## DEW-7 look: --dew <outdir> [map] [hour]. The craft arrives, the player holds the emitter on it; stills from the player's
+## DEW-7 look: --dew <outdir> [map] [hour] [species]. The craft arrives, the player holds the emitter on it; stills from the player's
 ## view as it snaps on and a moment later, and from the side. Prints DEW PASS if it locked and drained the craft.
 func _dew_test(a: Array) -> void:
 	var out: String = a[1] if a.size() > 1 else "/tmp/dew"
 	map_sel = a[2] if a.size() > 2 else "desert"
+	if a.size() > 4: sp_sel = a[4]
 	DirAccess.make_dir_recursive_absolute(out)
 	await _start_game()
 	playing = false
@@ -598,7 +599,14 @@ func _dew_test(a: Array) -> void:
 	P.select(4)
 	await _step(12)
 	var dis0: float = c.dis
+	c._skin_tm = null
+	var us := Time.get_ticks_usec()
+	var probe: Dictionary = c.skin_ray(c.pos + Vector3(0, -c.R * 3.0, 0), Vector3.UP)
+	print("dew: skin built + first ray %.1f ms, from below hits %s" % [(Time.get_ticks_usec() - us) / 1000.0, "the hull %.1f m under the centre" % (c.pos.y - probe.p.y) if not probe.is_empty() else "nothing"])
 	for k in 40:
+		# the stills wait a few rendered frames, and the craft's own _process would carry it (and its spinning hull)
+		# away from a strike drawn on the last tick: hold it still while they are taken
+		c.set_process(k not in [2, 25, 30])
 		P._lmb = true
 		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
 		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
@@ -619,7 +627,15 @@ func _dew_test(a: Array) -> void:
 			var hp: Vector3 = c.pos - to_c * c.R * 0.75
 			cc.look_at_from_position(hp - to_c * 40.0 + side * 55.0 + Vector3(0, 8, 0), hp, Vector3.UP)
 			await _save(out + "/dew_hit.png")
+			# and face-on to the burn on the skin, 30 m out along the hull's normal
+			var sp: Node3D = P.beam.hit_fx.spot
+			if sp.visible:
+				var nn: Vector3 = sp.global_basis.z.normalized()
+				var up0 := Vector3.UP if absf(nn.y) < 0.9 else Vector3.FORWARD
+				cc.look_at_from_position(sp.global_position + nn * 30.0 + up0.cross(nn).normalized() * 6.0, sp.global_position, up0)
+				await _save(out + "/dew_burn.png")
 			P.cam.current = true; cc.queue_free()
+	c.set_process(true)
 	var locked: bool = P.on_target
 	P._lmb = false
 	await _step(3)

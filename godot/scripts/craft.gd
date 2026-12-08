@@ -590,6 +590,52 @@ func prep_wreck() -> void:
 			for i in faces.size() - base: faces[base + i] = vs[ix[i]]
 		_wreck_prep.append([out, mats, faces])
 
+## Where a ray from outside first meets the flying craft's skin: {"p": point, "n": outward normal}, or {} on a miss.
+## The skin (glow shells left out) is gathered once into a TriangleMesh in the hull's own frame, which spins and
+## tilts with the craft, so the ray is carried into that frame. Used to put the DEW strike right on the hull.
+var _skin_tm: TriangleMesh
+var _skin_pts := PackedVector3Array()   # points spread over the skin (hull frame), for skin_hit's fallback
+
+## The DEW strike's spot: where the ray from `from` along `dir` meets the skin, or, when that misses (the lock cone
+## is wider than the hull, and a boomerang has nothing at its centre), on the skin point nearest that ray.
+func skin_hit(from: Vector3, dir: Vector3) -> Dictionary:
+	var r := skin_ray(from, dir)
+	if not r.is_empty(): return r
+	var hx := hull.global_transform
+	var best := Vector3.ZERO; var bd := -2.0
+	for q in _skin_pts:
+		var w := hx * q
+		var d := (w - from).normalized().dot(dir)
+		if d > bd: bd = d; best = w
+	return skin_ray(from, (best - from).normalized()) if bd > -2.0 else {}
+
+func skin_ray(from: Vector3, dir: Vector3) -> Dictionary:
+	if _skin_tm == null:
+		var faces := PackedVector3Array()
+		var inv := hull.global_transform.affine_inverse()
+		for mi in hull_meshes:
+			var m3 := mi as MeshInstance3D
+			if not is_instance_valid(m3) or m3.mesh == null: continue
+			var xf := inv * m3.global_transform
+			for si in m3.mesh.get_surface_count():
+				var mat := m3.get_surface_override_material(si)
+				if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD: continue
+				var arr := m3.mesh.surface_get_arrays(si)
+				var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
+				for i in ix.size() - ix.size() % 3: faces.append(xf * vs[ix[i]])
+		_skin_tm = TriangleMesh.new()
+		_skin_tm.create_from_faces(faces)
+		var step := maxi(1, faces.size() / 3 / 64)
+		for i in range(0, faces.size() / 3, step): _skin_pts.append((faces[i * 3] + faces[i * 3 + 1] + faces[i * 3 + 2]) / 3.0)
+	var hx := hull.global_transform
+	var li := hx.affine_inverse()
+	var r := _skin_tm.intersect_ray(li * from, (li.basis * dir).normalized())
+	if r.is_empty(): return {}
+	var n: Vector3 = (hx.basis * (r.normal as Vector3)).normalized()
+	if n.dot(dir) > 0: n = -n
+	return {"p": hx * (r.position as Vector3), "n": n}
+
 ## Put the hatch on the actual skin (findHatchSpot): walk in from outside on the FOB side at standing reach until
 ## the ray meets the hull; the hatch faces back along the ray. Rays go through a TriangleMesh (the engine's own
 ## tree of triangles) rather than testing every triangle in script, which took up to 250 ms on the grey saucer.

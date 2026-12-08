@@ -635,15 +635,24 @@ func _melee() -> void:
 
 ## Draws the beam once the camera and the gun are placed for this frame, so it leaves the barrel exactly (drawn from
 ## _dew it started where the muzzle was a frame earlier, and trailed off the gun while turning). When it bites it ends
-## on the near side of the hull, not at the craft's centre inside it.
+## on the craft's skin, not at its centre inside it.
 func _beam_draw() -> void:
 	if not beam_on or _beam_dt <= 0.0: return
 	var glow := Viewmodel.part(vms[4], "glow") as MeshInstance3D
 	var from := cam.global_position
 	var o: Vector3 = glow.global_position if glow else from - cam.global_basis.z
 	var e: Vector3 = from - cam.global_basis.z * 900.0
-	if _beam_hit: e = G.craft.global_position - (G.craft.global_position - o).normalized() * G.craft.R * 0.75
-	beam.show_beam(o, e, _beam_hit, _beam_dt, from)
+	var n := Vector3.ZERO
+	# a reptilian craft that has blinked out is still held by the lock for a moment: nothing there to strike
+	var on_hull: bool = _beam_hit and G.craft.visible
+	if on_hull:
+		# on the skin where the crosshair is, or the skin nearest it (the lock cone is wider than the hull); the old
+		# sphere guess, 0.75 R short of the centre, left the strike floating in the air beside a flat saucer
+		var c = G.craft
+		var sk: Dictionary = c.skin_hit(from, -cam.global_basis.z)
+		if sk.is_empty(): e = c.global_position - (c.global_position - o).normalized() * c.R * 0.75
+		else: e = sk.p; n = sk.n
+	beam.show_beam(o, e, on_hull, _beam_dt, from, n, G.craft.R if G.craft else 20.0)
 	_beam_dt = 0.0
 
 ## The beam off without going through _dew (dead, or in a vehicle), with its power-down if it was firing.
