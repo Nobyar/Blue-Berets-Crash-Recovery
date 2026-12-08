@@ -14,6 +14,12 @@ var debug_txt := ""
 var tacmap: Control
 var wprev_rect := Rect2()
 var wnext_rect := Rect2()
+## "Use mounted .50 cal" button: shown while the player stands at a 4x4's tailgate (Mission.can_gun), and a "get off"
+## one while on the gun. Clicked, tapped, or with the interact key/button named on it. MOUNT_MARK_R: inside this
+## many metres of a 4x4 whose gun is free, a marker over the tailgate shows where to stand.
+const MOUNT_BTN := Vector2(330, 64)
+const MOUNT_MARK_R := 16.0
+var mount_rect := Rect2()
 
 ## A click on the weapon arrows while the mouse is free (paused-out, or before the first click captures it).
 func _input(e: InputEvent) -> void:
@@ -21,6 +27,17 @@ func _input(e: InputEvent) -> void:
 		if e.device != InputEvent.DEVICE_ID_EMULATION and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			if wprev_rect.has_point(e.position): G.player.cycle(-1); get_viewport().set_input_as_handled()
 			elif wnext_rect.has_point(e.position): G.player.cycle(1); get_viewport().set_input_as_handled()
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and G.player and not (G.main and G.main.paused):
+		if e.device != InputEvent.DEVICE_ID_EMULATION and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and mount_rect.has_point(e.position):
+			press_mount(); get_viewport().set_input_as_handled()
+
+## The mount button was clicked or tapped: on or off the gun, as the interact key does.
+func press_mount() -> void:
+	var p = G.player
+	if p == null or G.mission == null: return
+	if p.gun: G.mission.gun_off()
+	else: G.mission.interact()
+	mount_rect = Rect2()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -75,6 +92,7 @@ func _txt(s: String, pos: Vector2, size: int, col: Color, align := HORIZONTAL_AL
 	draw_string(font, pos, s, align, w, size, col)
 
 func _draw() -> void:
+	mount_rect = Rect2()
 	var p = G.player
 	if p == null or G.phase == "menu": return
 	var vs := get_viewport_rect().size
@@ -213,8 +231,13 @@ func _draw() -> void:
 		var cc := Vector2(W / 2, H / 2)
 		for v in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
 			draw_line(cc + v * g, cc + v * (g + 7), Color(1, 1, 1, 0.8), 1.5)
+	# the .50 cal: a button at the tailgate (or to get off), a marker over the tailgate on the way there
+	var mt = _mount_truck(p)
+	if p.gun: _mount_button(p, W, H, false)
+	elif mt: _mount_button(p, W, H, true)
+	else: _mount_marker(p, W, H)
 	# prompt
-	var pr := _prompt(p)
+	var pr := _prompt(p) if mt == null else ""
 	if pr != "": _txt(pr, Vector2(W / 2 - 200, H / 2 + 60), 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 400)
 	if debug_txt != "": _txt(debug_txt, Vector2(24, 140), 13, Color(1, 1, 0.6))
 	var ctl := G.controls
@@ -292,9 +315,92 @@ func _gun_hud(p, W: float, H: float, rx: float) -> void:
 	var r = p.gun.run
 	var st: String = r.label() if r else ""
 	var ctl = G.controls
-	var how := "Tap F to get off" if ctl and ctl.touch else "[F] get off the gun   ·   hold fire to shoot"
+	var how := "hold FIRE to shoot" if ctl and ctl.touch else "hold fire to shoot"
 	_txt(st, Vector2(W / 2 - 250, H / 2 + 60), 15, NEON, HORIZONTAL_ALIGNMENT_CENTER, 500)
 	_txt(how, Vector2(W / 2 - 250, H / 2 + 82), 13, Color(0.9, 0.9, 0.9, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 500)
+
+## The 4x4 whose .50 the player can climb onto from where they stand, or null.
+func _mount_truck(p):
+	var m = G.mission
+	if m == null or p.gun or p.veh or (G.world and G.world.bunker and G.world.bunker.can_open(p.pos)): return null
+	for v in m.trucks:
+		if m.can_gun(v): return v
+	return null
+
+## Name of the key / pad button for interact, for the chip on the button.
+func _use_key() -> String:
+	var ctl = G.controls
+	if ctl and ctl.touch: return ""
+	if ctl and ctl.pad_on: return "Y"
+	var k: int = ctl.bound(KEY_F) if ctl else KEY_F
+	return OS.get_keycode_string(k)
+
+func _mount_button(p, W: float, H: float, mount: bool) -> void:
+	var ctl = G.controls
+	var touch: bool = ctl != null and ctl.touch
+	var sz := MOUNT_BTN
+	var c := Vector2(W / 2, H / 2 + (130.0 if mount else 120.0))
+	if not mount: sz = Vector2(250, 46)
+	var r := Rect2(c - sz / 2, sz)
+	mount_rect = r.grow(6)
+	var pulse := 0.5 + 0.5 * sin(G.t * 4.0) if mount else 0.0
+	var amber := Color(1.0, 0.75, 0.25)
+	draw_rect(r, Color(0.02, 0.035, 0.04, 0.78))
+	draw_rect(r, amber.lerp(Color.WHITE, pulse * 0.35) if mount else Color(0.91, 0.89, 0.81, 0.6), false, 2.0 if mount else 1.5)
+	if mount:
+		draw_rect(r.grow(3 + pulse * 3), Color(amber.r, amber.g, amber.b, 0.25 * (1.0 - pulse)), false, 2.0)
+	var x := r.position.x + 14
+	var key := _use_key()
+	if key != "":
+		var kw := maxf(28.0, font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 14)
+		var kr := Rect2(x, c.y - 14, kw, 28)
+		draw_rect(kr, Color(0.91, 0.89, 0.81, 0.92))
+		draw_string(font, Vector2(kr.position.x + (kw - font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x) / 2, c.y + 6), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.05, 0.06, 0.07))
+		x += kw + 12
+	if mount:
+		_m2_icon(Vector2(x + 34, c.y + 2), 1.0, amber)
+		x += 78
+		_txt("USE MOUNTED .50 CAL", Vector2(x, c.y - 2), 17, Color.WHITE)
+		_txt("tap to man the gun" if touch else "man the gun", Vector2(x, c.y + 17), 12, Color(0.85, 0.85, 0.8, 0.8))
+	else:
+		_txt("GET OFF THE .50", Vector2(x, c.y + 6), 15, Color.WHITE)
+
+## A small M2 on its tripod pintle: barrel, jacket, receiver, spade grips, ammo can. Drawn, not typed (the web font
+## has no such glyphs).
+func _m2_icon(o: Vector2, k: float, col: Color) -> void:
+	var line := func(a: Vector2, b: Vector2, w: float): draw_line(o + a * k, o + b * k, col, w * k)
+	line.call(Vector2(-30, -6), Vector2(4, -6), 2.5)                      # barrel
+	draw_rect(Rect2(o + Vector2(-14, -9) * k, Vector2(16, 6) * k), col)   # perforated jacket
+	draw_rect(Rect2(o + Vector2(2, -11) * k, Vector2(20, 11) * k), col)   # receiver
+	line.call(Vector2(22, -9), Vector2(28, -12), 2.0)                     # spade grips
+	line.call(Vector2(22, -3), Vector2(28, 0), 2.0)
+	draw_rect(Rect2(o + Vector2(6, 1) * k, Vector2(10, 7) * k), col.darkened(0.25))   # ammo can
+	line.call(Vector2(10, 0), Vector2(10, 12), 2.5)                       # pintle
+	line.call(Vector2(2, 12), Vector2(18, 12), 2.0)
+
+## On the way to a 4x4 with a free .50: a marker over its tailgate, so it's plain where to stand.
+func _mount_marker(p, W: float, H: float) -> void:
+	var m = G.mission
+	if m == null or p.gun or p.veh or not G.wreck.has("pos") or p.dead: return
+	var cam: Camera3D = p.cam
+	var best = null
+	var bd := MOUNT_MARK_R
+	var sp := Vector2.ZERO
+	for v in m.trucks:   # the nearest one in view
+		if v.gun50 == null or v.ai or v.run != null: continue
+		var d: float = p.pos.distance_to(v.rear_step())
+		var wp: Vector3 = v.rear_step() + Vector3(0, 3.0, 0)
+		if d >= bd or cam.is_position_behind(wp): continue
+		var s2 := cam.unproject_position(wp)
+		if not Rect2(Vector2.ZERO, Vector2(W, H)).has_point(s2): continue
+		bd = d; best = v; sp = s2
+	if best == null: return
+	var a := clampf((MOUNT_MARK_R - bd) / 4.0, 0.0, 1.0) * 0.9
+	var amber := Color(1.0, 0.75, 0.25, a)
+	var bob := sin(G.t * 3.0) * 3.0
+	_m2_icon(sp + Vector2(0, -30 + bob), 1.0, amber)
+	draw_colored_polygon(PackedVector2Array([sp + Vector2(-10, -8 + bob), sp + Vector2(10, -8 + bob), sp + Vector2(0, 4 + bob)]), amber)
+	_txt(".50 CAL  %d m" % roundi(bd), sp + Vector2(-70, -50 + bob), 14, Color(1, 0.85, 0.5, a), HORIZONTAL_ALIGNMENT_CENTER, 140)
 
 func _prompt(p) -> String:
 	var m = G.mission
