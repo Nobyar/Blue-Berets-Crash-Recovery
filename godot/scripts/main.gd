@@ -165,6 +165,7 @@ func _start_game() -> void:
 	# fill the plants round the player now, under the loading cover; the first fill otherwise ran whole on the first
 	# frame of play (14 ms here, several times that on a phone)
 	world.update_grass(G.player.pos, 99)
+	await _warm_shaders()
 	if not G.controls.touch: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # ---------------------------------------------------------------- menu
@@ -1519,6 +1520,39 @@ func _oneoff_test(a: Array) -> void:
 		await get_tree().process_frame
 	print("ONEOFF DONE")
 	get_tree().quit()
+
+## The renderer builds a material's shaders the first time it draws it. In a browser that stalls the frame (the first
+## explosion, the first shot, the first spark), and on a phone the stall is long enough to feel. Under the loading
+## cover, show one of each effect in front of the camera for two frames, then clear them all away.
+func _warm_shaders() -> void:
+	var P = G.player; var M = G.mission
+	if P == null or M == null or P.cam == null: return
+	var cam: Camera3D = P.cam
+	var fw := -cam.global_basis.z
+	var o := cam.global_position
+	var nodes: Array = []
+	var n_fx: int = M.fx.size()
+	nodes.append(CrashImpact.spawn(world, o + fw * 40.0, fw, 21.0, 1.0, G.species))
+	var bc := BreachCharge.new(); world.add_child(bc); bc.mount(o + fw * 3.0, -fw); bc.tick(2.6); nodes.append(bc)
+	M.tracer(o + fw * 2.0 + Vector3(0.3, -0.2, 0), o + fw * 30.0, Color(1, 0.6, 0.2))
+	M.spark_burst(o + fw * 8.0, Color(0.6, 0.9, 1.0), 20)
+	M.impact_fx(o + fw * 6.0, -fw)
+	var fl := OmniLight3D.new(); fl.light_color = Color(1.0, 0.18, 0.08); fl.omni_range = 28; fl.light_energy = 3.0
+	world.add_child(fl); fl.global_position = o + fw * 6.0; nodes.append(fl)
+	var al := Char.new(); world.add_child(al)
+	al.setup(G.species, o + fw * 7.0 - Vector3(0, 1.6, 0), {"beh": "ghost", "hostile": false}); nodes.append(al)
+	P.muzzle_flash.fire(1.0)
+	var bv: bool = P.beam.visible
+	P.beam.visible = true
+	P.beam.global_position = o + fw * 20.0
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	P.beam.visible = bv
+	P.muzzle_flash.tick(10.0)
+	for n in nodes: if is_instance_valid(n): n.queue_free()
+	for e in M.fx.slice(n_fx):
+		for k in e: if e[k] is Node and is_instance_valid(e[k]): e[k].queue_free()
+	M.fx.resize(n_fx)
 
 func _exit_tree() -> void:
 	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks
