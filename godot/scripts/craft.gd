@@ -511,7 +511,21 @@ func footprint() -> Array:
 
 ## crumpleWreck: the whole hull (skin and fittings together, so nothing floats off a dent) pushed in and squashed by
 ## low-frequency noise in model space, as the JS does it. Meshes are rebuilt per surface; materials stay as they are.
+## The dented meshes are made ahead by prep_wreck (the mission calls it while loading) and only swapped in here: done
+## at impact, the rebuild froze the game for 50-140 ms on the crash frame, more on a phone.
 func _crumple() -> void:
+	prep_wreck()
+	for k in hull_meshes.size():
+		var m3 := hull_meshes[k] as MeshInstance3D
+		var pr: Array = _wreck_prep[k]
+		m3.mesh = pr[0]
+		for si in pr[1].size(): m3.set_surface_override_material(si, pr[1][si])
+
+var _wreck_prep: Array = []   # per hull mesh: [dented ArrayMesh, surface materials, its solid faces in mesh space]
+
+## Build the dented hull and the faces the hatch search casts at, ahead of the crash. Safe to call more than once.
+func prep_wreck() -> void:
+	if not _wreck_prep.is_empty(): return
 	var mdl: Node3D = hull.get_child(0)
 	for mi in hull_meshes:
 		var m3 := mi as MeshInstance3D
@@ -520,6 +534,7 @@ func _crumple() -> void:
 		var src := m3.mesh
 		var out := ArrayMesh.new()
 		var mats: Array = []
+		var faces := PackedVector3Array()
 		for si in src.get_surface_count():
 			var mat := m3.get_surface_override_material(si)
 			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
@@ -539,27 +554,29 @@ func _crumple() -> void:
 			if arr[Mesh.ARRAY_TEX_UV] != null: st.generate_tangents()
 			st.commit(out)
 			mats.append(mat)
-		m3.mesh = out
-		for si in mats.size(): m3.set_surface_override_material(si, mats[si])
+			# the glow shells are left out: the hatch goes on the skin
+			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
+			var base := faces.size()
+			faces.resize(base + ix.size() - ix.size() % 3)
+			for i in faces.size() - base: faces[base + i] = vs[ix[i]]
+		_wreck_prep.append([out, mats, faces])
 
 ## Put the hatch on the actual skin (findHatchSpot): walk in from outside on the FOB side at standing reach until
-## the ray meets the hull; the hatch faces back along the ray. Keeps the rim guess if the hull is out of reach there.
+## the ray meets the hull; the hatch faces back along the ray. Rays go through a TriangleMesh (the engine's own
+## tree of triangles) rather than testing every triangle in script, which took up to 250 ms on the grey saucer.
 func _hatch_on_skin(side: Vector3) -> void:
-	var tris: Array = []
-	for mi in hull_meshes:
-		var m3 := mi as MeshInstance3D
+	prep_wreck()
+	var faces := PackedVector3Array()
+	for k in hull_meshes.size():
+		var m3 := hull_meshes[k] as MeshInstance3D
 		var xf := Transform3D(basis, pos) * hull.transform * (global_transform.affine_inverse() * m3.global_transform)
-		for si in m3.mesh.get_surface_count():
-			var mat := m3.get_surface_override_material(si)
-			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD: continue   # glow shells
-			var arr := m3.mesh.surface_get_arrays(si)
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(vs.size()))
-			for i in range(0, ix.size() - 2, 3): tris.append([xf * vs[ix[i]], xf * vs[ix[i + 1]], xf * vs[ix[i + 2]]])
+		faces.append_array(xf * (_wreck_prep[k][2] as PackedVector3Array))
+	var tm := TriangleMesh.new()
+	tm.create_from_faces(faces)
 	# first pass wants an upright patch of side; the second takes the curve of a belly too (a long hull lying on the
 	# ground shows mostly underside at standing height)
 	for flat in [0.75, 0.92]:
-		if _hatch_rays(side, tris, flat): return
+		if _hatch_rays(side, tm, flat): return
 	print("hatch: no reachable skin on the FOB side, footprint edge fallback (", species, ")")
 	var e := _foot_edge(side)
 	hatch_p = pos + side * maxf(1.0, e - 0.4)
@@ -595,21 +612,17 @@ func _stand_for(hp: Vector3, hn: Vector3, foot: Array) -> Vector3:
 func near_hatch(p: Vector3) -> bool:
 	return p.distance_to(hatch_p) < 4.5 or Vector2(p.x - hatch_stand_p.x, p.z - hatch_stand_p.z).length() < 2.5
 
-func _hatch_rays(side: Vector3, tris: Array, flat: float) -> bool:
+func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float) -> bool:
 	var foot := footprint()
 	for turn in [0.0, 0.35, -0.35, 0.7, -0.7]:
 		var dir := -side.rotated(Vector3.UP, turn)
 		var o := pos - dir * R * 2.5
 		for hh in [1.3, 1.7, 1.0, 2.2, 0.7]:
 			var from := Vector3(o.x, Core.height_at(pos.x - dir.x * R, pos.z - dir.z * R) + hh, o.z)
-			var best := INF; var hit := Vector3.ZERO; var nrm := Vector3.ZERO
-			for tr in tris:
-				if (tr[0].y > from.y and tr[1].y > from.y and tr[2].y > from.y) or (tr[0].y < from.y and tr[1].y < from.y and tr[2].y < from.y): continue
-				var r = Geometry3D.ray_intersects_triangle(from, dir, tr[0], tr[1], tr[2])
-				if r != null:
-					var d: float = (r - from).length()
-					if d < best: best = d; hit = r; nrm = (tr[1] - tr[0]).cross(tr[2] - tr[0]).normalized()
-			if best < INF:
+			var r := tm.intersect_ray(from, dir)
+			if not r.is_empty():
+				var hit: Vector3 = r.position
+				var nrm: Vector3 = (r.normal as Vector3).normalized()
 				if nrm.dot(dir) > 0: nrm = -nrm
 				if absf(nrm.y) > flat: continue   # a near-flat patch of roof or belly: no door there
 				var ground := Core.height_at(hit.x, hit.z)
