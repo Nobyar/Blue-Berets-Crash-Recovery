@@ -88,6 +88,8 @@ var muzzle_light: OmniLight3D
 var muzzle_flash: MuzzleFlash
 var beam: DewBeam
 var _beam_was := false   # for the DEW's fire / power-down sounds
+var _beam_hit := false   # this frame's beam, worked out in _dew and drawn by _beam_draw after the camera moves
+var _beam_dt := 0.0
 var _mouse := Vector2.ZERO
 var _lmb := false
 var _lmb_pressed := false
@@ -128,6 +130,7 @@ func _ready() -> void:
 	cam.add_child(muzzle_flash)
 	beam = DewBeam.new()
 	G.root3d.add_child(beam)
+	beam.set_gun(vms[4])
 	select(0)
 
 func spawn_at(p: Vector3, y: float) -> void:
@@ -241,6 +244,7 @@ func tick(dt: float) -> void:
 	if hit(KEY_F) and G.mission: G.mission.interact()
 	G.pmark("p_interact")
 	_place_cam(dt, 0.0)
+	_beam_draw()
 	_pressed.clear()
 	_lmb_pressed = false
 	if G.controls: G.controls.consume()
@@ -524,6 +528,19 @@ func _melee() -> void:
 			G.mission.damage_char(a, 55.0, dir, "player")
 			return
 
+## Draws the beam once the camera and the gun are placed for this frame, so it leaves the barrel exactly (drawn from
+## _dew it started where the muzzle was a frame earlier, and trailed off the gun while turning). When it bites it ends
+## on the near side of the hull, not at the craft's centre inside it.
+func _beam_draw() -> void:
+	if not beam_on or _beam_dt <= 0.0: return
+	var glow := Viewmodel.part(vms[4], "glow") as MeshInstance3D
+	var from := cam.global_position
+	var o: Vector3 = glow.global_position if glow else from - cam.global_basis.z
+	var e: Vector3 = from - cam.global_basis.z * 900.0
+	if _beam_hit: e = G.craft.global_position - (G.craft.global_position - o).normalized() * G.craft.R * 0.75
+	beam.show_beam(o, e, _beam_hit, _beam_dt, from)
+	_beam_dt = 0.0
+
 ## The beam off without going through _dew (dead, or in a vehicle), with its power-down if it was firing.
 func _beam_stop() -> void:
 	if _beam_was and G.amb: G.amb.play("dew_off", 0.6)
@@ -535,13 +552,12 @@ func _dew(dt: float) -> void:
 	on_target = false
 	var c = G.craft
 	var fl: bool = c != null and c.state == "flying" and c.summon <= 0
-	var glow := Viewmodel.part(vms[4], "glow") as MeshInstance3D
+	beam.tick_gun(dt, beam_on)
 	if beam_on != _beam_was and G.amb:
 		G.amb.play("dew_on" if beam_on else "dew_off", 0.9 if beam_on else 0.6)
 	_beam_was = beam_on
 	if not beam_on:
 		beam.hide_beam()
-		if glow: glow.material_override.emission_energy_multiplier = 2.0
 		return
 	var from := cam.global_position
 	var dir := -cam.global_basis.z
@@ -561,12 +577,8 @@ func _dew(dt: float) -> void:
 		dew_grace -= dt; hit_ = true
 	on_target = hit_
 	if hit_: c.beam(dt * (3.0 if G.god else 1.0))
-	var o: Vector3 = glow.global_position if glow else from + dir
-	# ends on the near side of the hull when it bites, not at the craft's centre inside it
-	var e: Vector3 = (c.global_position - (c.global_position - o).normalized() * c.R * 0.75) if hit_ else from + dir * 900.0
-	beam.show_beam(o, e, hit_, dt, from)
+	_beam_hit = hit_; _beam_dt = dt
 	shake = maxf(shake, 0.25)
-	if glow: glow.material_override.emission_energy_multiplier = randf_range(3, 8)
 
 # ---------------------------------------------------------------- grenades
 func _throw(type: String) -> void:

@@ -576,7 +576,7 @@ func _menu_test(a: Array) -> void:
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
 
-## DEW-7 look: --dew <outdir> [map]. The craft arrives, the player holds the emitter on it; stills from the player's
+## DEW-7 look: --dew <outdir> [map] [hour]. The craft arrives, the player holds the emitter on it; stills from the player's
 ## view as it snaps on and a moment later, and from the side. Prints DEW PASS if it locked and drained the craft.
 func _dew_test(a: Array) -> void:
 	var out: String = a[1] if a.size() > 1 else "/tmp/dew"
@@ -585,7 +585,7 @@ func _dew_test(a: Array) -> void:
 	await _start_game()
 	playing = false
 	G.god = true
-	world.tod = 19.2; world.update_time(0.0)
+	world.tod = float(a[3]) if a.size() > 3 else 19.2; world.update_time(0.0)
 	var P = G.player; var c = G.craft
 	P.spawn_at(G.mission.fob.dish_spot + G.mission.fob.fwd * 8.0, 0.0)
 	await _step(30)
@@ -600,7 +600,9 @@ func _dew_test(a: Array) -> void:
 		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
 		await _step(1)
 		if k == 2: await _save(out + "/dew_snap.png")
-		if k == 25: await _save(out + "/dew_hold.png")
+		if k == 25:
+			print("dew hold: beam_on %s core %s lock %s swap %.2f" % [P.beam_on, P.beam.core.visible, P.on_target, P.swap_t])
+			await _save(out + "/dew_hold.png")
 		if k == 30:
 			var cc := Camera3D.new(); cc.far = 4000; cc.fov = 50; add_child(cc)
 			var mid: Vector3 = (P.cam.global_position + c.pos) * 0.5
@@ -608,6 +610,11 @@ func _dew_test(a: Array) -> void:
 			cc.look_at_from_position(P.cam.global_position + side * 30.0 + Vector3(0, 6, 0) - (c.pos - P.pos).normalized() * 10.0, mid, Vector3.UP)
 			cc.current = true
 			await _save(out + "/dew_side.png")
+			# and close in on the hull where it bites, from 70 m off to the side
+			var to_c: Vector3 = (c.pos - P.cam.global_position).normalized()
+			var hp: Vector3 = c.pos - to_c * c.R * 0.75
+			cc.look_at_from_position(hp - to_c * 40.0 + side * 55.0 + Vector3(0, 8, 0), hp, Vector3.UP)
+			await _save(out + "/dew_hit.png")
 			P.cam.current = true; cc.queue_free()
 	var locked: bool = P.on_target
 	P._lmb = false
