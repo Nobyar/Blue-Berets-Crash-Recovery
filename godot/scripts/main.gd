@@ -27,6 +27,17 @@ func _ready() -> void:
 			if f.ends_with(".gd"):
 				var sc = load("res://scripts/" + f)
 				if sc == null or not sc.can_instantiate(): bad += 1; print("BAD ", f)
+		# every character the UI can draw must be in the game's own font: the web build has no system fonts to fall
+		# back on, so a missing glyph shows as an empty box on phones (desktop runs hide it)
+		var font: Font = ThemeDB.fallback_font
+		for dir in ["res://scripts", "res://data"]:
+			for f in DirAccess.get_files_at(dir):
+				if not (f.ends_with(".gd") or f.ends_with(".json")): continue
+				for line in FileAccess.get_file_as_string(dir + "/" + f).split("\n"):
+					var code := line.split("#")[0] if f.ends_with(".gd") else line
+					for i in code.length():
+						var u := code.unicode_at(i)
+						if u > 127 and not font.has_char(u): bad += 1; print("BAD glyph U+%04X in %s: %s" % [u, f, line.strip_edges().left(80)])
 		print("check done, bad=", bad)
 		get_tree().quit(bad)
 		return
@@ -301,7 +312,7 @@ func _build_menu() -> void:
 	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
 	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
 	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
-	_btn(c4, "▶ PLAY BRIEFING", _brief_open)
+	_btn(c4, "PLAY BRIEFING ›", _brief_open)
 	rec_btn = _btn(c4, "", _record_open)
 	_btn(c4, "README · CONTROLS", _help_open)
 	_mark_sel()

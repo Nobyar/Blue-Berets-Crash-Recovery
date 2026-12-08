@@ -159,15 +159,17 @@ func _draw() -> void:
 		var L := minf(H, W / 1.1)
 		rx = 0.272 * L + 34.0 * L / 720.0 + 14.0
 	var wd: Dictionary = p.wdef()
-	# weapon selector (PR 10): ◀ name ▶ and the slot row; the arrows take a click or a tap
+	# weapon selector (PR 10): < name > and the slot row; the arrows take a click or a tap
 	var nw := font.get_string_size(wd.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	wnext_rect = Rect2(W - rx - 26, H - 80, 26, 22)
 	wprev_rect = Rect2(W - rx - 26 - 10 - nw - 10 - 26, H - 80, 26, 22)
 	if p.veh == null:
 		for rr in [wprev_rect, wnext_rect]:
 			draw_rect(rr, Color(0.016, 0.03, 0.04, 0.5)); draw_rect(rr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
-		_txt("◀", wprev_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
-		_txt("▶", wnext_rect.position + Vector2(0, 2), 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 26)
+		# drawn, not typed: the web build's font has no arrow glyphs (they showed as empty boxes on phones)
+		for k in [-1.0, 1.0]:
+			var cc: Vector2 = (wprev_rect if k < 0 else wnext_rect).get_center()
+			draw_colored_polygon(PackedVector2Array([cc + Vector2(5 * k, 0), cc + Vector2(-4 * k, -6), cc + Vector2(-4 * k, 6)]), Color.WHITE)
 	_txt(wd.name, Vector2(W - rx - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
 	for i in p.WEAPONS.size():
 		var sr := Rect2(W - rx - (p.WEAPONS.size() - i) * 20, H - 124, 17, 15)
@@ -265,9 +267,9 @@ func _rad_panel(p, W: float, H: float) -> void:
 	var txt := ""
 	if not r.tgt: txt = "NO SOURCE IN RANGE — HEAD FOR THE WRECK" if r.n > 0 else "ALL KEY SOURCES TAGGED"
 	elif td < 3.2: txt = "SOURCE AT YOUR FEET — TAG IT"
-	elif absf(r.dir) < 0.14 + 0.04 * td / 100.0: txt = "▲ SOURCE AHEAD · " + band
-	elif r.dir > 0: txt = "◀ STRONGER LEFT · " + band
-	else: txt = "STRONGER RIGHT ▶ · " + band
+	elif absf(r.dir) < 0.14 + 0.04 * td / 100.0: txt = "» SOURCE AHEAD « · " + band
+	elif r.dir > 0: txt = "‹‹ STRONGER LEFT · " + band
+	else: txt = "STRONGER RIGHT ›› · " + band
 	_txt(txt, Vector2(bx + 8, by + 208), 12, Color(0.91, 0.89, 0.81), HORIZONTAL_ALIGNMENT_CENTER, 234)
 
 func _prompt(p) -> String:
