@@ -65,6 +65,7 @@ func _process(dt: float) -> void:
 		var scope: float = p.ads if p.wdef().id == "dmr" or p.wdef().id == "designator" else 0.0
 		ov_mat.set_shader_parameter("white", p.whiteout * (0.25 if G.settings.get("flashSafe", false) else 1.0))
 		ov_mat.set_shader_parameter("ring", p.ear)
+		ov_mat.set_shader_parameter("beat", p.beat * p.ear)
 		ov_mat.set_shader_parameter("scope", scope)
 		ov_mat.set_shader_parameter("dread", G.mission.horror.distort() if G.mission and G.mission.horror else 0.0)
 	queue_redraw()
