@@ -14,6 +14,12 @@ var debug_txt := ""
 var tacmap: Control
 var wprev_rect := Rect2()
 var wnext_rect := Rect2()
+## Marksman scope: the overlay fades the tube in over this stretch of the aim (0 hip .. 1 fully aimed), and the
+## laser range readout under the lens reaches out to SCOPE_RANGE metres.
+const SCOPE_UP := [0.55, 0.92]
+const SCOPE_RANGE := 1200.0
+var range_t := 0.0
+var range_m := -1.0
 
 ## A click on the weapon arrows while the mouse is free (paused-out, or before the first click captures it).
 func _input(e: InputEvent) -> void:
@@ -23,16 +29,20 @@ func _input(e: InputEvent) -> void:
 			elif wnext_rect.has_point(e.position): G.player.cycle(1); get_viewport().set_input_as_handled()
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# anchors AND offsets: set_anchors_preset alone, called once the node is in the tree, keeps the old (empty) rect,
+	# which left the HUD 0x0 and the full-screen overlay (scope, night vision, damage, shellshock, flashbang) unseen
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	font = ThemeDB.fallback_font
 	G.hud = self
 	overlay = ColorRect.new()
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ov_mat = ShaderMaterial.new()
 	ov_mat.shader = load("res://shaders/overlay.gdshader")
 	overlay.material = ov_mat
+	overlay.show_behind_parent = true   # under the HUD's own text and gauges, over the 3D view
+	overlay.visible = false
 	add_child(overlay)
 	move_child(overlay, 0)
 	panel = PanelContainer.new()
@@ -59,15 +69,38 @@ func _process(dt: float) -> void:
 	radio_t += dt
 	var p = G.player
 	if p:
-		ov_mat.set_shader_parameter("hurt", p.hurt_flash + (1.0 - p.hp / 100.0) * 0.5)
+		var hurt: float = p.hurt_flash + (1.0 - p.hp / 100.0) * 0.5
+		var white: float = p.whiteout * (0.25 if G.settings.get("flashSafe", false) else 1.0)
+		var dread: float = G.mission.horror.distort() if G.mission and G.mission.horror else 0.0
+		ov_mat.set_shader_parameter("hurt", hurt)
 		ov_mat.set_shader_parameter("nv", 1.0 if p.nv else 0.0)
 		ov_mat.set_shader_parameter("time_s", G.t)
-		var scope: float = p.ads if p.wdef().id == "dmr" or p.wdef().id == "designator" else 0.0
-		ov_mat.set_shader_parameter("white", p.whiteout * (0.25 if G.settings.get("flashSafe", false) else 1.0))
+		var sid: String = p.wdef().id
+		var scoped: bool = (sid == "dmr" or sid == "designator") and p.veh == null and p.gun == null and not p.dead
+		var scope: float = Core.sstep(SCOPE_UP[0], SCOPE_UP[1], p.ads) if scoped else 0.0
+		ov_mat.set_shader_parameter("white", white)
 		ov_mat.set_shader_parameter("ring", p.ear)
 		ov_mat.set_shader_parameter("beat", p.beat * p.ear)
+		ov_mat.set_shader_parameter("dread", dread)
+		# the overlay copies the whole screen, so it only runs while something is on it
+		overlay.visible = scope > 0.01 or p.nv or hurt > 0.01 or white > 0.01 or p.ear > 0.01 or dread > 0.01
 		ov_mat.set_shader_parameter("scope", scope)
-		ov_mat.set_shader_parameter("dread", G.mission.horror.distort() if G.mission and G.mission.horror else 0.0)
+		ov_mat.set_shader_parameter("scope_kind", 1 if sid == "dmr" else 0)
+		ov_mat.set_shader_parameter("scope_off", p.scope_eye())
+		ov_mat.set_shader_parameter("scope_lit", 1.0 if G.world and G.world.is_night() else 0.0)
+		if scope > 0.9 and sid == "dmr":
+			range_t -= dt
+			if range_t <= 0:
+				range_t = 0.15
+				var cam: Camera3D = p.cam
+				var hit: Dictionary = p.shoot_ray(cam.global_position, -cam.global_basis.z, SCOPE_RANGE)
+				var d: float = hit.point.distance_to(cam.global_position)
+				for tm in G.team:   # the laser ranges friendlies too (the rifle's own ray skips them)
+					var th: Array = tm.ray_hit(cam.global_position, -cam.global_basis.z, d)
+					if th.size() > 0: d = minf(d, th[0])
+				range_m = d if d < SCOPE_RANGE - 1.0 else -1.0
+		else: range_t = 0.0
+	else: overlay.visible = false
 	queue_redraw()
 
 func _txt(s: String, pos: Vector2, size: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
@@ -207,6 +240,12 @@ func _draw() -> void:
 			draw_rect(Rect2(W / 2 - 100, dy + 6, 200 * p.des / 3.0, 5), NEON)
 	# RAD-7
 	if p.radm.on: _rad_panel(p, W, H)
+	# marksman scope readout: magnification and laser range under the lens
+	if wd.id == "dmr" and p.veh == null and p.gun == null and p.ads > SCOPE_UP[1]:
+		var lr := H * 0.44
+		var mag := tan(deg_to_rad(float(G.settings.get("fov", p.BASE_FOV)) / 2.0)) / tan(deg_to_rad(wd.ads_fov / 2.0))
+		var rt := "RNG ----" if range_m < 0 else "RNG %d m" % roundi(range_m)
+		_txt("%.1fx   %s" % [mag, rt], Vector2(W / 2 - 150, H / 2 + lr + 26), 14, Color(0.85, 0.9, 0.85, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 300)
 	# crosshair
 	if p.veh == null and p.gun == null and not (p.ads > 0.6 and wd.id in ["carbine", "dmr"]):
 		var g: float = 6.0 + (1.0 - p.ads) * 6.0 + Vector2(p.vel.x, p.vel.z).length() * 1.2
