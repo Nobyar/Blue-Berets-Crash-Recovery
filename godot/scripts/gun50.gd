@@ -112,6 +112,54 @@ func tick(dt: float) -> void:
 	light.light_energy = maxf(0.0, light.light_energy - dt * 90.0)
 	flash.tick(dt)
 
+## A teammate on the gun while the player drives: picks the nearest hostile occupant in sight within AI_RANGE,
+## slews onto it at AI_SLEW and fires bursts of 6-10 once the barrel is on it. Never before the crash (the craft must
+## be down) and never at anything that is not hostile; with nothing to shoot the gun swings back over the bonnet.
+const AI_RANGE := 260.0
+const AI_SLEW := 1.3          # rad/s
+const AI_ON := 0.035          # rad: on target, fire
+var ai_tgt: Char
+var burst := 0
+var burst_n := 8
+var pause := 0.0
+var think := 0.0
+
+static func fair_game(a: Char) -> bool:
+	return a != null and is_instance_valid(a) and not a.dead and a.hostile and not a.hidden and not a.inside and not a.captured
+
+func crew_tick(c: Char, dt: float) -> void:
+	# the gunner stands in the bed behind the gun, head and shoulders over the roll cage, turning with it
+	var bd := barrel_dir()
+	c.pos = ring.global_transform * Vector3(EYE.x + 0.13, EYE.y - 1.62, EYE.z)
+	c.yaw = Core.yaw_to(bd.x, bd.z)
+	c.pose = "stand"; c.speed_now = 0.0; c.aim = 1.0
+	c.animate(dt)
+	think -= dt
+	if think <= 0.0:
+		think = 0.4
+		ai_tgt = _pick()
+	if not (fair_game(ai_tgt) and ai_tgt.pos.distance_to(v.pos) < AI_RANGE): ai_tgt = null
+	var want: Vector3 = Core.fwd_of(v.yaw)
+	if ai_tgt: want = (ai_tgt.center() - tip.global_position).normalized()
+	aim_world(want, dt, AI_SLEW)
+	pause -= dt
+	if ai_tgt and G.hostile_enabled() and pause <= 0.0 and barrel_dir().angle_to(want) < AI_ON:
+		if trigger(tip.global_position, barrel_dir(), false):
+			burst += 1
+			if burst >= burst_n:
+				burst = 0; burst_n = randi_range(6, 10); pause = randf_range(0.7, 1.4)
+
+func _pick() -> Char:
+	if not G.hostile_enabled(): return null
+	var best: Char = null
+	var bd := AI_RANGE
+	var from: Vector3 = tip.global_position
+	for a in G.aliens:
+		if not fair_game(a): continue
+		var d: float = a.pos.distance_to(v.pos)
+		if d < bd and Core.terrain_los(from, a.center()): bd = d; best = a
+	return best
+
 ## Pull the trigger this frame. from/dir: the line of fire (the player's view, or the barrel). Returns true on a shot.
 func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
 	if cd > 0 or hot: return false
@@ -138,7 +186,8 @@ func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
 		var ch: Char = res.char
 		var dmg: float = DMG * (2.0 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
 		if by_player: G.stats.hits = G.stats.get("hits", 0) + 1
-		M.damage_char(ch, dmg, d, "player" if by_player else "team")
+		# a teammate's burst only counts on what it was meant for: a hostile (the ray can pass a pleading one)
+		if by_player or fair_game(ch): M.damage_char(ch, dmg, d, "player" if by_player else "team")
 	elif res.has("ground"):
 		M.impact_fx(res.point, res.normal)
 		if shots % 2 == 0: M.impact_fx(res.point + Vector3(0, 0.2, 0), res.normal, Color(0.5, 0.45, 0.38))
