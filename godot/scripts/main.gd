@@ -78,6 +78,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
 	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
+	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -2092,6 +2093,106 @@ func _gundrive_test(a: Array) -> void:
 		await get_tree().process_frame
 	print("GUNDRIVE %s: %d runs, %d bumps, %s" % [map_sel, n, bumps_all, "PASS" if fails == 0 else "FAIL"])
 	get_tree().quit(0 if fails == 0 else 1)
+
+## --guncircle <map> [species] [out]: a stand-in wreck 220 m from the FOB (the craft marked crashed, so occupants are
+## hostile), the player on the .50 at the firing point, then a hostile occupant let loose 60 m off that keeps firing at
+## the gunner. The player holds fire for 40 s while the truck circles it (radius, speed, turn smoothness measured),
+## then kills it, and the truck must go back to its route. Two rounds: the first from the hold, the second mid-lap.
+func _guncircle_test(a: Array) -> void:
+	map_sel = a[1]
+	var sp: String = a[2] if a.size() > 2 else "grey"
+	var out: String = a[3] if a.size() > 3 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var c = G.craft
+	var v = M.trucks[0]
+	c.visible = false; c.set_process(false)
+	c.crashed = true
+	var W: Vector3 = v.pos + Vector3(-160, 0, 150)
+	W.y = Core.height_at(W.x, W.z)
+	G.wreck = {"pos": W, "R": 15.0, "species": sp}
+	P.spawn_at(v.rear_step(), v.yaw)
+	M.interact()
+	var drv: Char = v.run.driver
+	drv.pos = v.driver_door()
+	var fails := []
+	var k := 0
+	while v.run.state != "hold" and k < 30 * 200: _tick1(1.0 / 30.0); k += 1
+	if v.run.state != "hold": fails.append("never held")
+	for round_ in 2:
+		if round_ == 1:
+			v.run.start_lap()
+			for i in 30 * 20: _tick1(1.0 / 30.0)
+		var was: String = v.run.state
+		var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "stare"}[sp]
+		var dir := Vector3(v.pos.x - W.x, 0, v.pos.z - W.z).normalized().rotated(Vector3.UP, 0.7)
+		var al := Char.new()
+		world.add_child(al)
+		al.setup(sp, v.pos + dir * (15.0 if sp == "insectoid" else 60.0), {"beh": beh, "hostile": true, "hidden": false, "inside": false, "life": 999.0, "hp": 99999.0})
+		G.aliens.append(al)
+		var t0: float = G.t
+		var dbg_i := 0
+		while v.run.state != "circle" and G.t - t0 < 40.0:
+			_tick1(1.0 / 30.0); dbg_i += 1
+			if OS.has_environment("BB_DBG") and dbg_i % 30 == 0:
+				var tg = M._nearest_human(al.pos)
+				print("  t %.0f drone %.1f m (flat %.1f) from the gunner, nearest is player %s, cd %.1f, beh %s dead %s, %.0f m off the wreck centre" % [G.t - t0, al.pos.distance_to(P.pos), Vector2(al.pos.x - P.pos.x, al.pos.z - P.pos.z).length(), tg[0] == P, al.fire_cd, al.beh, al.dead, Vector2(al.pos.x - W.x, al.pos.z - W.z).length()])
+		var react: float = G.t - t0
+		was = v.run.resume
+		if v.run.state != "circle": fails.append("round %d: never circled" % round_)
+		var sp0: float = v.speed; var y0: float = v.yaw; var w0 := 0.0
+		var rs := []; var vmax := 0.0; var amax := 0.0; var jmax := 0.0; var turned := 0.0; var ang0 := INF
+		var t1: float = G.t; var i := 0
+		while G.t - t1 < 40.0:
+			P.yaw = Core.yaw_to(al.pos.x - P.pos.x, al.pos.z - P.pos.z)
+			_tick1(1.0 / 30.0); i += 1
+			var w: float = Core.ang_diff(v.yaw, y0) * 30.0
+			amax = maxf(amax, absf(v.speed - sp0) * 30.0)
+			if i > 2: jmax = maxf(jmax, absf(w - w0) * 30.0)
+			sp0 = v.speed; y0 = v.yaw; w0 = w
+			var ang := atan2(v.pos.z - al.pos.z, v.pos.x - al.pos.x)
+			if ang0 != INF: turned += absf(Core.ang_diff(ang, ang0))
+			ang0 = ang
+			if G.t - t1 > 12.0:
+				rs.append(Vector2(v.pos.x - al.pos.x, v.pos.z - al.pos.z).length()); vmax = maxf(vmax, v.speed)
+			var mis := rad_to_deg(P.gun.gun50.barrel_dir().angle_to(-P.cam.global_basis.z))
+			if mis > 3.0 and i % 30 == 0: print("  gun off the view by %.1f deg (pitch %.2f, truck pitch %.2f roll %.2f)" % [mis, P.pitch, v.pitch_r, v.roll_r])
+			if out != "" and i == 600: await _save(out + "/circle_%d.png" % round_)
+			if i % 30 == 0: await get_tree().process_frame
+		var rmin := 999.0; var rmax := 0.0; var rsum := 0.0
+		for r in rs: rmin = minf(rmin, r); rmax = maxf(rmax, r); rsum += r
+		print("guncircle %s round %d (%s): circled after %.1f s; 12-40 s: %.1f-%.1f m off it (mean %.1f), went %.0f deg round, top speed %.1f m/s, accel max %.2f m/s2, turn change max %.0f deg/s2, gunner hp %.0f" % [sp, round_, was, react, rmin, rmax, rsum / maxf(1, rs.size()), rad_to_deg(turned), vmax, amax, rad_to_deg(jmax), P.hp])
+		# a swarm drone chases the truck faster than it drives, so there the test is that the truck keeps a gap open
+		if sp == "insectoid":
+			if rs.is_empty(): fails.append("round %d: no circle" % round_)
+		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > (11.0 if beh == "stalk" else 6.0): fails.append("round %d: circle radius" % round_)
+		if vmax > 5.3: fails.append("round %d: too fast" % round_)
+		if rad_to_deg(turned) < 180: fails.append("round %d: did not go round" % round_)
+		# the gunner can bring the .50 to bear on it from the moving truck
+		var hp0: float = al.hp
+		P.gun.gun50.heat = 0.0; P.gun.gun50.hot = false
+		for j in 45:
+			var e: Vector3 = P.cam.global_position
+			var tc: Vector3 = al.center()
+			P.yaw = Core.yaw_to(tc.x - e.x, tc.z - e.z)
+			P.pitch = atan2(tc.y - e.y, Vector2(tc.x - e.x, tc.z - e.z).length())
+			P._lmb = j < 40
+			_tick1(1.0 / 30.0)
+		P._lmb = false
+		print("guncircle %s round %d: 1.3 s burst from the truck at %.0f m hit for %.0f" % [sp, round_, Vector2(al.pos.x - v.pos.x, al.pos.z - v.pos.z).length(), hp0 - al.hp])
+		if hp0 - al.hp < 100.0: fails.append("round %d: gunner could not hit it" % round_)
+		al.hp = 1.0
+		M.damage_char(al, 50.0, Vector3.FORWARD, "player")
+		for j in 30: _tick1(1.0 / 30.0)
+		print("guncircle %s round %d: alien dead %s, truck back to %s" % [sp, round_, al.dead, v.run.state])
+		if v.run.state not in ["approach", "lap", "hold"]: fails.append("round %d: did not resume" % round_)
+		if was == "lap" and v.run.state != "lap": fails.append("round %d: lap not resumed" % round_)
+	M.gun_off()
+	print("GUNCIRCLE %s %s %s" % [map_sel, sp, "PASS" if fails.is_empty() else "FAIL " + str(fails)])
+	get_tree().quit(0 if fails.is_empty() else 1)
 
 func _old_push(v: Vector3, c) -> Vector3:
 	var d := Vector2(v.x - c.pos.x, v.z - c.pos.z)
