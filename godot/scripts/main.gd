@@ -1863,12 +1863,44 @@ func _gunner_test(a: Array) -> void:
 	P._lmb = false
 	print("gunner: burst of %d rounds, heat %.2f, overheated %s" % [v.gun50.shots - s0, v.gun50.heat, v.gun50.hot])
 	if v.gun50.shots - s0 < 20: fails.append("burst too short")
+	# the lap: wait out the hold, then once round the hull alongside it
+	var tw: float = G.t
+	while v.run.state == "hold" and G.t - tw < GunRun.HOLD_T + 5.0: await _step(1)
+	if v.run.state != "lap": fails.append("no lap after the hold")
+	var t1: float = G.t; var lo := INF; var hi := 0.0; vmax = 0.0; amax = 0.0; wmax = 0.0; jmax = 0.0
+	sp0 = v.speed; y0 = v.yaw; i = 0
+	while v.run.state == "lap" and G.t - t1 < 240.0:
+		P.yaw = Core.yaw_to(W.x - P.pos.x, W.z - P.pos.z); P.pitch = -0.06
+		_tick1(dt); i += 1
+		var acc: float = (v.speed - sp0) / dt
+		var w: float = Core.ang_diff(v.yaw, y0) / dt
+		amax = maxf(amax, absf(acc)); wmax = maxf(wmax, absf(w)); vmax = maxf(vmax, v.speed)
+		if i > 2: jmax = maxf(jmax, absf(w - w0) / dt)
+		sp0 = v.speed; y0 = v.yaw; w0 = w
+		if G.t - t1 > 25.0:
+			var dl := Vector3(v.pos.x - W.x, 0, v.pos.z - W.z)
+			var o2: float = dl.length() - GunRun.hull_edge(dl.normalized())
+			lo = minf(lo, o2); hi = maxf(hi, o2)
+		if i % 15 == 0: await get_tree().process_frame
+		if i == 900: await _save(out + "/5_lap_view.png")
+		if i == 960:
+			var sc2 := Camera3D.new(); sc2.far = 4000; sc2.fov = 55; add_child(sc2)
+			sc2.look_at_from_position(v.pos + Core.right_of(v.yaw) * 14.0 + Core.fwd_of(v.yaw) * 10.0 + Vector3(0, 4.0, 0), v.pos + Vector3(0, 1.5, 0), Vector3.UP)
+			sc2.current = true
+			await _save(out + "/5b_lap_outside.png")
+			P.cam.current = true; sc2.queue_free()
+	print("gunner: lap %s in %.0f s, %.1f-%.1f m off the hull, top speed %.1f m/s, accel max %.2f m/s2, turn max %.0f deg/s, turn change max %.0f deg/s2, then %s" % ["done" if v.run.laps == 1 else "NOT DONE", G.t - t1, lo, hi, vmax, amax, rad_to_deg(wmax), rad_to_deg(jmax), v.run.state])
+	if v.run.laps != 1: fails.append("lap not finished")
+	if lo < GunRun.LAP_GAP - 5.0 or hi > GunRun.LAP_GAP + 8.0: fails.append("lap off the hull %.1f-%.1f" % [lo, hi])
+	if vmax > GunRun.LAP_V + 0.4: fails.append("lap too fast")
+	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(1)
+	print("gunner: back at a firing point: %s" % [v.run.state == "hold"])
 	# outside view of the truck and its gun
 	var sc := Camera3D.new(); sc.far = 4000; sc.fov = 50; add_child(sc)
 	var side: Vector3 = Core.right_of(v.yaw)
 	sc.look_at_from_position(v.pos + side * 7.0 - Core.fwd_of(v.yaw) * 4.0 + Vector3(0, 3.2, 0), v.pos + Vector3(0, 2.0, 0), Vector3.UP)
 	sc.current = true
-	await _save(out + "/5_truck_gun.png")
+	await _save(out + "/6_truck_gun.png")
 	P.cam.current = true; sc.queue_free()
 	# get off
 	M.gun_off()
@@ -1886,6 +1918,7 @@ func _gunner_test(a: Array) -> void:
 func _gundrive_test(a: Array) -> void:
 	map_sel = a[1]
 	var n := int(a[2]) if a.size() > 2 else 12
+	var lap: bool = a.size() > 3 and a[3] == "lap"
 	await _start_game()
 	playing = false
 	G.god = true
@@ -1922,9 +1955,24 @@ func _gundrive_test(a: Array) -> void:
 						if cp.distance_to(Vector2(v.pos.x, v.pos.z)) < 3.0: print("  bump: box at %.1f,%.1f hw %.1f hd %.1f top %.1f over ground; truck %s path %s" % [col.x, col.z, col.hw, col.hd, col.y1 - Core.height_at(col.x, col.z), v.pos, v.run.path])
 			sp0 = v.speed
 		var ok: bool = v.run.state == "hold" and bumps == 0
+		var held: bool = v.run.state == "hold"
+		var lap_s := ""
+		if lap and v.run.state == "hold":
+			v.run.start_lap()
+			var t1: float = G.t; var lo := INF; var hi := 0.0
+			while v.run.state == "lap" and G.t - t1 < 200.0:
+				_tick1(1.0 / 30.0)
+				if (v.speed - sp0) * 30.0 < -20.0: bumps += 1
+				sp0 = v.speed
+				if G.t - t1 > 25.0:
+					var dw := Vector3(v.pos.x - W.x, 0, v.pos.z - W.z)
+					var off: float = dw.length() - GunRun.hull_edge(dw.normalized())
+					lo = minf(lo, off); hi = maxf(hi, off)
+			ok = ok and v.run.laps == 1 and bumps == 0
+			lap_s = ", lap %s in %.0f s, %.1f-%.1f m off the hull" % ["done" if v.run.laps == 1 else "NOT DONE", G.t - t1, lo, hi]
 		if not ok: fails += 1
 		bumps_all += bumps
-		print("gundrive bearing %3d deg: %s in %.0f s, %d bumps" % [roundi(rad_to_deg(b)), "held" if v.run.state == "hold" else "NOT THERE", G.t - t0, bumps])
+		print("gundrive bearing %3d deg: %s in %.0f s, %d bumps%s" % [roundi(rad_to_deg(b)), "held" if held else "NOT THERE", G.t - t0, bumps, lap_s])
 		if OS.has_environment("BB_DBG"): print("TRAIL ", k, " ", JSON.stringify(trail))
 		v.run = null; v.ai = false
 		await get_tree().process_frame

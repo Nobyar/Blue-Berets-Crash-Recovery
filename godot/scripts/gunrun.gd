@@ -1,7 +1,9 @@
 class_name GunRun
 extends RefCounted
 ## The teammate at the wheel while the player is on the .50: boards at the driver's door, drives out to a firing spot
-## STANDOFF metres off the wreck's hull with a clear line to the hatch, and holds there. Speed is eased (never more than
+## STANDOFF metres off the wreck's hull with a clear line to the hatch, and holds there for HOLD_T seconds; then
+## brings the truck in alongside the hull and drives one slow lap round it LAP_GAP metres off the skin at LAP_V, and
+## goes back out to a firing spot to hold again before the next lap. Speed is eased (never more than
 ## ACCEL m/s per second) and the wheel is steered toward a point LOOK metres ahead, so the gun platform stays smooth.
 
 const STANDOFF := 50.0      # metres off the hull edge
@@ -14,6 +16,10 @@ const CLEAR := 2.0          # metres kept from obstacles along the way
 const REPEL := 3.2          # an obstacle this near and ahead pushes the wheel away
 const THR_UP := 0.2         # throttle caps: about 1.4 m/s2 up, 1.8 m/s2 down
 const THR_DN := 0.15
+const HOLD_T := 20.0        # seconds at the firing spot before a lap
+const LAP_GAP := 12.0       # metres off the hull on the lap
+const LAP_V := 3.5          # m/s on the lap: slow enough to aim off the side
+const LAP_STEP := 8.0       # degrees between the lap route's points
 
 var v: Node3D               # the truck
 var driver: Char
@@ -21,6 +27,10 @@ var state := "board"        # board | approach | hold | stop
 var spot := Vector3.INF
 var tv := 0.0               # eased target speed
 var t_state := 0.0
+var lap_dir := 1.0          # +1 / -1: which way round
+var lap_ang := 0.0          # radians covered on this lap
+var lap_prev := 0.0
+var laps := 0
 
 func _init(truck: Node3D) -> void:
 	v = truck
@@ -222,8 +232,69 @@ func steer(dt: float) -> Vector2:
 				# ease off to a crawl for the last stretch, then to a stop on the spot
 				want_v = clampf(d * 0.25, 1.0, RUN_V) if d > 14.0 else clampf(d * 0.25, 0.6, NEAR_V)
 				aim = _around(_follow())
+		"hold":
+			if t_state > HOLD_T and G.wreck.has("pos"): start_lap()
+		"lap":
+			var W: Vector3 = G.wreck.pos
+			var a := atan2(v.pos.z - W.z, v.pos.x - W.x)
+			lap_ang += Core.ang_diff(a, lap_prev) * lap_dir
+			lap_prev = a
+			if lap_ang >= TAU:
+				laps += 1
+				spot = pick_spot()
+				path = plan(v.pos, spot)
+				set_state("approach")
+			else:
+				want_v = LAP_V
+				aim = _around(_follow())
 	tv = move_toward(tv, want_v, ACCEL * dt)
 	return _drive_to(aim, tv)
+
+## In alongside the hull and once round it: the route is a ring LAP_GAP off the skin (hull_edge per bearing, smoothed
+## so a long hull gives a rounded oval, kept clear of buildings), entered on a gentle slant from where the truck is,
+## the way round that needs the least turning from its heading.
+func start_lap() -> void:
+	var W: Vector3 = G.wreck.pos
+	var a0 := atan2(v.pos.z - W.z, v.pos.x - W.x)
+	var tang := Vector3(-sin(a0), 0, cos(a0))   # increasing angle
+	lap_dir = 1.0 if Core.fwd_of(v.yaw).dot(tang) >= 0.0 else -1.0
+	var n := int(360.0 / LAP_STEP)
+	var radii: Array = []
+	for i in n:
+		var a := a0 + deg_to_rad(LAP_STEP) * i * lap_dir
+		radii.append(hull_edge(Vector3(cos(a), 0, sin(a))) + LAP_GAP)
+	var sm: Array = []
+	for i in n:
+		sm.append((radii[(i - 1 + n) % n] + 2.0 * radii[i] + radii[(i + 1) % n]) * 0.25)
+	path = [v.pos]
+	# from the firing spot, slant in over the first 50 degrees; go 400 degrees so the look-ahead never runs out
+	for k in range(1, int(400.0 / LAP_STEP) + 1):
+		var a := a0 + deg_to_rad(LAP_STEP) * k * lap_dir
+		var r: float = sm[k % n]
+		var r0 := Vector2(v.pos.x - W.x, v.pos.z - W.z).length()
+		var blend := clampf(k * LAP_STEP / 50.0, 0.0, 1.0)
+		r = lerpf(r0, r, blend * blend * (3.0 - 2.0 * blend))
+		var p := W + Vector3(cos(a), 0, sin(a)) * r
+		path.append(_clear_of_buildings(p, W))
+	path_i = 0
+	lap_ang = 0.0
+	lap_prev = a0
+	set_state("lap")
+	if G.mission: G.radio(driver.role if driver else "lead", "Taking us around the hull. Nice and slow.", {"pri": 2})
+
+## A lap point inside a building's clearance moves straight out from the wreck until it is clear.
+func _clear_of_buildings(p: Vector3, W: Vector3) -> Vector3:
+	if G.world == null: return p
+	var out := Vector3(p.x - W.x, 0, p.z - W.z).normalized()
+	for it in 12:
+		var hit := false
+		for col in G.world.colliders:
+			if col.get("dead", false) or float(col.get("y1", 9.0)) - Core.height_at(col.x, col.z) < 0.4: continue
+			if Vector2(col.x - p.x, col.z - p.z).length() > float(col.rad) + INFLATE: continue
+			if _box_closest(col, Vector2(p.x, p.z)).distance_to(Vector2(p.x, p.z)) < INFLATE: hit = true; break
+		if not hit: break
+		p += out * 2.0
+	return p
 
 ## Bend the aim point round buildings, sandbags and parked kit (world colliders, oriented boxes) that sit across the
 ## way to it: sample the line, and push the point off the side of any box a sample comes within CLEAR of.
@@ -279,6 +350,7 @@ func label() -> String:
 	match state:
 		"board": return "DRIVER BOARDING"
 		"approach": return "MOVING TO FIRING POINT · %d M" % roundi(Vector2(spot.x - v.pos.x, spot.z - v.pos.z).length())
-		"hold": return "HOLDING %d M OFF THE WRECK" % roundi(STANDOFF)
+		"hold": return "HOLDING %d M OFF THE WRECK · LAP IN %d S" % [roundi(STANDOFF), maxi(0, ceili(HOLD_T - t_state))]
+		"lap": return "LAP OF THE WRECK · %d%%" % clampi(roundi(lap_ang / TAU * 100.0), 0, 100)
 		"stop": return "STOPPING"
 	return ""
