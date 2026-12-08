@@ -65,6 +65,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
+	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -1745,6 +1746,37 @@ func _muzzle_test(a: Array) -> void:
 		playing = true
 		await _step(10)
 	print("MUZZLE DONE")
+	get_tree().quit()
+
+## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
+## STEP ticks, saved as knife_<attack>_<frame>.png for a contact sheet. ./run.sh -- --knife <out> [step] [tod]
+func _knife_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/knife"
+	var step := int(a[2]) if a.size() > 2 else 3
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[3]) if a.size() > 3 else 10.0
+	world.update_time(0.0)
+	hud.visible = false
+	P.select(3)
+	await _step(45)
+	playing = false
+	P.pitch = 0.08
+	for k in 3:
+		P._lmb_pressed = true
+		var n := 0
+		for f in 36:
+			if f % step == 0:
+				await _save(out + "/knife_%d_%02d.png" % [k, n]); n += 1
+			P.tick(1.0 / 60.0)
+		while P.fire_cd > 0: P.tick(1.0 / 60.0)
+	print("KNIFE DONE")
 	get_tree().quit()
 
 ## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a
