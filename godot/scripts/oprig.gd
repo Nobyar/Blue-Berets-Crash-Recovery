@@ -23,6 +23,7 @@ var fa := 0.3
 var sl := 0.45
 var look := Vector3.ZERO
 var pts: Array = []
+var body := {}   # OpBody's sculpted parts for this role (they replace the baked ones) and their bone lengths
 
 func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 	M = meta()[role]
@@ -37,10 +38,11 @@ func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 			if n: mm[nm] = _merge(n)
 		_merged[role] = mm
 	scn.free()
+	body = OpBody.parts(role, _merged[role], M)
 	for nm in _merged[role]:
 		var mi := MeshInstance3D.new()
 		mi.name = nm
-		mi.mesh = _merged[role][nm]
+		mi.mesh = body.get(nm, _merged[role][nm])
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		c.add_child(mi)
 		parts[nm] = mi
@@ -182,7 +184,7 @@ func pose(c: Char, dt: float) -> void:
 				fy = heel * (1 - sstep(0, 0.3, u)) + clr * sin(PI * pow(u, ex))
 			setp.call(e[0], e[2] * hx * (1.25 - 0.4 * run), fy, fz + pz)
 		# a leg can only reach so far: if a foot is out of reach, the hips sink instead
-		var L2 := 0.524 * Hh * 0.965
+		var L2 := (OpBody.LEG.thigh + OpBody.LEG.shin) / 1.8 * Hh * 0.98
 		var sink := 0.0
 		for e in [[13, 9], [14, 10]]:
 			var q: Vector3 = out[e[1]]; var b: Vector3 = out[e[0]]
@@ -229,18 +231,35 @@ func pose(c: Char, dt: float) -> void:
 			if c.aim > 0.5: out[i].y += drop
 			else: out[i] += Vector3(r.x * ws2 * 0.6, drop + breathe * 0.5, r.z * ws2 * 0.6) + f * ln * 0.8
 	# two-bone legs and arms: knees forward and a little out, elbows down, out and back
+	# legs: thigh and shin at their real lengths (OpBody.LEG), knee forward and a little out
+	var LT: float = OpBody.LEG.thigh * Hh / 1.8
+	var LS: float = OpBody.LEG.shin * Hh / 1.8
 	for e in [[13, 9, 11, -1.0], [14, 10, 12, 1.0]]:
-		var Lg := 0.262 * Hh
-		var d := minf((out[e[1]] as Vector3).distance_to(out[e[0]]), Lg * 1.99)
-		var off := sqrt(maxf(Lg * Lg - d * d / 4, 0))
-		out[e[2]] = (out[e[1]] + out[e[0]]) * 0.5 + f * off + r * (e[3] * off * 0.14)
+		var Hp: Vector3 = out[e[1]]
+		var dv: Vector3 = out[e[0]] - Hp
+		var d := clampf(dv.length(), absf(LT - LS) + 1e-3, (LT + LS) * 0.995)
+		var dir := dv.normalized() if dv.length_squared() > 1e-8 else Vector3.DOWN
+		var a := (d * d + LT * LT - LS * LS) / (2 * d)
+		var h := sqrt(maxf(LT * LT - a * a, 0))
+		var ax: Vector3 = f + r * (e[3] * 0.14)
+		var perp := ax - dir * ax.dot(dir)
+		perp = perp.normalized() if perp.length_squared() > 1e-6 else f
+		out[e[2]] = Hp + dir * a + perp * h
+	# arms: upper arm and forearm at their real lengths (OpBody.ARM), elbow found on the circle the two bones allow
+	var LU: float = OpBody.ARM.upper * Hh / 1.8
+	var LF: float = OpBody.ARM.fore * Hh / 1.8
 	for e in [[3, 5, 7, -1.0], [4, 6, 8, 1.0]]:
-		var La := 0.158 * Hh
-		var d := minf((out[e[0]] as Vector3).distance_to(out[e[2]]), La * 1.98)
-		var off := sqrt(maxf(La * La - d * d / 4, 0))
+		var S: Vector3 = out[e[0]]
+		var dv: Vector3 = out[e[2]] - S
+		var d := clampf(dv.length(), absf(LU - LF) + 1e-3, (LU + LF) * 0.995)
+		var dir := dv.normalized() if dv.length_squared() > 1e-8 else Vector3.DOWN
+		var a := (d * d + LU * LU - LF * LF) / (2 * d)
+		var h := sqrt(maxf(LU * LU - a * a, 0))
 		var ax: Vector3 = (Vector3(0, -0.8, 0) + r * (e[3] * 0.55) - f * 0.35).normalized()
 		if kneel: ax = (r * e[3]).normalized()
-		out[e[1]] = (out[e[0]] + out[e[2]]) * 0.5 + ax * off
+		var perp := ax - dir * ax.dot(dir)
+		perp = perp.normalized() if perp.length_squared() > 1e-6 else ax
+		out[e[1]] = S + dir * a + perp * h
 
 func draw(c: Char, dt: float) -> void:
 	if c.dead: return
@@ -255,11 +274,12 @@ func draw(c: Char, dt: float) -> void:
 	lf = up.cross(fw)
 	var br := 1.0 + sin(G.t * 1.5 + c.seed) * 0.012 if alive else 1.0
 	var cs := _sc("chest")
+	if body.has("chest"): cs = Vector3(s * (0.97 + 0.03 * wf), s, s * (0.97 + 0.03 * wf))
 	_place("chest", p[1], Basis(lf, up, fw), Vector3(cs.x, cs.y, cs.z * br))
 	var t1: Vector3 = (p[9] - p[10]).normalized()
 	var t2 := t1.cross(up).normalized()
 	t1 = up.cross(t2)
-	_place("pelvis", p[2], Basis(t1, up, t2), _sc("pelvis"))
+	_place("pelvis", p[2], Basis(t1, up, t2), Vector3.ONE * s if body.has("pelvis") else _sc("pelvis"))
 	# limbs: arms twist with the chest, legs with the hips, so elbows point back and knees forward
 	for i in 8:
 		var l: Array = LIMBS[i]
@@ -269,7 +289,9 @@ func draw(c: Char, dt: float) -> void:
 		y /= ln
 		var ref := (fw + up * 0.4) if i < 4 else (t2 + up * 0.5)
 		var k := (0.9 + 0.1 * wf) if i < 4 else wf
-		_place("limb%d" % i, a + y * ln * 0.5, basis_y(y, ref), Vector3(s * k, ln / float(M.len[i]), s * k))
+		var L0 := float(M.len[i])
+		if body.len.has(i): k = s * (0.97 + 0.03 * wf); L0 = float(body.len[i]) * s
+		_place("limb%d" % i, a + y * ln * 0.5, basis_y(y, ref), Vector3(s * k, ln / L0, s * k))
 	# hands at the wrists, palms in (and round the rifle when carrying it)
 	for e in [[5, 7, 1.0, "hand0"], [6, 8, -1.0, "hand1"]]:
 		var y2: Vector3 = (p[e[1]] - p[e[0]]).normalized()
@@ -280,11 +302,12 @@ func draw(c: Char, dt: float) -> void:
 	for i in 2:
 		var ft: Vector3 = p[13 + i]
 		var bn := "boot%d" % i
+		var bsc := Vector3.ONE * s if body.has(bn) else _sc(bn)
 		if alive and c.pose == "stand":
 			var f2 := Vector3(fw.x, 0, fw.z).normalized()
-			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), _sc(bn))
+			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), bsc)
 		else:
-			_place(bn, ft, basis_y((p[11 + i] - ft).normalized(), fw), _sc(bn))
+			_place(bn, ft, basis_y((p[11 + i] - ft).normalized(), fw), bsc)
 	# head: steady on the neck, scanning slowly; looks along the rifle when aiming
 	var want := fw
 	if alive and c.stun <= 0:

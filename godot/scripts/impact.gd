@@ -12,6 +12,20 @@ const LIFE := 16.0
 ## Ground dust colour per map (MAPS[..].dust in 01_core.js).
 const DUST := {"desert": Color(0.72, 0.6, 0.45), "antarctic": Color(0.93, 0.96, 1.0), "jungle": Color(0.4, 0.33, 0.22), "tundra": Color(0.8, 0.83, 0.86)}
 
+## How lit the unlit smoke puffs should look under the sun now: 1 by day, down to 0.05 at night, so smoke shows as dark
+## shapes against the stars instead of glowing grey.
+static func smoke_light() -> float:
+	if G.world and G.world.has_method("sun_dir_for"):
+		return clampf((G.world.sun_dir_for(G.world.tod).y + 0.08) / 0.25, 0.05, 1.0)
+	return 1.0
+
+## Smoke ramp colours darkened for the light now.
+static func _smoke(cols: Array) -> Array:
+	var k := smoke_light()
+	var out := []
+	for c: Color in cols: out.append(Color(c.r * k, c.g * k, c.b * k, c.a))
+	return out
+
 ## The map's dust colour, dimmed at night (the puffs are unlit).
 static func dust_col() -> Color:
 	var c: Color = DUST.get(Core.map_id, DUST.desert)
@@ -68,7 +82,7 @@ func _build(hv: Vector3, R: float, pw: float, species: String) -> void:
 	column.gravity = Vector3(0, 0.9, 0); column.damping_min = 0.1; column.damping_max = 0.3
 	column.scale_amount_min = 4.0 * 1.3; column.scale_amount_max = 7.0 * 1.3
 	column.scale_amount_curve = _grow(1.0, 3.0)
-	column.color_ramp = _ramp([Color(0.16, 0.13, 0.11, 0.0), Color(0.14, 0.13, 0.12, 0.7), Color(0.34, 0.33, 0.32, 0.0)], 0.12)
+	column.color_ramp = _ramp(_smoke([Color(0.16, 0.13, 0.11, 0.0), Color(0.14, 0.13, 0.12, 0.7), Color(0.34, 0.33, 0.32, 0.0)]), 0.12)
 	_soil(hv, R, pw)
 	glow = OmniLight3D.new(); glow.light_color = Color(1.0, 0.55, 0.22); glow.omni_range = 160.0; glow.light_energy = 14.0
 	glow.position = Vector3(0, 10, 0); add_child(glow)
@@ -94,7 +108,7 @@ func _debris(hv: Vector3, R: float, pw: float, fc: Color) -> void:
 		tr.one_shot = false; tr.explosiveness = 0.0; tr.emitting = true
 		tr.spread = 20; tr.initial_velocity_min = 0.5; tr.initial_velocity_max = 2.0; tr.gravity = Vector3(0, 1.2, 0)
 		tr.scale_amount_min = 1.0; tr.scale_amount_max = 1.8; tr.scale_amount_curve = _grow(1.0, 3.5)
-		tr.color_ramp = _ramp([Color(0.18, 0.15, 0.13, 0.0), Color(0.16, 0.14, 0.12, 0.55), Color(0.4, 0.38, 0.36, 0.0)], 0.1)
+		tr.color_ramp = _ramp(_smoke([Color(0.18, 0.15, 0.13, 0.0), Color(0.16, 0.14, 0.12, 0.55), Color(0.4, 0.38, 0.36, 0.0)]), 0.1)
 		var fi := _parts(16, 0.35, true, Vector3.ZERO, 0.0)
 		fi.one_shot = false; fi.explosiveness = 0.0; fi.emitting = true
 		fi.spread = 30; fi.initial_velocity_min = 0.2; fi.initial_velocity_max = 1.0; fi.gravity = Vector3.ZERO
@@ -137,7 +151,7 @@ func _site_fires(hv: Vector3, R: float, fc: Color) -> void:
 		sm.one_shot = false; sm.explosiveness = 0.0; sm.emitting = true
 		sm.direction = Vector3.UP; sm.spread = 12; sm.initial_velocity_min = 1.5; sm.initial_velocity_max = 3.0; sm.gravity = Vector3(0, 0.6, 0)
 		sm.scale_amount_min = 2.0; sm.scale_amount_max = 3.5; sm.scale_amount_curve = _grow(1.0, 3.0)
-		sm.color_ramp = _ramp([Color(0.12, 0.1, 0.09, 0.0), Color(0.13, 0.12, 0.11, 0.5), Color(0.3, 0.29, 0.28, 0.0)], 0.12)
+		sm.color_ramp = _ramp(_smoke([Color(0.12, 0.1, 0.09, 0.0), Color(0.13, 0.12, 0.11, 0.5), Color(0.3, 0.29, 0.28, 0.0)]), 0.12)
 		_fire_emitters.append(sm)
 	fires = OmniLight3D.new(); fires.light_color = Color(1.0, 0.5, 0.18); fires.omni_range = 45.0; fires.light_energy = 0.0
 	fires.position = hv * R * 0.5 + Vector3(0, 3, 0); add_child(fires)
@@ -213,7 +227,7 @@ func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	sm.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; sm.emission_sphere_radius = size * 0.4
 	sm.scale_amount_min = size * 0.8; sm.scale_amount_max = size * 1.1
 	sm.scale_amount_curve = _grow(1.0, 3.0)
-	sm.color_ramp = _ramp([Color(0.12, 0.1, 0.09, 0.0), Color(0.17, 0.15, 0.13, 0.62), Color(0.36, 0.34, 0.32, 0.0)], 0.12)
+	sm.color_ramp = _ramp(_smoke([Color(0.12, 0.1, 0.09, 0.0), Color(0.17, 0.15, 0.13, 0.62), Color(0.36, 0.34, 0.32, 0.0)]), 0.12)
 
 func _parts(n: int, life: float, additive: bool, at: Vector3, _unused: float) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
