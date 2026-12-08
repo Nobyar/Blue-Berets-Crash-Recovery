@@ -97,6 +97,20 @@ func wreck_ray(from: Vector3, dir: Vector3, max_t: float) -> float:
 		if th > 0 and th < minf(best, max_t): best = th
 	return best
 
+## Tick profiler for test runs (--hitch): pstart() at the top of a tick, pmark(name) after each section adds the time
+## since the last mark to prof[name]. Off in play, where both return at once.
+var prof_on := false
+var prof := {}
+var _pt := 0
+func pstart() -> void:
+	if not prof_on: return
+	prof.clear(); _pt = Time.get_ticks_usec()
+func pmark(name: String) -> void:
+	if not prof_on: return
+	var now := Time.get_ticks_usec()
+	prof[name] = int(prof.get(name, 0)) + now - _pt
+	_pt = now
+
 func hostile_enabled() -> bool:
 	return craft != null and is_instance_valid(craft) and craft.crashed
 

@@ -126,6 +126,10 @@ func start(w: Node3D, sp: String) -> void:
 	world.add_child(craft)
 	craft.setup(sp)
 	G.craft = craft
+	# build now, under the loading cover, what would otherwise be built mid-mission: the occupants' rigs (they come out
+	# at the crash), the horror ghost's, and the second craft of the "second" ending
+	AlienRig.warm([sp, "grey"] if sp == "nordic" else [sp])
+	horror.prepare(sp)
 	craft.prep_wreck()   # the dented hull for after the crash, built now under the loading cover
 	G.phase = "intercept"
 	set_objective("INTERCEPT", "Get eyes on the craft: follow the bearing on the compass")
@@ -156,6 +160,7 @@ func tick(dt: float) -> void:
 	pulse_cd = maxf(0.0, pulse_cd - dt)
 	_summon()
 	_phase(dt)
+	G.pmark("story")
 	if player.veh:
 		player.veh.tick(dt)
 		player.pos = player.veh.pos
@@ -164,12 +169,18 @@ func tick(dt: float) -> void:
 	for tr in trucks + parked:
 		if tr != player.veh and tr.ai: tr.tick(dt)
 		elif tr != player.veh: tr._place(dt)
+	G.pmark("vehicles")
 	_team(dt)
+	G.pmark("team")
 	_aliens(dt)
+	G.pmark("aliens")
 	_bolts(dt)
 	_fx(dt)
+	G.pmark("fx")
 	if horror: horror.tick(dt)
+	G.pmark("horror")
 	fob.tick(dt, world.is_night())
+	G.pmark("camp")
 	if world.bunker:
 		world.bunker.tick(dt)
 		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
@@ -177,7 +188,9 @@ func tick(dt: float) -> void:
 	if G.phase == "intercept" and objective == "INTERCEPT":
 		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
 		if objsub != want and (objsub.begins_with("Take the stairs") or objsub.begins_with("Get eyes")): objsub = want
+	G.pmark("bunker")
 	world.update_grass(player.pos)
+	G.pmark("plants")
 	if lz_node: lz_node.get_child(0).material_override.albedo_color.a = 0.25 + 0.15 * sin(G.t * 4.0)
 	if hatch_mark: hatch_mark.visible = not hatch_open and arrived
 

@@ -41,6 +41,15 @@ var cam_cam: Camera3D
 var cam_src: Char = null
 var fired: Array = []     # scares run, for tests
 
+## Build the "second" ending's craft now, hidden and idle, so it isn't built (tens of milliseconds) as it appears.
+func prepare(sp: String) -> void:
+	if not on(): return
+	flyby = load("res://scripts/craft.gd").new()
+	G.world.add_child(flyby)
+	flyby.setup(sp)
+	flyby.visible = false
+	flyby.set_process(false)
+
 func on() -> bool:
 	return bool(G.settings.get("horror", true))
 
@@ -166,9 +175,11 @@ func _final(ev: String) -> void:
 			G.radio("viewer", "It's waking up. Get out. Get OUT.")
 			G.radio("lead", "All elements, break contact! Move to the LZ, now!")
 		"second":
-			flyby = load("res://scripts/craft.gd").new()
-			G.world.add_child(flyby)
-			flyby.setup(G.wreck.species)
+			if flyby == null or not is_instance_valid(flyby):
+				flyby = load("res://scripts/craft.gd").new()
+				G.world.add_child(flyby)
+				flyby.setup(G.wreck.species)
+			flyby.set_process(true)
 			var a := randf() * TAU
 			flyby.pos = Vector3(P.pos.x - cos(a) * 1600, Core.height_at(P.pos.x, P.pos.z) + 70, P.pos.z - sin(a) * 1600)
 			flyby.vel = Vector3(cos(a) * 120, 0, sin(a) * 120)
@@ -229,7 +240,7 @@ func tick(dt: float) -> void:
 		bag_shift -= dt
 		bag.rotation.y += sin(G.t * 40.0) * 0.03
 		bag.position.y += sin(G.t * 33.0) * 0.004
-	if flyby:
+	if flyby and flyby.state == "flyby":
 		flyby.pos += flyby.vel * dt
 		flyby.position = flyby.pos
 		if flyby.pos.distance_to(P.pos) > 2200: flyby.queue_free(); flyby = null
