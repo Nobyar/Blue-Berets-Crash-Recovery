@@ -13,7 +13,7 @@ const RANGE := 1500.0
 const HEAT_SHOT := 0.028     # a burst of ~35 rounds heats it to the stop
 const HEAT_COOL := 0.24      # per second once the trigger is let go
 const HEAT_OK := 0.4         # overheated: cools to this before it fires again
-const PITCH_MIN := -0.45
+const PITCH_MIN := -0.85     # steep enough to hit a swarm drone at the truck's side
 const PITCH_MAX := 0.8
 const EYE := Vector3(-0.13, 0.9, 0.95)    # the gunner's eye, on the traverse ring, above and behind the grips
 

@@ -3,7 +3,10 @@ extends RefCounted
 ## The teammate at the wheel while the player is on the .50: boards at the driver's door, drives out to a firing spot
 ## STANDOFF metres off the wreck's hull with a clear line to the hatch, and holds there for HOLD_T seconds; then
 ## brings the truck in alongside the hull and drives one slow lap round it LAP_GAP metres off the skin at LAP_V, and
-## goes back out to a firing spot to hold again before the next lap. Speed is eased (never more than
+## goes back out to a firing spot to hold again before the next lap.
+## Whenever a hostile occupant shoots at or claws the gunner, the driver leaves the route and circles that alien
+## CIRCLE_R metres out at CIRCLE_V, round its (eased) position as it moves, until it is dead, then picks the route
+## back up where it left it. Speed is eased (never more than
 ## ACCEL m/s per second) and the wheel is steered toward a point LOOK metres ahead, so the gun platform stays smooth.
 
 const STANDOFF := 50.0      # metres off the hull edge
@@ -20,6 +23,10 @@ const HOLD_T := 20.0        # seconds at the firing spot before a lap
 const LAP_GAP := 12.0       # metres off the hull on the lap
 const LAP_V := 3.5          # m/s on the lap: slow enough to aim off the side
 const LAP_STEP := 8.0       # degrees between the lap route's points
+const CIRCLE_R := 22.0      # metres round an alien that attacked the gunner
+const CIRCLE_V := 3.0       # m/s on that circle
+const CIRCLE_EASE := 0.6    # how fast the circle's centre follows the alien (1/s)
+const HULL_KEEP := 8.0      # the circle keeps this far off the hull
 
 var v: Node3D               # the truck
 var driver: Char
@@ -31,6 +38,11 @@ var lap_dir := 1.0          # +1 / -1: which way round
 var lap_ang := 0.0          # radians covered on this lap
 var lap_prev := 0.0
 var laps := 0
+var foe: Char = null        # the alien being circled
+var foe_c := Vector3.INF    # the circle's centre, easing after it
+var circ_dir := 1.0
+var resume := ""            # hold | lap: what to go back to
+var circles := 0
 
 func _init(truck: Node3D) -> void:
 	v = truck
@@ -221,6 +233,7 @@ func _follow() -> Vector3:
 ## Throttle and steering for this frame (vehicle.tick).
 func steer(dt: float) -> Vector2:
 	t_state += dt
+	_dt = dt
 	var want_v := 0.0
 	var aim := Vector3.INF
 	match state:
@@ -234,6 +247,22 @@ func steer(dt: float) -> Vector2:
 				aim = _around(_follow())
 		"hold":
 			if t_state > HOLD_T and G.wreck.has("pos"): start_lap()
+		"circle":
+			if not foe_alive():
+				_end_circle()
+			else:
+				foe_c = foe_c.lerp(Vector3(foe.pos.x, 0, foe.pos.z), 1.0 - exp(-dt * CIRCLE_EASE))
+				var rel := Vector3(v.pos.x - foe_c.x, 0, v.pos.z - foe_c.z)
+				var rn := rel.length()
+				var ang := atan2(rel.z, rel.x)
+				# a point LOOK metres on round the circle, the radius closing on CIRCLE_R as it goes
+				var a2 := ang + circ_dir * LOOK / maxf(rn, CIRCLE_R)
+				var r2 := lerpf(rn, CIRCLE_R, 0.5) if rn < CIRCLE_R * 2.5 else CIRCLE_R
+				var c := foe_c + Vector3(cos(a2), 0, sin(a2)) * r2
+				if rn > CIRCLE_R * 2.5: c = foe_c + rel / rn * CIRCLE_R   # far off: head for the near side first
+				# (a swarm drone outruns the truck and stays on it: the gun depresses far enough to reach it there)
+				want_v = CIRCLE_V if rn < CIRCLE_R * 1.6 else 5.0
+				aim = _around(_off_hull(c))
 		"lap":
 			var W: Vector3 = G.wreck.pos
 			var a := atan2(v.pos.z - W.z, v.pos.x - W.x)
@@ -281,6 +310,43 @@ func start_lap() -> void:
 	lap_prev = a0
 	set_state("lap")
 	if G.mission: G.radio(driver.role if driver else "lead", "Taking us around the hull. Nice and slow.", {"pri": 2})
+
+func foe_alive() -> bool:
+	return foe != null and is_instance_valid(foe) and not foe.dead and not foe.captured and not foe.hidden \
+		and foe.beh != "gone" and foe.hostile
+
+## An occupant went for the gunner: circle it, unless the truck is already circling a live one.
+func attacked_by(a: Char) -> void:
+	if a == null or a.dead or not a.hostile: return
+	if state in ["board", "stop"] or not G.wreck.has("pos"): return
+	if state == "circle" and foe_alive(): return
+	if state != "circle": resume = "lap" if state == "lap" else "hold"
+	foe = a
+	foe_c = Vector3(a.pos.x, 0, a.pos.z)
+	var rel := Vector3(v.pos.x - a.pos.x, 0, v.pos.z - a.pos.z)
+	var tang := Vector3(-rel.z, 0, rel.x)   # increasing angle round it
+	circ_dir = 1.0 if Core.fwd_of(v.yaw).dot(tang) >= 0.0 else -1.0
+	circles += 1
+	set_state("circle")
+	if G.mission: G.radio(driver.role if driver else "lead", "It is on us! Circling it. Light it up, Six!", {"pri": 3})
+
+func _end_circle() -> void:
+	foe = null
+	if G.mission: G.radio(driver.role if driver else "lead", "Target down. Back on the route.", {"pri": 2})
+	if resume == "lap":
+		start_lap()
+	else:
+		spot = pick_spot()
+		path = plan(v.pos, spot)
+		set_state("approach")
+
+## A circle point too near the hull moves straight out from the wreck.
+func _off_hull(p: Vector3) -> Vector3:
+	var W: Vector3 = G.wreck.pos
+	var d := Vector3(p.x - W.x, 0, p.z - W.z)
+	var keep := hull_edge(d.normalized()) + HULL_KEEP
+	if d.length() < keep: return W + d.normalized() * keep
+	return p
 
 ## A lap point inside a building's clearance moves straight out from the wreck until it is clear.
 func _clear_of_buildings(p: Vector3, W: Vector3) -> Vector3:
@@ -332,10 +398,14 @@ static func _box_closest(col: Dictionary, q: Vector2) -> Vector2:
 	var lz := clampf(dx * sn + dz * cs, -col.hd, col.hd)
 	return Vector2(col.x + lx * cs + lz * sn, col.z - lx * sn + lz * cs)
 
+var _dt := 1.0 / 30.0
+var st_k := 0.0             # the wheel as the driver holds it (rate-limited)
+const STEER_RATE := 1.4     # how fast the driver winds the wheel (full lock per second)
+
 func _drive_to(aim: Vector3, want_v: float) -> Vector2:
 	var thr := 0.0
 	if want_v < 0.05:
-		thr = -1.0 if v.speed > 0.3 else 0.0
+		thr = -0.25 if v.speed > 0.3 else 0.0   # a firm stop, about 3 m/s2, not a slam
 	else:
 		thr = clampf((want_v - v.speed) * 0.6, -THR_DN, THR_UP)
 	var st := 0.0
@@ -344,13 +414,15 @@ func _drive_to(aim: Vector3, want_v: float) -> Vector2:
 		st = clampf(err * 1.6, -1, 1)
 		# a tight turn: slow down for it so it stays a smooth arc
 		if absf(err) > 0.9: thr = minf(thr, clampf((1.6 - v.speed) * 0.6, -THR_DN, THR_UP))
-	return Vector2(thr, st)
+	st_k = move_toward(st_k, st, STEER_RATE * _dt)
+	return Vector2(thr, st_k)
 
 func label() -> String:
 	match state:
 		"board": return "DRIVER BOARDING"
 		"approach": return "MOVING TO FIRING POINT · %d M" % roundi(Vector2(spot.x - v.pos.x, spot.z - v.pos.z).length())
 		"hold": return "HOLDING %d M OFF THE WRECK · LAP IN %d S" % [roundi(STANDOFF), maxi(0, ceili(HOLD_T - t_state))]
+		"circle": return "CIRCLING THE CONTACT · %d M" % roundi(Vector2(foe.pos.x - v.pos.x, foe.pos.z - v.pos.z).length()) if foe_alive() else "CIRCLING THE CONTACT"
 		"lap": return "LAP OF THE WRECK · %d%%" % clampi(roundi(lap_ang / TAU * 100.0), 0, 100)
 		"stop": return "STOPPING"
 	return ""

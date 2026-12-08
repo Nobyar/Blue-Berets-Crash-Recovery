@@ -482,6 +482,7 @@ func _alien_ai(a: Char, dt: float) -> void:
 	var tgt := _nearest_human(a.pos)
 	var tp: Vector3 = tgt[1]
 	var td: float = tgt[2]
+	var on_gunner: bool = tgt[0] == player and player.gun != null and player.gun.run != null and G.hostile_enabled()
 	a.fire_cd -= dt
 	match a.beh:
 		"stare":
@@ -491,15 +492,19 @@ func _alien_ai(a: Char, dt: float) -> void:
 			if a.fire_cd <= 0 and td < 70 and _los(a.center(), tp + Vector3(0, 1.4, 0)):
 				a.fire_cd = randf_range(2.5, 4.0)
 				_alien_shoot(a, tp + Vector3(0, 1.3, 0), 12.0, Color(0.6, 0.85, 1.0), 38.0)
+				if on_gunner: player.gun.run.attacked_by(a)
 		"swarm":
 			a.hostile = true
 			a.move_toward(tp, 5.5, dt, 1.2)
 			if a.life > 0:
 				a.life -= dt
 				if a.life <= 0: _kill(a, Vector3.UP, "burnout"); return
-			if td < 1.8 and a.fire_cd <= 0:
+			# a drone at the gun truck leaps for the gunner up on the roof: measured on the flat there
+			var reach: float = Vector2(tp.x - a.pos.x, tp.z - a.pos.z).length() if on_gunner else td
+			if reach < (2.6 if on_gunner else 1.8) and a.fire_cd <= 0:
 				a.fire_cd = 0.8
 				if G.hostile_gate("claw"): _hurt_human(tgt[0], 9.0)
+				if on_gunner: player.gun.run.attacked_by(a)
 		"stalk":
 			if a.target_pos == Vector3.INF or a.pos.distance_to(a.target_pos) < 2.0 or randf() < dt * 0.15:
 				var ang := randf() * TAU
@@ -510,6 +515,7 @@ func _alien_ai(a: Char, dt: float) -> void:
 				a.fire_cd = randf_range(3.0, 5.0)
 				for k in 3:
 					later(k * 0.18, func(): if not a.dead: _alien_shoot(a, tp + Vector3(0, 1.3, 0), 14.0, Color(1.0, 0.45, 0.12), 70.0))
+				if on_gunner: player.gun.run.attacked_by(a)
 		"plead":
 			a.pose = "plead"
 			a.move_toward(a.pos, 0, dt)
