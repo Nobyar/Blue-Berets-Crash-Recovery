@@ -16,7 +16,7 @@ const SEG := 14
 static var _cache := {}
 
 ## role -> {part name: ArrayMesh, "len": {limb index: bone length}}
-static func parts(role: String, baked: Dictionary) -> Dictionary:
+static func parts(role: String, baked: Dictionary, meta := {}) -> Dictionary:
 	if _cache.has(role): return _cache[role]
 	var M := _mats(baked)
 	var out := {"len": {}}
@@ -28,6 +28,9 @@ static func parts(role: String, baked: Dictionary) -> Dictionary:
 		var sd := -1.0 if i < 6 else 1.0     # limb4/5 left leg, limb6/7 right leg
 		out["limb%d" % i] = thigh(M, sd, i == 4) if i % 2 == 0 else shin(M, sd)
 		out.len[i] = LEG.thigh if i % 2 == 0 else LEG.shin
+	out["chest"] = chest(M, baked, meta)
+	out["pelvis"] = pelvis(M, baked, meta)
+	out["neck"] = neck(M, baked)
 	out["boot0"] = boot(M, -1.0)
 	out["boot1"] = boot(M, 1.0)
 	out["hand0"] = glove(M, 1.0)
@@ -45,6 +48,7 @@ static func _mats(b: Dictionary) -> Dictionary:
 		"shirt": g.call("limb0", 0, Color(0.34, 0.36, 0.39)), "nylon": g.call("limb0", 1, Color(0.23, 0.24, 0.26)),
 		"hard": g.call("limb1", 1, Color(0.11, 0.12, 0.13)), "pants": g.call("limb4", 0, Color(0.31, 0.32, 0.35)),
 		"strap": g.call("limb4", 1, Color(0.14, 0.15, 0.16)), "glove": g.call("hand0", 0, Color(0.23, 0.24, 0.25)),
+		"molle": g.call("chest", 1, Color(0.24, 0.25, 0.27)), "skin": g.call("neck", 0, Color(0.6, 0.45, 0.35)),
 		"sole": g.call("boot0", 0, Color(0.04, 0.04, 0.04)), "leather": g.call("boot0", 1, Color(0.23, 0.2, 0.17)),
 	}
 
@@ -109,6 +113,27 @@ class Mb:
 	func _quad(S: Array, a: int, b: int, c: int, d: int) -> void:
 		_tri(S, a, b, c); _tri(S, a, c, d)
 
+	## Copy the surfaces of mesh `src` (skipping materials in `skip`) through transform t.
+	func add_mesh(src: ArrayMesh, t: Transform3D, skip: Array) -> void:
+		for si in src.get_surface_count():
+			var m := src.surface_get_material(si)
+			if m in skip: continue
+			var ar := src.surface_get_arrays(si)
+			var S := _s(m)
+			var b0: int = (S[0] as PackedVector3Array).size()
+			var V: PackedVector3Array = ar[Mesh.ARRAY_VERTEX]
+			var N = ar[Mesh.ARRAY_NORMAL]
+			var U = ar[Mesh.ARRAY_TEX_UV]
+			var nb := t.basis.inverse().transposed()
+			for i in V.size():
+				S[0].append(xf * (t * V[i]))
+				S[1].append((xf.basis * (nb * (N[i] if N != null else Vector3.UP))).normalized())
+				S[2].append(U[i] if U != null else Vector2.ZERO)
+			var I = ar[Mesh.ARRAY_INDEX]
+			if I == null:
+				I = PackedInt32Array(range(V.size()))
+			for i in I.size(): S[3].append(b0 + I[i])
+
 	func commit() -> ArrayMesh:
 		var am := ArrayMesh.new()
 		for m in surf:
@@ -124,7 +149,8 @@ class Mb:
 ## Loft along Y through sections [y, rx, rz_front, rz_back, ox, oz, squareness]: each ring a (super)ellipse whose front
 ## half (+Z) and back half have their own depth. `mod(y, ang) -> radius factor` sculpts muscle and folds into it.
 ## Angle 0 is +X, PI/2 the front (+Z).
-static func loft(mb: Mb, m: Material, secs: Array, n := SEG, caps := true, mod := Callable()) -> void:
+## `bend` curves the whole section back at its sides (z -= bend * x^2), for plates and panels that wrap the body.
+static func loft(mb: Mb, m: Material, secs: Array, n := SEG, caps := true, mod := Callable(), bend := 0.0) -> void:
 	var P := []
 	var C := []
 	for s in secs:
@@ -140,7 +166,8 @@ static func loft(mb: Mb, m: Material, secs: Array, n := SEG, caps := true, mod :
 			var e := 2.0 / sq
 			var cx := signf(ca) * pow(absf(ca), e); var sz := signf(sa) * pow(absf(sa), e)
 			var k := 1.0 if not mod.is_valid() else float(mod.call(y, a))
-			row.append(Vector3(ox + rx * cx * k, y, oz + (rf if sa > 0 else rb) * sz * k))
+			var px := ox + rx * cx * k
+			row.append(Vector3(px, y, oz + (rf if sa > 0 else rb) * sz * k - bend * (px - ox) * (px - ox)))
 		P.append(row)
 		C.append(Vector3(ox, y, oz))
 	mb.grid(m, P, C, true, caps, caps)
@@ -408,4 +435,88 @@ static func boot(M: Dictionary, sd: float) -> ArrayMesh:
 		var y := 0.09 + k * 0.026
 		var z := 0.062 - k * 0.0095
 		block(mb, M.hard, Vector3(0.048, 0.006, 0.006), Vector3(0, y, z), Basis(Vector3(0, 0, 1), 0.3 * (1 if k % 2 else -1)).rotated(Vector3(1, 0, 0), -0.38), 0.002, 6)
+	return mb.commit()
+
+# ---------------------------------------------------------------- torso
+## The baked part's build-time scale (op.json), so its kept gear lands where the browser game put it.
+static func _bsc(meta: Dictionary, part: String) -> Transform3D:
+	var a: Array = meta.get("scale", {}).get(part, [1, 1, 1])
+	return Transform3D(Basis.from_scale(Vector3(a[0], a[1], a[2])), Vector3.ZERO)
+
+## Chest (origin at the base of the neck, +X the operator's LEFT here, +Z the front): a man's torso, trapezius
+## sloping up into the neck, broad across the chest and lats, narrowing to the waist, in the combat shirt; over it the
+## plate carrier: front and back plates curved to the body with the shooter's cut at the top corners, cummerbund round
+## the sides, padded shoulder straps. The browser game's pouches, pack and radio stay on it (sculpted in the gear pass).
+static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary) -> ArrayMesh:
+	var mb := Mb.new()
+	var sculpt := func(y: float, a: float) -> float:
+		var k := 1.0
+		k += (_bump(a, PI / 2 - 0.55, 0.5, 0.06) + _bump(a, PI / 2 + 0.55, 0.5, 0.06)) * exp(-pow((y + 0.1) / 0.06, 2))   # pectorals
+		k += (_bump(a, -0.35, 0.45, 0.05) + _bump(a, PI + 0.35, 0.45, 0.05)) * exp(-pow((y + 0.14) / 0.09, 2))           # lats
+		return k * folds(y, a, 0.02, [-0.02])
+	loft(mb, M.shirt, [
+		[0.045, 0.06, 0.05, 0.06, 0, -0.005],
+		[0.02, 0.1, 0.062, 0.072, 0, -0.008],
+		[-0.005, 0.15, 0.078, 0.088, 0, -0.01],
+		[-0.03, 0.185, 0.094, 0.1, 0, -0.008],
+		[-0.07, 0.196, 0.112, 0.106],
+		[-0.13, 0.19, 0.122, 0.106],
+		[-0.2, 0.172, 0.118, 0.1],
+		[-0.28, 0.156, 0.108, 0.098],
+		[-0.38, 0.15, 0.104, 0.1],
+	], 22, true, sculpt)
+	# plates: curved, thick, the top corners cut away for the rifle stock
+	for side in [1.0, -1.0]:
+		var zf := 0.152 if side > 0 else -0.133
+		var tilt := -0.06 if side > 0 else 0.03
+		var keep := mb.xf
+		mb.xf = Transform3D(Basis(Vector3(1, 0, 0), tilt), Vector3(0, -0.205, zf))
+		loft(mb, M.molle, [
+			[0.155, 0.075, 0.016, 0.016, 0, 0, 4.0],
+			[0.145, 0.1, 0.019, 0.019, 0, 0, 5.0],
+			[0.095, 0.13, 0.019, 0.019, 0, 0, 6.0],
+			[0.07, 0.137, 0.019, 0.019, 0, 0, 7.0],
+			[-0.13, 0.137, 0.019, 0.019, 0, 0, 7.0],
+			[-0.155, 0.13, 0.016, 0.016, 0, 0, 5.0],
+		], 18, true, Callable(), 0.9 * side)
+		mb.xf = keep
+	# cummerbund wrapping the sides low on the ribs
+	loft(mb, M.molle, [[-0.2, 0.198, 0.13, 0.118], [-0.215, 0.204, 0.134, 0.124], [-0.34, 0.19, 0.126, 0.118], [-0.355, 0.183, 0.12, 0.112]], 22, false)
+	# padded shoulder straps from plate to plate over the trapezius
+	for sd in [-1.0, 1.0]:
+		var pth := [Vector3(sd * 0.1, -0.075, 0.15), Vector3(sd * 0.105, -0.01, 0.085), Vector3(sd * 0.11, 0.012, 0.0),
+			Vector3(sd * 0.105, -0.01, -0.08), Vector3(sd * 0.1, -0.07, -0.13)]
+		tube(mb, M.molle, pth, [[0.03, 0.009], [0.032, 0.011], [0.033, 0.012], [0.032, 0.011], [0.03, 0.009]], 8, true, Vector3(1, 0, 0))
+	# the browser game's pouches, pack, radio, tapes and kit, minus its own torso and plates
+	if baked.has("chest"): mb.add_mesh(baked.chest, _bsc(meta, "chest"), [M.shirt, M.molle])
+	return mb.commit()
+
+## Pelvis (origin between the hip joints, +X the operator's LEFT, +Z the front): hips and seat in the combat trousers,
+## glutes behind, the crotch narrowing between the thighs; the browser game's belt kit stays on it.
+static func pelvis(M: Dictionary, baked: Dictionary, meta: Dictionary) -> ArrayMesh:
+	var mb := Mb.new()
+	var sculpt := func(y: float, a: float) -> float:
+		var k := 1.0 + (_bump(a, -PI / 2 + 0.6, 0.5, 0.07) + _bump(a, -PI / 2 - 0.6, 0.5, 0.07)) * exp(-pow((y + 0.03) / 0.06, 2))   # glutes
+		return k * folds(y, a, 0.02, [-0.12])
+	loft(mb, M.pants, [
+		[0.3, 0.15, 0.1, 0.094],
+		[0.16, 0.152, 0.1, 0.096],
+		[0.07, 0.16, 0.098, 0.102],
+		[0.0, 0.158, 0.094, 0.104],
+		[-0.06, 0.14, 0.086, 0.1],
+		[-0.1, 0.105, 0.07, 0.08],
+		[-0.13, 0.05, 0.04, 0.045],
+		[-0.14, 0.015, 0.015, 0.015],
+	], 22, true, sculpt)
+	if baked.has("pelvis"): mb.add_mesh(baked.pelvis, _bsc(meta, "pelvis"), [M.pants])
+	return mb.commit()
+
+## Neck (placed along the line from the base of the neck to the skull, length 1 here): thick, flaring into the
+## trapezius at the base, the shirt's collar round it. Uses the baked neck's material (skin, or a gaiter).
+static func neck(M: Dictionary, baked: Dictionary) -> ArrayMesh:
+	var mb := Mb.new()
+	loft(mb, M.skin, [[-0.55, 0.075, 0.066, 0.078], [-0.3, 0.062, 0.058, 0.066], [0.0, 0.057, 0.055, 0.06], [0.3, 0.056, 0.054, 0.058],
+		[0.55, 0.054, 0.05, 0.056]], SEG, false, func(y: float, a: float) -> float:
+			return 1.0 + _bump(a, PI / 2, 0.35, 0.06) * exp(-pow((y - 0.05) / 0.18, 2)))   # Adam's apple / throat
+	loft(mb, M.shirt, [[-0.58, 0.08, 0.07, 0.083], [-0.36, 0.068, 0.063, 0.073], [-0.3, 0.07, 0.066, 0.076]], SEG, false)
 	return mb.commit()
