@@ -18,7 +18,7 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 #ldt { position: absolute; top: max(4vh, env(safe-area-inset-top)); left: 0; right: 0; text-align: center; pointer-events: none; }
 #ldt h1 { margin: 0; font-size: clamp(20px, 4.6vw, 40px); letter-spacing: .18em; color: #e8f6ff; text-shadow: 0 0 18px #46f59a55; font-weight: 700; }
 #ldt div { margin-top: .5em; font-size: clamp(10px, 1.6vw, 13px); letter-spacing: .3em; color: #46f59a; opacity: .8; }
-#ldhint { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font-size: 12px; letter-spacing: .2em; color: #8ab; opacity: .7; pointer-events: none; transition: opacity 1s; }
+#ldt #ldhint { margin-top: 1.4em; text-align: inherit; font-size: 11px; letter-spacing: .2em; color: #8ab; opacity: .7; pointer-events: none; transition: opacity 1s; }
 #ldb { position: absolute; left: 50%; bottom: max(3vh, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(640px, 92vw); }
 #lore { background: #07121acc; border: 1px solid #46f59a44; border-left: 3px solid #46f59a; padding: 12px 14px 10px; margin-bottom: 14px; min-height: 96px; box-shadow: 0 0 24px #0008; }
 #lore .h { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; letter-spacing: .22em; color: #46f59a; }
@@ -39,6 +39,16 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 #ld.ready #bar, #ld.ready #st { display: none; }
 @keyframes gopulse { 50% { box-shadow: 0 0 30px #46f59a99, inset 0 0 20px #46f59a55; } }
 #ldt .sp { margin-top: .9em; font-size: clamp(9px, 1.4vw, 11px); letter-spacing: .32em; opacity: .65; }
+/* phones held sideways and other short screens: the crash file moves to the lower right so the saucer has the sky */
+@media (max-height: 520px) and (min-aspect-ratio: 4/3) {
+  #ldt { text-align: left; left: max(4vw, env(safe-area-inset-left)); }
+  #ldt h1 { font-size: 22px; } #ldt div { font-size: 10px; } #ldt .sp, #ldt #ldhint { font-size: 9px; }
+  #ldb { left: auto; right: max(3vw, env(safe-area-inset-right)); transform: none; width: min(400px, 46vw); bottom: max(3vh, env(safe-area-inset-bottom)); }
+  #lore { padding: 8px 10px 7px; margin-bottom: 8px; min-height: 0; }
+  #lore .t { font-size: 13px; margin: 5px 0 3px; } #lore .x { font-size: 11px; line-height: 1.35; } #lore .f { font-size: 10px; }
+  #go { padding: 10px 0; font-size: 14px; }
+}
+@media (max-height: 380px) and (min-aspect-ratio: 4/3) { #lore .x { display: none; } }
 #err { display: none; margin-top: 10px; padding: 10px; background: #3a1b22; border: 1px solid #9b3943; color: #f3dada; font-size: 13px; line-height: 1.35; }
 </style>
 $GODOT_HEAD_INCLUDE
@@ -49,8 +59,7 @@ $GODOT_HEAD_INCLUDE
 
 <div id="ld">
   <canvas id="ldc"></canvas>
-  <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div><div class="sp" id="ldsp"></div></div>
-  <div id="ldhint">DRAG THE SAUCER</div>
+  <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div><div class="sp" id="ldsp"></div><div id="ldhint">DRAG THE SAUCER</div></div>
   <div id="ldb">
     <div id="lore">
       <div class="h"><span>CRASH FILES · <span id="lyr"></span></span><button id="lnext" type="button">NEXT &#8250;</button></div>
@@ -74,13 +83,14 @@ $GODOT_HEAD_INCLUDE
   const u = { x: 0, y: 0, vx: 0, vy: 0, bank: 0, yaw: 0, spin: 0, glow: 0 };
   const p = { down: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, ox: 0, oy: 0, call: false };
   let idle = 9, wand = 0, sparks = [];
-  const an = { x: 0, y: 0 };   // where it hovers when left alone; drifts back toward the middle
+  const an = { x: 0, y: 0 };   // where it hovers when left alone; drifts back toward home
+  const home = () => (H < 520 && W > H * 1.33) ? [W * 0.3, H * 0.48] : [W * 0.5, H * 0.36];   // short landscape: left of the crash file
   const SPINS = { grey: 1.5, insectoid: 2.2, reptilian: 0, nordic: 0 };
   function size(m) {
     W = m.w; H = m.h; dpr = m.dpr; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     stars = [];
     for (let i = 0; i < Math.min(260, W * H / 4000); i++) stars.push([Math.random() * W, Math.random() * H * 0.85, Math.random() * 1.3 + 0.2, Math.random() * 6.28, Math.random() * 0.6 + 0.2]);
-    if (!u.x) { u.x = an.x = W * 0.5; u.y = an.y = H * 0.36; }
+    if (!u.x) { [u.x, u.y] = home(); an.x = u.x; an.y = u.y; }
   }
   const R = () => Math.max(120, Math.min(360, Math.min(W, H) * 0.42)) * 0.5;   // half the sprite's drawn width
   const hh = () => meta ? R() * meta.h / meta.w : R() * 0.3;
@@ -119,7 +129,7 @@ $GODOT_HEAD_INCLUDE
       }
       // left alone: a lazy figure-of-eight around a point that eases back toward the middle of the sky
       const k = Math.min(1, (t - wand) / 5), e = 1 - Math.exp(-dt * 0.25);
-      an.x += (W * 0.5 - an.x) * e; an.y += (H * 0.36 - an.y) * e;
+      const hm = home(); an.x += (hm[0] - an.x) * e; an.y += (hm[1] - an.y) * e;
       gx = an.x + Math.sin((t - wand) * 0.42) * W * 0.16 * k; gy = an.y + Math.sin((t - wand) * 0.84) * H * 0.05 * k;
       w = 1.8;
     }
@@ -368,16 +378,33 @@ window.bbFetchPack = function (id) {
   const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
   if (missing.length !== 0) { fail('This browser is missing features the game needs:\n' + missing.join(', ')); return; }
   const mb = (b) => (b / 1048576).toFixed(0);
+  /* Download speed and time left from the last few seconds; the last map site picked (main.gd remembers it in
+     localStorage) starts downloading the moment the game itself is in, so DEPLOY rarely waits. */
+  const t0 = performance.now(), hist = [];
+  let mapGo = false;
+  function prefetchMap() {
+    if (mapGo) return; mapGo = true;
+    let m = 'desert'; try { m = localStorage.getItem('bb_map') || 'desert'; } catch (_) {}
+    if (!/^(desert|antarctic|jungle|tundra)$/.test(m)) m = 'desert';
+    window.bbFetchPack(m);
+  }
   engine.startGame({
     onProgress: function (cur, tot) {
       if (cur > 0 && tot > 0) {
         bar.classList.remove('busy'); fill.style.width = (100 * cur / tot).toFixed(1) + '%';
-        str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB';
-        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; }
+        const now = performance.now(); hist.push([now, cur]); while (hist.length > 2 && now - hist[0][0] > 4000) hist.shift();
+        let tail = '';
+        if (now - t0 > 1500 && hist.length > 1 && cur < tot) {
+          const rate = (cur - hist[0][1]) / Math.max(0.001, (now - hist[0][0]) / 1000);
+          if (rate > 0) { const left = Math.ceil((tot - cur) / rate); tail = ' · ' + (rate / 1048576).toFixed(1) + ' MB/s · ' + (left > 90 ? Math.ceil(left / 60) + ' MIN' : left + ' S') + ' LEFT'; }
+        }
+        str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB' + tail;
+        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; str.textContent = mb(tot) + ' MB'; prefetchMap(); }
       } else { bar.classList.add('busy'); }
     },
   }).then(() => {
-    stl.textContent = 'PREPARING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
+    stl.textContent = 'BUILDING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
+    prefetchMap();
     setTimeout(window.bbReady, 45000);
   }, fail);
 }());

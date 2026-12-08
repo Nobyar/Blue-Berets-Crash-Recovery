@@ -60,6 +60,9 @@ func _ready() -> void:
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
+	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
+		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
+		if Core.MAPS.has(m): map_sel = m
 	_build_menu()
 	# Web: the page's loading screen (web/shell.html) stays up until the menu has drawn a couple of frames.
 	if OS.has_feature("web"):

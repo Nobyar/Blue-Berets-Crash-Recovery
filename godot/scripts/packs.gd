@@ -13,7 +13,10 @@ static var last_err := ""
 ## Start fetching a map's pack in the background (the menu calls this for the chosen site), so it is usually there by
 ## the time the player taps DEPLOY.
 static func prefetch(id: String) -> void:
-	if have(id) or not OS.has_feature("web"): return
+	if not OS.has_feature("web"): return
+	# remembered for the next visit: the loading screen starts fetching this map as soon as the game itself is in
+	JavaScriptBridge.eval("try { localStorage.setItem('bb_map', '%s') } catch (e) {}" % id, true)
+	if have(id): return
 	JavaScriptBridge.eval("window.bbFetchPack && window.bbFetchPack('%s')" % id, true)
 
 static func have(id: String) -> bool:
