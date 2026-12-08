@@ -19,6 +19,15 @@ const HEAT_OK := 0.4         # overheated: cools to this before it fires again
 const PITCH_MIN := -0.85     # steep enough to hit a swarm drone at the truck's side
 const PITCH_MAX := 0.8
 const EYE := Vector3(-0.13, 0.9, 0.95)    # the gunner's eye, on the traverse ring, above and behind the grips
+# iron sights (cradle frame): a peep ring on the rear leaf and a front post with guard ears, both on one line
+# parallel to the bore, so what sits on the post tip is what the round hits (hitscan, no drop at these ranges)
+const SIGHT_Y := 0.262
+const SIGHT_REAR_Z := 0.22
+const SIGHT_FRONT_Z := -0.32
+const SIGHT_EYE := Vector3(0, SIGHT_Y, SIGHT_REAR_Z + 0.38)   # over the backplate, cheek on the spade grips
+const ADS_ZOOM := 3.0         # field of view divided by this on the sights
+const ADS_SPEED := 4.5        # per second: about a quarter second onto the sights
+const ADS_SPREAD := 0.45      # spread multiplier on the sights (braced, both hands on the spades)
 
 var v: Node3D                 # the truck
 var top := 1.9                # roof height in the truck's frame
@@ -32,6 +41,7 @@ var heat := 0.0
 var hot := false
 var cd := 0.0
 var last_shot := -9.0
+var last_dir := Vector3.ZERO  # the last round's direction, spread included (tests)
 var kick := 0.0
 var shots := 0
 var snd: Node                 # the firing loop (flat for the player's own gun, 3D for a teammate's)
@@ -61,8 +71,8 @@ func _build() -> void:
 	top = hi
 	position = Vector3(0, top, 0.35)
 	var olive := Mk.metal(Color(0.21, 0.22, 0.17), 0.6, 0.5)
-	var steel := Mk.metal(Color(0.09, 0.09, 0.09), 0.38, 0.9)
-	var dark := Mk.metal(Color(0.05, 0.05, 0.05), 0.5, 0.7)
+	var steel := Mk.metal(Color(0.09, 0.09, 0.09), 0.55, 0.85)   # parkerized: dull, not a mirror for the sky down the sights
+	var dark := Mk.metal(Color(0.05, 0.05, 0.05), 0.8, 0.55)
 	# the ring mount on the roof
 	Mk.cyl(self, 0.3, 0.34, 0.07, olive, Vector3(0, 0.035, 0), Vector3.ZERO, 20)
 	ring = Node3D.new(); add_child(ring)
@@ -77,9 +87,26 @@ func _build() -> void:
 		Mk.cyl(cradle, 0.018, 0.018, 0.17, dark, Vector3(sx, 0.07, 0.43), Vector3(PI / 2, 0, 0), 8)
 		Mk.cyl(cradle, 0.017, 0.017, 0.1, dark, Vector3(sx, 0.07, 0.52), Vector3.ZERO, 10)
 	Mk.box(cradle, Vector3(0.07, 0.035, 0.04), dark, Vector3(0, 0.08, 0.44))    # butterfly trigger
-	# rear sight leaf and front post
-	Mk.box(cradle, Vector3(0.05, 0.07, 0.012), dark, Vector3(0, 0.25, 0.22))
-	Mk.box(cradle, Vector3(0.012, 0.06, 0.012), dark, Vector3(0, 0.205, -0.32))
+	# rear sight: a folding leaf on its base with a peep ring centred on the sight line
+	var sz := SIGHT_REAR_Z
+	Mk.box(cradle, Vector3(0.06, 0.025, 0.04), dark, Vector3(0, 0.2, sz))                       # leaf base
+	for sx in [-0.024, 0.024]:
+		Mk.box(cradle, Vector3(0.004, 0.075, 0.005), dark, Vector3(sx, 0.245, sz))                # leaf sides
+	for k in 14:
+		var an := TAU * k / 14.0
+		Mk.box(cradle, Vector3(0.0045, 0.0022, 0.005), dark, Vector3(cos(an) * 0.0085, SIGHT_Y + sin(an) * 0.0085, sz), Vector3(0, 0, an + PI / 2))
+	Mk.box(cradle, Vector3(0.0145, 0.002, 0.004), dark, Vector3(-0.0165, SIGHT_Y, sz))            # aperture slide to the leaf
+	Mk.box(cradle, Vector3(0.0145, 0.002, 0.004), dark, Vector3(0.0165, SIGHT_Y, sz))
+	# front sight: a post whose flat tip sits on the sight line, between two guard ears, a fleck of luminous paint on top
+	var fz := SIGHT_FRONT_Z
+	Mk.box(cradle, Vector3(0.05, 0.03, 0.03), dark, Vector3(0, 0.205, fz))                         # base on the jacket
+	Mk.box(cradle, Vector3(0.003, SIGHT_Y - 0.22, 0.006), dark, Vector3(0, (SIGHT_Y + 0.22) / 2.0, fz))
+	for sx in [-0.017, 0.017]:
+		Mk.box(cradle, Vector3(0.005, 0.05, 0.012), dark, Vector3(sx, 0.245, fz))
+	var dot := StandardMaterial3D.new()
+	dot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot.albedo_color = Color(0.55, 1.0, 0.6)
+	Mk.box(cradle, Vector3(0.003, 0.0014, 0.004), dot, Vector3(0, SIGHT_Y - 0.0007, fz))
 	# barrel: the perforated jacket at the receiver, the long barrel, the flash hider
 	Mk.cyl(cradle, 0.052, 0.052, 0.28, steel, Vector3(0, 0.08, -0.48), Vector3(PI / 2, 0, 0), 14)
 	for k in 5:
@@ -129,6 +156,10 @@ func barrel_dir() -> Vector3:
 
 func eye_world() -> Vector3:
 	return ring.global_transform * EYE
+
+## The eye behind the rear sight, on the sight line (moves back with the cradle on recoil).
+func sight_eye_world() -> Vector3:
+	return cradle.global_transform * SIGHT_EYE
 
 func tick(dt: float) -> void:
 	_sound_tick()
@@ -289,7 +320,7 @@ func _exit_tree() -> void:
 		if is_instance_valid(e.node): e.node.queue_free()
 
 ## Pull the trigger this frame. from/dir: the line of fire (the player's view, or the barrel). Returns true on a shot.
-func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
+func trigger(from: Vector3, dir: Vector3, by_player: bool, sights := 0.0) -> bool:
 	if cd > 0 or hot: return false
 	cd += 60.0 / RPM
 	if cd < 0: cd = 0.0
@@ -300,9 +331,10 @@ func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
 	kick = 1.0
 	flash.fire(3.2)
 	light.light_energy = 9.0
-	var spread := SPREAD + absf(v.speed) * SPREAD_MOVE
+	var spread := (SPREAD + absf(v.speed) * SPREAD_MOVE) * lerpf(1.0, ADS_SPREAD, sights)
 	var b := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
 	var d := (dir + b.x * randf_range(-spread, spread) + b.y * randf_range(-spread, spread)).normalized()
+	last_dir = d
 	_sound_on(by_player)
 	_eject()
 	if by_player and G.stats: G.stats.shots = G.stats.get("shots", 0) + 1

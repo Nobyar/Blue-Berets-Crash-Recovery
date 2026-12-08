@@ -291,15 +291,27 @@ func _gun_hud(p, W: float, H: float, rx: float) -> void:
 	draw_rect(Rect2(W - rx - 200, H - 44, 200 * g.heat, 8), hc)
 	_txt("OVERHEATED" if g.hot else "BARREL HEAT", Vector2(W - rx - 200, H - 50), 12, hc)
 	var cc := Vector2(W / 2, H / 2)
-	var sp := 14.0 + absf(p.gun.speed) * 2.0
-	draw_arc(cc, sp, 0, TAU, 40, Color(1, 1, 1, 0.75), 1.5)
-	draw_circle(cc, 1.6, Color(1, 1, 1, 0.9))
-	for v_ in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1)]:
-		draw_line(cc + v_ * (sp + 4), cc + v_ * (sp + 14), Color(1, 1, 1, 0.75), 1.5)
+	var hip: float = clampf(1.0 - p.ads * 1.6, 0.0, 1.0)   # the ring fades as the iron sights come up: they are the aim
+	if hip > 0.0:
+		var sp := 14.0 + absf(p.gun.speed) * 2.0
+		draw_arc(cc, sp, 0, TAU, 40, Color(1, 1, 1, 0.75 * hip), 1.5)
+		draw_circle(cc, 1.6, Color(1, 1, 1, 0.9 * hip))
+		for v_ in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1)]:
+			draw_line(cc + v_ * (sp + 4), cc + v_ * (sp + 14), Color(1, 1, 1, 0.75 * hip), 1.5)
+	if p.ads > 0.6:
+		# a soft dark edge round the view, and the range to what the post is on, set off to the lower right
+		var va: float = (p.ads - 0.6) / 0.4
+		for i in 6:
+			var r := maxf(W, H) * (0.62 + i * 0.05)
+			draw_arc(cc, r, 0, TAU, 64, Color(0, 0, 0, 0.09 * va), maxf(W, H) * 0.05)
+		var rg := "RANGE ---- m" if p.gun_range < 0 else "RANGE %d m" % int(round(p.gun_range))
+		_txt(rg, cc + Vector2(60, 70), 13, Color(NEON, 0.85 * va))
+		_txt("x%.1f" % Gun50.ADS_ZOOM, cc + Vector2(60, 88), 11, Color(0.9, 0.9, 0.9, 0.6 * va))
 	var r = p.gun.run
 	var st: String = r.label() if r else ""
 	var ctl = G.controls
-	var how := "Hold FIRE to shoot" if ctl and ctl.touch else ("RT fire   ·   Y get off the gun" if ctl and ctl.pad_on else "Hold LMB to fire   ·   [F] get off the gun")
+	var how := "Hold FIRE to shoot   ·   AIM for the sights" if ctl and ctl.touch else ("RT fire   ·   LT sights   ·   Y get off the gun" if ctl and ctl.pad_on else "Hold LMB to fire   ·   RMB sights   ·   [F] get off the gun")
+	if p.ads > 0.5: st = ""; how = ""   # keep the sight picture clean
 	_txt(st, Vector2(W / 2 - 250, H / 2 + 60), 15, NEON, HORIZONTAL_ALIGNMENT_CENTER, 500)
 	_txt(how, Vector2(W / 2 - 250, H / 2 + 82), 13, Color(0.9, 0.9, 0.9, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 500)
 

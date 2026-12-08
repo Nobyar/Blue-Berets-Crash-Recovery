@@ -199,7 +199,8 @@ func hit(k: Key) -> bool:
 func tick(dt: float) -> void:
 	_ears(dt)
 	var bf: float = G.settings.get("fov", BASE_FOV)
-	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, wdef().ads_fov / bf * float(G.settings.get("adsSens", 1.0)), ads))
+	var afov: float = (bf / Gun50.ADS_ZOOM) if gun else wdef().ads_fov
+	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, afov / bf * float(G.settings.get("adsSens", 1.0)), ads))
 	# controller and touch look (already in mouse counts)
 	if G.controls: _mouse += G.controls.look
 	if frozen > 0: frozen -= dt; _mouse *= 0.04
@@ -232,7 +233,7 @@ func tick(dt: float) -> void:
 	if hit(KEY_T) and veh == null and gun == null and G.mission: G.mission.pulse(false)
 	if veh and veh.kind == "pulse" and (_lmb_pressed or (G.controls and G.controls.fire_pressed)) and G.mission: G.mission.pulse(true)
 	if gun:
-		_gunner()
+		_gunner(dt)
 		_pressed.clear()
 		_lmb_pressed = false
 		if G.controls: G.controls.consume()
@@ -260,8 +261,14 @@ func tick(dt: float) -> void:
 	if G.controls: G.controls.consume()
 
 ## On the .50: the view is the aim. The mission places the camera after the truck has moved (gun_cam).
-func _gunner() -> void:
-	ads = 0.0; sprinting = false; reload_t = 0.0
+var gun_range := -1.0     # metres to what the .50's sights are on (ground or alien), -1 when nothing in range
+var _range_t := 0.0
+
+func _gunner(dt: float) -> void:
+	sprinting = false; reload_t = 0.0
+	# aim down the M2's iron sights: AIM / right mouse / left trigger, hold or toggle as for the rifles
+	var c := G.controls
+	ads = move_toward(ads, 1.0 if (_rmb or (c != null and c.aim)) else 0.0, dt * Gun50.ADS_SPEED)
 	pitch = clampf(pitch, Gun50.PITCH_MIN, Gun50.PITCH_MAX)
 	vm_root.visible = false
 	muzzle_flash.visible = false
@@ -269,9 +276,9 @@ func _gunner() -> void:
 	var g: Gun50 = gun.gun50
 	var trig := _lmb or (G.controls != null and G.controls.fire)
 	var dir := -cam.global_basis.z
-	if trig and g.trigger(cam.global_position, dir, true):
-		shake = maxf(shake, 0.34)
-		rec_p += 0.0045
+	if trig and g.trigger(cam.global_position, dir, true, ads):
+		shake = maxf(shake, lerpf(0.34, 0.22, ads))
+		rec_p += lerpf(0.0045, 0.003, ads)   # braced on the spade grips, eye on the sights
 		last_shot = G.t
 	if hit(KEY_F) and G.mission: G.mission.gun_off()
 
@@ -279,15 +286,25 @@ func gun_cam(dt: float) -> void:
 	var g: Gun50 = gun.gun50
 	shake = maxf(0.0, shake - dt * 1.6)
 	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
-	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
+	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0)) * lerpf(1.0, 0.45, ads)
+	var a := ads * ads * (3.0 - 2.0 * ads)
 	position = g.eye_world()
 	rotation = Vector3.ZERO
 	cam.position = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + randf_range(-sk, sk), yaw + randf_range(-sk, sk), -gun.roll_r * 0.35 + randf_range(-sk, sk) * 0.5)
+	cam.rotation = Vector3(pitch + rec_p + randf_range(-sk, sk), yaw + randf_range(-sk, sk), lerpf(-gun.roll_r * 0.35, 0.0, a) + randf_range(-sk, sk) * 0.5)
 	var bf: float = G.settings.get("fov", BASE_FOV)
-	cam.fov = lerpf(cam.fov, bf, 1.0 - exp(-dt * 14))
+	cam.fov = lerpf(cam.fov, lerpf(bf, bf / Gun50.ADS_ZOOM, a), 1.0 - exp(-dt * 14))
 	g.aim_world(-cam.global_basis.z)
-	pos = position - Vector3(0, 1.45, 0)
+	if a > 0.0:
+		# the gun now points where the view does: slide the eye down behind the rear aperture, on the line of the
+		# front post (parallel to the bore), riding the recoil with the cradle
+		position = position.lerp(g.sight_eye_world(), a)
+	pos = g.eye_world() - Vector3(0, 1.45, 0)
+	_range_t -= dt
+	if _range_t <= 0.0:
+		_range_t = 0.25
+		var res: Dictionary = shoot_ray(cam.global_position, -cam.global_basis.z, Gun50.RANGE)
+		gun_range = cam.global_position.distance_to(res.point) if res.has("char") or res.has("ground") else -1.0
 
 func _move(dt: float) -> void:
 	if hit(KEY_C): stance = 0 if stance == 1 else 1
