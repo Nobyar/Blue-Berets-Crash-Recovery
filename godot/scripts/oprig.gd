@@ -23,6 +23,7 @@ var fa := 0.3
 var sl := 0.45
 var look := Vector3.ZERO
 var pts: Array = []
+var body := {}   # OpBody's sculpted parts for this role (they replace the baked ones) and their bone lengths
 
 func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 	M = meta()[role]
@@ -37,10 +38,11 @@ func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 			if n: mm[nm] = _merge(n)
 		_merged[role] = mm
 	scn.free()
+	body = OpBody.parts(role, _merged[role])
 	for nm in _merged[role]:
 		var mi := MeshInstance3D.new()
 		mi.name = nm
-		mi.mesh = _merged[role][nm]
+		mi.mesh = body.get(nm, _merged[role][nm])
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		c.add_child(mi)
 		parts[nm] = mi
@@ -234,13 +236,21 @@ func pose(c: Char, dt: float) -> void:
 		var d := minf((out[e[1]] as Vector3).distance_to(out[e[0]]), Lg * 1.99)
 		var off := sqrt(maxf(Lg * Lg - d * d / 4, 0))
 		out[e[2]] = (out[e[1]] + out[e[0]]) * 0.5 + f * off + r * (e[3] * off * 0.14)
+	# arms: upper arm and forearm at their real lengths (OpBody.ARM), elbow found on the circle the two bones allow
+	var LU: float = OpBody.ARM.upper * Hh / 1.8
+	var LF: float = OpBody.ARM.fore * Hh / 1.8
 	for e in [[3, 5, 7, -1.0], [4, 6, 8, 1.0]]:
-		var La := 0.158 * Hh
-		var d := minf((out[e[0]] as Vector3).distance_to(out[e[2]]), La * 1.98)
-		var off := sqrt(maxf(La * La - d * d / 4, 0))
+		var S: Vector3 = out[e[0]]
+		var dv: Vector3 = out[e[2]] - S
+		var d := clampf(dv.length(), absf(LU - LF) + 1e-3, (LU + LF) * 0.995)
+		var dir := dv.normalized() if dv.length_squared() > 1e-8 else Vector3.DOWN
+		var a := (d * d + LU * LU - LF * LF) / (2 * d)
+		var h := sqrt(maxf(LU * LU - a * a, 0))
 		var ax: Vector3 = (Vector3(0, -0.8, 0) + r * (e[3] * 0.55) - f * 0.35).normalized()
 		if kneel: ax = (r * e[3]).normalized()
-		out[e[1]] = (out[e[0]] + out[e[2]]) * 0.5 + ax * off
+		var perp := ax - dir * ax.dot(dir)
+		perp = perp.normalized() if perp.length_squared() > 1e-6 else ax
+		out[e[1]] = S + dir * a + perp * h
 
 func draw(c: Char, dt: float) -> void:
 	if c.dead: return
@@ -269,7 +279,9 @@ func draw(c: Char, dt: float) -> void:
 		y /= ln
 		var ref := (fw + up * 0.4) if i < 4 else (t2 + up * 0.5)
 		var k := (0.9 + 0.1 * wf) if i < 4 else wf
-		_place("limb%d" % i, a + y * ln * 0.5, basis_y(y, ref), Vector3(s * k, ln / float(M.len[i]), s * k))
+		var L0 := float(M.len[i])
+		if body.len.has(i): k = s * (0.97 + 0.03 * wf); L0 = float(body.len[i]) * s
+		_place("limb%d" % i, a + y * ln * 0.5, basis_y(y, ref), Vector3(s * k, ln / L0, s * k))
 	# hands at the wrists, palms in (and round the rifle when carrying it)
 	for e in [[5, 7, 1.0, "hand0"], [6, 8, -1.0, "hand1"]]:
 		var y2: Vector3 = (p[e[1]] - p[e[0]]).normalized()

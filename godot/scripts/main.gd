@@ -1035,7 +1035,7 @@ func _soak(a: Array) -> void:
 	get_tree().quit(0 if ok else 1)
 
 ## Line-up of operators for looking at the character models: idle, walking, running, aiming, kneeling, down.
-## --ops <map> <out.png> [cam distance] [yaw offset deg]
+## --ops <map> <out.png> [cam distance] [yaw offset deg] [operator 0-5 to frame, chest high]
 func _ops(a: Array, aliens := false) -> void:
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
@@ -1061,6 +1061,17 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
+	for c in cs.slice(0, 1 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+		var tri := 0
+		var sf := 0
+		for mi in c.find_children("*", "MeshInstance3D", true, false):
+			var m: Mesh = (mi as MeshInstance3D).mesh
+			if m == null: continue
+			for si in m.get_surface_count():
+				var ar := m.surface_get_arrays(si)
+				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
+				sf += 1
+		print("figure %s: %d triangles, %d surfaces" % [roles[cs.find(c)], tri, sf])
 	for k in 30:
 		await get_tree().process_frame
 		cs[5].animate(1.0 / 30.0)
@@ -1068,6 +1079,9 @@ func _ops(a: Array, aliens := false) -> void:
 	var dist := float(a[3]) if a.size() > 3 else 9.0
 	var yo := deg_to_rad(float(a[4])) if a.size() > 4 else 0.0
 	var ctr := F + Vector3(0, Core.height_at(F.x, F.z) - F.y + 1.0, 0)
+	if a.size() > 5:
+		var fc: Char = cs[int(a[5])]
+		ctr = fc.global_position + Vector3(0, 1.15, 0)
 	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
 	cam.look_at(ctr, Vector3.UP)
 	cam.current = true
