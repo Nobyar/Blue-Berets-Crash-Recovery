@@ -68,7 +68,7 @@ func _ready() -> void:
 	for k in lines.size():
 		var d := ColorRect.new(); d.custom_minimum_size = Vector2(22, 5); d.size_flags_vertical = Control.SIZE_SHRINK_CENTER; d.color = Color(GREEN, 0.2); dots.add_child(d)
 	next_b = _btn(bar, "NEXT ›", func(): _go(i + 1))
-	_btn(bar, "CLOSE ✕", close)
+	_btn(bar, "CLOSE ×", close)
 	end_row = HBoxContainer.new(); end_row.alignment = BoxContainer.ALIGNMENT_CENTER; end_row.add_theme_constant_override("separation", 16)
 	end_row.visible = false; col.add_child(end_row)
 	_lab(end_row, "END OF BRIEFING", 15, Color(GREEN, 0.8))

@@ -184,7 +184,7 @@ func _draw_overlay() -> void:
 		var c := Color(0.94, 0.75, 0.59, 1.0 - a) if k_.unc else Color(1, 1, 1, 0.8 * (1.0 - a))
 		o.draw_dashed_line(p0[0], p1[0], c, 1.0, 5.0)
 		o.draw_rect(Rect2(p1[0] - Vector2(2, 2), Vector2(4, 4)), c)
-		o.draw_string(f, p1[0] + Vector2(7, -5), k_.id + (" ◆" if k_.unc else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, c)
+		o.draw_string(f, p1[0] + Vector2(7, -5), k_.id + (" •" if k_.unc else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, c)
 	# sensor furniture: frame, ticks, scale bar, timestamp and a slow scan line
 	var fc := Color(0.78, 0.82, 0.8, 0.3)
 	o.draw_rect(Rect2(14, 14, W - 28, H - 28), fc, false, 1.0)
