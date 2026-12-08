@@ -1571,6 +1571,7 @@ func _crash_test(a: Array) -> void:
 		if i <= 80 or i % 15 == 0: await get_tree().process_frame   # a drawn frame per step at first: with --fixed-fps 30 particles keep game time
 	print("crash: view kick max %.1f deg, shake max %.2f, white flash %.2f, slow-motion %d frames, pressure wave at +%.2f s (sound %.2f s), ears %.2f, shoved %.1f m/s" % [rad_to_deg(max_rot), max_shake, max_white, slow_steps, wave_t, d / 343.0, max_ear, push])
 	print("CRASH DONE")
+	get_tree().quit()
 
 ## --lag <map> [species]: walks and turns the player on real frames out in the open and reports frame-time hitches
 ## per 360-degree lap (a hitch = a frame over twice the median), then checks the dynamic resolution steps and the
@@ -1620,6 +1621,7 @@ func _lag_test(a: Array) -> void:
 		var before: float = c[1]
 		print("lag budget %s (%s): 3D pixels before %.2f M, after %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
 	print("LAG DONE")
+	get_tree().quit()
 
 ## Muzzle flash look: --muzzle <outdir> [tod]. Out in the open, fires each gun once and saves the frame it shows, plus a
 ## close crop around the muzzle (ads off, so the flash sits where the player sees it most).
