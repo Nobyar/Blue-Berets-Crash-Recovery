@@ -42,6 +42,8 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
 	if args.size() > 0 and args[0] == "--record": _record_test(); return
 	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
+	if args.size() > 0 and args[0] == "--hitch": G.prof_on = true; await _soak(args); return
+	if args.size() > 0 and args[0] == "--oneoff": await _oneoff_test(args); return
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
@@ -160,6 +162,9 @@ func _start_game() -> void:
 	layer.add_child(hud)
 	playing = true
 	Settings.apply()
+	# fill the plants round the player now, under the loading cover; the first fill otherwise ran whole on the first
+	# frame of play (14 ms here, several times that on a phone)
+	world.update_grass(G.player.pos, 99)
 	if not G.controls.touch: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # ---------------------------------------------------------------- menu
@@ -430,14 +435,18 @@ func _process(dt: float) -> void:
 	if not playing or paused: return
 	dt *= G.slow_scale(raw)
 	G.t += dt
+	G.pstart()
 	world.update_time(dt)
+	G.pmark("sky")
 	var kc = G.mission.killcam
 	if kc and kc.active():
 		kc.tick(dt / maxf(Engine.time_scale, 0.01))
 	else:
 		G.player.tick(dt)
+	G.pmark("player")
 	G.mission.tick(dt)
 	if G.amb: G.amb.tick(dt)
+	G.pmark("sound")
 
 func _unhandled_input(e: InputEvent) -> void:
 	if G.phase == "menu" and room and not playing and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -807,16 +816,20 @@ func _save(path: String) -> void:
 ## One simulated frame of the game loop (test modes), kill cam slow motion included.
 func _tick1(dt: float) -> void:
 	dt *= G.slow_scale(dt)
+	G.pstart()
 	var kc = G.mission.killcam
 	var sd := dt
 	if kc and kc.active():
 		kc.tick(dt); sd = dt * Engine.time_scale
 	else:
 		G.player.tick(dt)
+	G.pmark("player")
 	G.t += sd
 	world.update_time(sd)
+	G.pmark("sky")
 	G.mission.tick(sd)
 	if G.amb: G.amb.tick(sd)
+	G.pmark("sound")
 
 func _step(n: int, dt: float = 1.0 / 30.0) -> void:
 	for i in n:
@@ -877,6 +890,7 @@ func _soak(a: Array) -> void:
 		var t0 := Time.get_ticks_usec()
 		_tick1(1.0 / 30.0)
 		var us := Time.get_ticks_usec() - t0
+		if G.prof_on: _prof_add(us)
 		seen[G.phase] = true   # every phase reached, however short (recover can pass between two samples)
 		if i % 10 == 0: await get_tree().process_frame
 		worst.append(us); if worst.size() > 9000: worst = worst.slice(-9000)
@@ -891,6 +905,7 @@ func _soak(a: Array) -> void:
 	worst.sort()
 	var n := worst.size()
 	print("soak tick us: median=%d p99=%d max=%d" % [worst[n / 2], worst[int(n * 0.99)], worst[n - 1]])
+	if G.prof_on: _prof_report()
 	# growth over the second half (after the world has filled in)
 	var h: Array = samples.slice(samples.size() / 2)
 	var grow_nodes: int = h[-1].nodes - h[0].nodes
@@ -1445,3 +1460,65 @@ func _muzzle_test(a: Array) -> void:
 		await _step(10)
 	print("MUZZLE DONE")
 	get_tree().quit()
+
+## --hitch <map> <species> [minutes]: the soak with the tick profiler on (G.pstart/pmark). Reports each section's
+## median, p99 and worst time, and the slowest ticks with what took the time in each.
+var _prof_sec := {}
+var _prof_worst: Array = []
+func _prof_add(us: int) -> void:
+	for k in G.prof:
+		if not _prof_sec.has(k): _prof_sec[k] = []
+		_prof_sec[k].append(G.prof[k])
+	_prof_worst.append([us, G.phase, G.prof.duplicate()])
+	if _prof_worst.size() > 64:
+		_prof_worst.sort_custom(func(x, y): return x[0] > y[0])
+		_prof_worst.resize(24)
+
+func _prof_report() -> void:
+	for k in _prof_sec:
+		var l: Array = _prof_sec[k]; l.sort()
+		print("hitch section %-9s median=%5d us  p99=%6d us  max=%6d us" % [k, l[l.size() / 2], l[int(l.size() * 0.99)], l[-1]])
+	_prof_worst.sort_custom(func(x, y): return x[0] > y[0])
+	for w in _prof_worst.slice(0, 12):
+		var parts: Array = []
+		for k in w[2]: if w[2][k] > 1500: parts.append("%s %.1f" % [k, w[2][k] / 1000.0])
+		print("hitch tick %.1f ms (%s): %s" % [w[0] / 1000.0, w[1], ", ".join(parts)])
+	print("HITCH DONE")
+
+## --oneoff [map]: the single big jobs that run mid-mission (not in the per-tick profile, which only sees steady work):
+## a craft model built (the horror flyby), a wreck settled, an alien built (occupants, the horror ghost). Milliseconds
+## on this machine; a phone is several times slower, and anything over ~16 ms is a visible hitch.
+func _oneoff_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = "grey"
+	await _start_game()
+	var F: Vector3 = Core.LM.fob + Vector3(160, 0, 160)
+	for sp in ["grey", "insectoid", "reptilian", "nordic"]:
+		var t0 := Time.get_ticks_usec()
+		var c = load("res://scripts/craft.gd").new()
+		world.add_child(c)
+		c.setup(sp)
+		var t1 := Time.get_ticks_usec()
+		c.pos = Vector3(F.x, Core.height_at(F.x, F.z), F.z); c.position = c.pos; c.visible = true
+		var gm = G.mission
+		G.mission = null   # settle the wreck alone, without starting the site's story
+		c._settle()
+		G.mission = gm
+		var t2 := Time.get_ticks_usec()
+		var al := Char.new()
+		world.add_child(al)
+		al.setup(sp, F + Vector3(30, 0, 0), {"beh": "ghost", "hostile": false})
+		var t3 := Time.get_ticks_usec()
+		var al2 := Char.new()
+		world.add_child(al2)
+		al2.setup(sp, F + Vector3(34, 0, 0), {"beh": "ghost", "hostile": false})
+		var t4 := Time.get_ticks_usec()
+		print("oneoff %-10s craft build %5.1f ms  wreck settle %6.1f ms  first alien %5.1f ms  next alien %5.1f ms" % [sp, (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0, (t4 - t3) / 1000.0])
+		c.queue_free(); al.queue_free(); al2.queue_free()
+		await get_tree().process_frame
+		F += Vector3(0, 0, 150)
+		await get_tree().process_frame
+	print("ONEOFF DONE")
+	get_tree().quit()
+
+func _exit_tree() -> void:
+	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks

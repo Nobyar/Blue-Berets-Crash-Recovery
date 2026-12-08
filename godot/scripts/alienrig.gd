@@ -28,10 +28,39 @@ var jaw_k := 0.0
 func build(c: Node3D, k: String) -> void:
 	kind = k
 	M = meta()[k]
+	# the glb is read and its parts merged once per species (tens of milliseconds, a visible hitch when the occupants
+	# came out at the crash, more on a phone); every alien after that shares the merged meshes
+	if not _merged.has(k): _merged[k] = _template(k)
+	for nm in _merged[k]:
+		var tp: Dictionary = _merged[k][nm]
+		var holder := Node3D.new()
+		holder.name = nm
+		var mi := MeshInstance3D.new()
+		mi.mesh = tp.mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		holder.add_child(mi)
+		for ps: PackedScene in tp.keep:
+			var x: Node3D = ps.instantiate()
+			holder.add_child(x)
+			match str(x.name):
+				"jaw": jaw = x
+				"mand0", "mand1": mand.append(x)
+				"wing0", "wing1": wings.append(x)
+				"hair": hair = x
+		c.add_child(holder)
+		parts[nm] = holder
+	pts.resize(15)
+	pts.fill(Vector3.ZERO)
+
+## One species' parts, read from its glb: per part the merged mesh and the live bits (jaw, mandibles, hair, wings)
+## packed as scenes to copy. Built once and kept for the session.
+static func _template(k: String) -> Dictionary:
+	var out := {}
+	var Mk_: Dictionary = meta()[k]
 	var names := ["torso", "head", "hand0", "hand1", "foot0", "foot1"]
 	for i in 8: names.append("limb%d" % i)
-	for i in int(M.ntail): names.append("tail%d" % i)
-	for i in int(M.nxl): names.append("xleg%d" % i)
+	for i in int(Mk_.ntail): names.append("tail%d" % i)
+	for i in int(Mk_.nxl): names.append("xleg%d" % i)
 	var scn := Core.scene("res://models/alien_%s.glb" % k)
 	# the head keeps its moving bits (jaw, mandibles, hair) and the torso its wings as live nodes; the rest is merged
 	var live := {"head": ["jaw", "mand0", "mand1", "hair"], "torso": ["wing0", "wing1"]}
@@ -47,27 +76,21 @@ func build(c: Node3D, k: String) -> void:
 				x.owner = null
 				for sub in x.find_children("*", "", true, false): sub.owner = null
 				x.transform = xf
-				keep.append(x)
-		var holder := Node3D.new()
-		holder.name = nm
-		var mi := MeshInstance3D.new()
-		mi.mesh = OpRig._merge(n)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		holder.add_child(mi)
-		for x in keep:
-			for sub in x.find_children("*", "MeshInstance3D", true, false) + ([x] if x is MeshInstance3D else []):
-				(sub as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			holder.add_child(x)
-			match str(x.name):
-				"jaw": jaw = x
-				"mand0", "mand1": mand.append(x)
-				"wing0", "wing1": wings.append(x)
-				"hair": hair = x
-		c.add_child(holder)
-		parts[nm] = holder
+				for sub in x.find_children("*", "MeshInstance3D", true, false) + ([x] if x is MeshInstance3D else []):
+					(sub as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				for sub in x.find_children("*", "", true, false): sub.owner = x
+				var ps := PackedScene.new()
+				ps.pack(x)
+				x.free()
+				keep.append(ps)
+		out[nm] = {"mesh": OpRig._merge(n), "keep": keep}
 	scn.free()
-	pts.resize(15)
-	pts.fill(Vector3.ZERO)
+	return out
+
+## Build every species' parts ahead (during loading), so no alien is the first of its kind mid-mission.
+static func warm(kinds: Array) -> void:
+	for k in kinds:
+		if has(k) and not _merged.has(k): _merged[k] = _template(k)
 
 func _sc(name: String) -> Vector3:
 	var a: Array = M.scale.get(name, [1, 1, 1])

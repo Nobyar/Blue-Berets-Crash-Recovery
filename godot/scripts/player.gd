@@ -215,7 +215,7 @@ func tick(dt: float) -> void:
 		_mouse = Vector2.ZERO
 		_pressed.clear()
 		if G.controls: G.controls.consume()
-		if dead_t > 4.0 and G.mission: G.mission.respawn()
+		if dead_t > 4.0 and G.mission: G.mission.respawn(); G.pmark("p_respawn")
 		return
 	if veh == null:
 		yaw -= _mouse.x * sens
@@ -243,9 +243,13 @@ func tick(dt: float) -> void:
 		_pressed.clear()
 		if G.controls: G.controls.consume()
 		return
+	G.pmark("p_input")
 	_move(dt)
+	G.pmark("p_move")
 	_weapons(dt)
+	G.pmark("p_weapons")
 	if hit(KEY_F) and G.mission: G.mission.interact()
+	G.pmark("p_interact")
 	_place_cam(dt, 0.0)
 	_pressed.clear()
 	_lmb_pressed = false
