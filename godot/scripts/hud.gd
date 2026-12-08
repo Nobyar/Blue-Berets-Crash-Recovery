@@ -159,24 +159,25 @@ func _draw() -> void:
 		var L := minf(H, W / 1.1)
 		rx = 0.272 * L + 34.0 * L / 720.0 + 14.0
 	var wd: Dictionary = p.wdef()
+	if p.gun: _gun_hud(p, W, H, rx)
 	# weapon selector (PR 10): < name > and the slot row; the arrows take a click or a tap
 	var nw := font.get_string_size(wd.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	wnext_rect = Rect2(W - rx - 26, H - 80, 26, 22)
 	wprev_rect = Rect2(W - rx - 26 - 10 - nw - 10 - 26, H - 80, 26, 22)
-	if p.veh == null:
+	if p.veh == null and p.gun == null:
 		for rr in [wprev_rect, wnext_rect]:
 			draw_rect(rr, Color(0.016, 0.03, 0.04, 0.5)); draw_rect(rr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
 		# drawn, not typed: the web build's font has no arrow glyphs (they showed as empty boxes on phones)
 		for k in [-1.0, 1.0]:
 			var cc: Vector2 = (wprev_rect if k < 0 else wnext_rect).get_center()
 			draw_colored_polygon(PackedVector2Array([cc + Vector2(5 * k, 0), cc + Vector2(-4 * k, -6), cc + Vector2(-4 * k, 6)]), Color.WHITE)
-	_txt(wd.name, Vector2(W - rx - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
-	for i in p.WEAPONS.size():
+	if p.gun == null: _txt(wd.name, Vector2(W - rx - 36 - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
+	for i in (p.WEAPONS.size() if p.gun == null else 0):
 		var sr := Rect2(W - rx - (p.WEAPONS.size() - i) * 20, H - 124, 17, 15)
 		var on: bool = i == p.w
 		draw_rect(sr, Color(0.91, 0.89, 0.81) if on else Color(0, 0, 0, 0.3)); draw_rect(sr, Color(0.91, 0.89, 0.81, 0.5), false, 1.0)
 		_txt(str(i + 1), sr.position + Vector2(0, 0), 11, Color(0.07, 0.07, 0.07) if on else Color(0.7, 0.7, 0.7), HORIZONTAL_ALIGNMENT_CENTER, 17)
-	if wd.has("mag"):
+	if wd.has("mag") and p.gun == null:
 		var s := "%d / %d" % [p.ammo[p.w], p.reserve[p.w]]
 		if p.reload_t > 0: s = "RELOADING"
 		_txt(s, Vector2(W - rx - 300, H - 36), 26, NEON, HORIZONTAL_ALIGNMENT_RIGHT, 300)
@@ -191,7 +192,7 @@ func _draw() -> void:
 		_txt("CRAFT SYSTEMS %d%%" % roundi(100 - c.dis), Vector2(bx, by2 - 6), 12, Color.WHITE)
 		if p.beam_on: _txt("LOCK" if p.on_target else "NO LOCK", Vector2(bx + bw - 80, by2 - 6), 12, NEON if p.on_target else Color(1, 0.4, 0.3), HORIZONTAL_ALIGNMENT_RIGHT, 80)
 	# grenades
-	_txt("FRAG %d   FLASH %d" % [p.frags, p.flashes], Vector2(W - rx - 300, H - 93), 12, Color(0.85, 0.88, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 300)
+	if p.gun == null: _txt("FRAG %d   FLASH %d" % [p.frags, p.flashes], Vector2(W - rx - 300, H - 93), 12, Color(0.85, 0.88, 0.9), HORIZONTAL_ALIGNMENT_RIGHT, 300)
 	# LD-3 designator: paint progress, strike, cooldown
 	if wd.id == "designator":
 		var dy := H - 120.0
@@ -207,7 +208,7 @@ func _draw() -> void:
 	# RAD-7
 	if p.radm.on: _rad_panel(p, W, H)
 	# crosshair
-	if p.veh == null and not (p.ads > 0.6 and wd.id in ["carbine", "dmr"]):
+	if p.veh == null and p.gun == null and not (p.ads > 0.6 and wd.id in ["carbine", "dmr"]):
 		var g: float = 6.0 + (1.0 - p.ads) * 6.0 + Vector2(p.vel.x, p.vel.z).length() * 1.2
 		var cc := Vector2(W / 2, H / 2)
 		for v in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
@@ -272,12 +273,37 @@ func _rad_panel(p, W: float, H: float) -> void:
 	else: txt = "STRONGER RIGHT ›› · " + band
 	_txt(txt, Vector2(bx + 8, by + 208), 12, Color(0.91, 0.89, 0.81), HORIZONTAL_ALIGNMENT_CENTER, 234)
 
+## On the .50: the gun's name, the heat gauge, a ring sight and what the driver is doing.
+func _gun_hud(p, W: float, H: float, rx: float) -> void:
+	var g: Gun50 = p.gun.gun50
+	var nm := "M2 .50 CAL"
+	var nw := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	_txt(nm, Vector2(W - rx - nw, H - 64), 15, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, nw + 4)
+	var hc := Color(1, 0.3, 0.2) if g.hot else (Color(1, 0.7, 0.3) if g.heat > 0.6 else NEON)
+	draw_rect(Rect2(W - rx - 200, H - 44, 200, 8), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(W - rx - 200, H - 44, 200 * g.heat, 8), hc)
+	_txt("OVERHEATED" if g.hot else "BARREL HEAT", Vector2(W - rx - 200, H - 50), 12, hc)
+	var cc := Vector2(W / 2, H / 2)
+	var sp := 14.0 + absf(p.gun.speed) * 2.0
+	draw_arc(cc, sp, 0, TAU, 40, Color(1, 1, 1, 0.75), 1.5)
+	draw_circle(cc, 1.6, Color(1, 1, 1, 0.9))
+	for v_ in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1)]:
+		draw_line(cc + v_ * (sp + 4), cc + v_ * (sp + 14), Color(1, 1, 1, 0.75), 1.5)
+	var r = p.gun.run
+	var st: String = r.label() if r else ""
+	var ctl = G.controls
+	var how := "Tap F to get off" if ctl and ctl.touch else "[F] get off the gun   ·   hold fire to shoot"
+	_txt(st, Vector2(W / 2 - 250, H / 2 + 60), 15, NEON, HORIZONTAL_ALIGNMENT_CENTER, 500)
+	_txt(how, Vector2(W / 2 - 250, H / 2 + 82), 13, Color(0.9, 0.9, 0.9, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 500)
+
 func _prompt(p) -> String:
 	var m = G.mission
 	if m == null: return ""
 	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
+	if p.gun: return ""
 	if G.world.bunker and G.world.bunker.can_open(p.pos): return "[F] open blast door"
 	for v in m.trucks + m.parked:
+		if m.trucks.has(v) and m.can_gun(v): return "[F] man the .50 cal"
 		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
 	if G.wreck.has("pos") and G.craft:
 		if not m.hatch_open and m.charge_t < 0 and G.craft.near_hatch(p.pos): return "[F] place breaching charge"

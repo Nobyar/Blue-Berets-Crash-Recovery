@@ -29,7 +29,7 @@ func active() -> bool:
 
 func maybe(c: Char, dir: Vector3) -> void:
 	var P = G.player
-	if active() or P == null or P.veh != null or P.dead or P.hp < 25: return
+	if active() or P == null or P.veh != null or P.gun != null or P.dead or P.hp < 25: return
 	if G.t - last_t < COOL or randf() > chance: return
 	var chest := c.center()
 	var eye: Vector3 = G.cam.global_position

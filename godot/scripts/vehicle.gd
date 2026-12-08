@@ -41,6 +41,8 @@ var half_l := 2.6
 var half_w := 1.05
 var lean := 0.0
 var roll_spin := 0.0
+var gun50: Gun50          # the .50 cal on the 4x4's roof ring
+var run: GunRun           # a teammate driving the gunner (gunrun.gd)
 
 func setup(p: Vector3, y: float, col: Color, k: String = "ltv") -> void:
 	kind = k
@@ -49,6 +51,7 @@ func setup(p: Vector3, y: float, col: Color, k: String = "ltv") -> void:
 	pos.y = Core.height_at(p.x, p.z)
 	_build(col)
 	_place(0.0)
+	if kind == "ltv": gun50 = Gun50.mount_on(self)
 
 func _build(_col: Color) -> void:
 	# the browser game's own model (tools/bake_vehicles.mjs), set down so its lowest point (tyres / skis) meets the ground
@@ -202,6 +205,10 @@ func _lamps(dt: float, st: float) -> void:
 func driver_door() -> Vector3:
 	return pos + Core.right_of(yaw) * -(half_w + 0.6) + Core.fwd_of(yaw) * 0.2
 
+## Where the gunner climbs up: behind the tailgate.
+func rear_step() -> Vector3:
+	return pos - Core.fwd_of(yaw) * (half_l + 0.5)
+
 func enter(as_player: bool) -> void:
 	driver = as_player
 	if not engine.playing and kind != "sled": engine.play()
@@ -231,7 +238,7 @@ func tick(dt: float) -> void:
 			crumbs.append(pos)
 			if crumbs.size() > 400: crumbs.pop_front()
 	elif ai:
-		var r := _ai_drive(dt)
+		var r: Vector2 = run.steer(dt) if run else _ai_drive(dt)
 		thr = r.x; st = r.y
 	_drive(dt, thr, st, brake)
 	_place(dt)
@@ -263,7 +270,10 @@ func _drive(dt: float, thr: float, st: float, brake: bool) -> void:
 	tmp.radius = 0.8 if sl else 1.6
 	tmp.pos = pos
 	if G.world:
-		for c in G.world.colliders: tmp._push_box(c)
+		for c in G.world.colliders:
+			# not the bunker's walls under the ground, nor anything knocked down (as the player's _collide)
+			if c.get("dead", false) or pos.y > float(c.get("y1", 1e9)) - 0.05: continue
+			tmp._push_box(c)
 	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 1.8)
 	if tmp.pos.distance_to(pos) > 0.05: speed *= 0.5
 	pos.x = clampf(tmp.pos.x, -Core.EDGE, Core.EDGE)

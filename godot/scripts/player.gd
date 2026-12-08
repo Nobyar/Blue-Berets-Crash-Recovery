@@ -47,6 +47,7 @@ var shake := 0.0
 var rec_p := 0.0
 var rec_y := 0.0
 var veh: Node3D = null
+var gun: Node3D = null      # the truck whose .50 cal the player is on (a teammate drives)
 var vyaw := 0.0
 var nv := false
 var light_on := false
@@ -225,8 +226,14 @@ func tick(dt: float) -> void:
 	flash_light.visible = light_on and not (hz and hz.flick > 0 and Core.hash2(int(G.t * 30), 9) > 0.5)
 	if (hit(KEY_X) or hit(KEY_V)) and G.mission: G.mission.ping()
 	if hit(KEY_M) and G.hud: G.hud.tacmap.toggle()
-	if hit(KEY_T) and veh == null and G.mission: G.mission.pulse(false)
+	if hit(KEY_T) and veh == null and gun == null and G.mission: G.mission.pulse(false)
 	if veh and veh.kind == "pulse" and (_lmb_pressed or (G.controls and G.controls.fire_pressed)) and G.mission: G.mission.pulse(true)
+	if gun:
+		_gunner()
+		_pressed.clear()
+		_lmb_pressed = false
+		if G.controls: G.controls.consume()
+		return
 	if veh:
 		# the weapon stays on the camera, so in the chase view it filled the screen as a black shape: put it away
 		vm_root.visible = false
@@ -247,6 +254,36 @@ func tick(dt: float) -> void:
 	_pressed.clear()
 	_lmb_pressed = false
 	if G.controls: G.controls.consume()
+
+## On the .50: the view is the aim. The mission places the camera after the truck has moved (gun_cam).
+func _gunner() -> void:
+	ads = 0.0; sprinting = false; reload_t = 0.0
+	pitch = clampf(pitch, Gun50.PITCH_MIN, Gun50.PITCH_MAX)
+	vm_root.visible = false
+	muzzle_flash.visible = false
+	_beam_stop()
+	var g: Gun50 = gun.gun50
+	var trig := _lmb or (G.controls != null and G.controls.fire)
+	var dir := -cam.global_basis.z
+	if trig and g.trigger(cam.global_position, dir, true):
+		shake = maxf(shake, 0.34)
+		rec_p += 0.0045
+		last_shot = G.t
+	if hit(KEY_F) and G.mission: G.mission.gun_off()
+
+func gun_cam(dt: float) -> void:
+	var g: Gun50 = gun.gun50
+	shake = maxf(0.0, shake - dt * 1.6)
+	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
+	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
+	position = g.eye_world()
+	rotation = Vector3.ZERO
+	cam.position = Vector3.ZERO
+	cam.rotation = Vector3(pitch + rec_p + randf_range(-sk, sk), yaw + randf_range(-sk, sk), -gun.roll_r * 0.35 + randf_range(-sk, sk) * 0.5)
+	var bf: float = G.settings.get("fov", BASE_FOV)
+	cam.fov = lerpf(cam.fov, bf, 1.0 - exp(-dt * 14))
+	g.aim_world(-cam.global_basis.z)
+	pos = position - Vector3(0, 1.45, 0)
 
 func _move(dt: float) -> void:
 	if hit(KEY_C): stance = 0 if stance == 1 else 1
