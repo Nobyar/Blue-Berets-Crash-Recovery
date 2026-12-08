@@ -55,6 +55,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
+	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 
@@ -298,6 +299,7 @@ func _build_menu() -> void:
 	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
 	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
 	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
+	_btn(c4, "▶ PLAY BRIEFING", _brief_open)
 	rec_btn = _btn(c4, "", _record_open)
 	_btn(c4, "README · CONTROLS", _help_open)
 	_mark_sel()
@@ -336,6 +338,16 @@ var rec_box: Control
 func _record_badge() -> void:
 	var u = Profile.user()
 	rec_btn.text = "SERVICE RECORD · " + (u.name if u != null else "guest")
+
+## The opening briefing, on demand from the menu (Briefing overlay; Raybon took it out of the DEPLOY path on Dec 7).
+var brief: Briefing
+func _brief_open() -> void:
+	if brief or G.phase != "menu" or playing or deploying: return
+	brief = Briefing.new()
+	menu.visible = false
+	layer.add_child(brief)
+	brief.closed.connect(func(): brief = null; if menu and not deploying: menu.visible = true)
+	brief.deploy.connect(func(): brief.close(); _deploy())
 
 func _record_open() -> void:
 	if rec_box: rec_box.queue_free()
@@ -507,6 +519,7 @@ func _exit_to_menu() -> void:
 func _pad_menu() -> void:
 	var h: Dictionary = G.controls.menu_hit
 	if h.is_empty(): return
+	if brief: brief.pad(h); return
 	if G.phase == "done":
 		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _to_menu()
 		return
@@ -548,6 +561,35 @@ func _menu_test(a: Array) -> void:
 	print("screen click on the jungle marker -> '%s'" % hit)
 	if hit != "jungle": fails.append("screen pick")
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## Menu briefing: --brief <outdir>. Opens it from the menu, checks every paragraph has its voice clip, that it plays
+## through on its own, that BACK / NEXT step, and that CLOSE brings the menu back. Prints BRIEF PASS / FAIL.
+func _brief_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/brief"
+	DirAccess.make_dir_recursive_absolute(out)
+	_build_menu()
+	for i in 30: await get_tree().process_frame
+	var fails: Array = []
+	_brief_open()
+	if brief == null or menu.visible: fails.append("did not open over the menu")
+	for L in brief.lines:
+		if not ResourceLoader.exists("res://audio/brief/%s.mp3" % String(L.get("clip", ""))): fails.append("no clip for: " + String(L.text).left(30))
+	var t0 := Time.get_ticks_msec()
+	while brief.i < 1 and Time.get_ticks_msec() - t0 < 8000: await get_tree().process_frame
+	if brief.i != 1: fails.append("did not move on after the first paragraph by itself")
+	for i in 60: await get_tree().process_frame
+	await _save(out + "/brief_typing.png")
+	brief._go(brief.i + 1); var k := brief.i; brief._go(k - 1)
+	if brief.i != k - 1: fails.append("back")
+	brief._go(99)
+	if not brief.done: fails.append("did not reach the end")
+	for i in 10: await get_tree().process_frame
+	await _save(out + "/brief_end.png")
+	brief.close()
+	for i in 3: await get_tree().process_frame
+	if brief != null or not menu.visible: fails.append("menu not back after close")
+	print("BRIEF %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
 
 ## Debrief exit on every input: --debrief [map]. Finishes a sortie, then checks that a tap too soon is ignored and a
