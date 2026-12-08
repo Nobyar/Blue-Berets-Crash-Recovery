@@ -38,7 +38,7 @@ func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 			if n: mm[nm] = _merge(n)
 		_merged[role] = mm
 	scn.free()
-	body = OpBody.parts(role, _merged[role])
+	body = OpBody.parts(role, _merged[role], M)
 	for nm in _merged[role]:
 		var mi := MeshInstance3D.new()
 		mi.name = nm
@@ -274,11 +274,12 @@ func draw(c: Char, dt: float) -> void:
 	lf = up.cross(fw)
 	var br := 1.0 + sin(G.t * 1.5 + c.seed) * 0.012 if alive else 1.0
 	var cs := _sc("chest")
+	if body.has("chest"): cs = Vector3(s * (0.97 + 0.03 * wf), s, s * (0.97 + 0.03 * wf))
 	_place("chest", p[1], Basis(lf, up, fw), Vector3(cs.x, cs.y, cs.z * br))
 	var t1: Vector3 = (p[9] - p[10]).normalized()
 	var t2 := t1.cross(up).normalized()
 	t1 = up.cross(t2)
-	_place("pelvis", p[2], Basis(t1, up, t2), _sc("pelvis"))
+	_place("pelvis", p[2], Basis(t1, up, t2), Vector3.ONE * s if body.has("pelvis") else _sc("pelvis"))
 	# limbs: arms twist with the chest, legs with the hips, so elbows point back and knees forward
 	for i in 8:
 		var l: Array = LIMBS[i]
