@@ -1845,6 +1845,13 @@ func _scope_test(a: Array) -> void:
 	P.select(5)
 	P._rmb = true; P.ads = 1.0; settle.call(30)
 	await _save(out + "/scope_5_designator.png")
+	# the same overlay carries night vision and the damage vignette, which never showed before this fix
+	P._rmb = false; P.ads = 0.0; P.select(0); settle.call(30)
+	world.tod = 22.0; world.update_time(0.0); P.nv = true
+	await _save(out + "/overlay_nv.png")
+	P.nv = false; world.tod = 10.0; world.update_time(0.0); P.hp = 35.0
+	await _save(out + "/overlay_hurt.png")
+	P.hp = 100.0
 	print("SCOPE DONE")
 	get_tree().quit()
 

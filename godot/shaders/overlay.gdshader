@@ -61,10 +61,17 @@ void fragment() {
 		col *= 1.0 - smoothstep(0.2, 1.1, r) * dread * 0.9;
 	}
 	if (nv > 0.5) {
-		float l = dot(col, vec3(0.3, 0.59, 0.11));
-		l = pow(clamp(l * 6.0, 0.0, 1.0), 0.6);
-		col = vec3(0.12, 1.0, 0.35) * (l * 0.9 + 0.06) + (h(uv * 900.0) - 0.5) * 0.12;
-		col *= smoothstep(0.85, 0.35, r);
+		// as the browser game's post pass (03_fx.js): a soft-kneed gain on linear light, a bright bloom where it
+		// saturates, grain, scan lines and the tube's oval edge. The screen here is already sRGB, so undo that first.
+		float l = dot(pow(max(col, 0.0), vec3(2.2)), vec3(0.3, 0.59, 0.11));
+		float lum = l * 9.0 + 0.012;
+		lum = lum / (1.0 + lum * 0.55);
+		vec3 g = vec3(0.12, 1.0, 0.22) * lum * 1.5 + vec3(0.5, 1.0, 0.6) * smoothstep(1.0, 2.2, l * 9.0) * 0.6;
+		g += (h(uv * vec2(640.0, 360.0)) - 0.5) * 0.11;
+		g *= 0.92 + 0.08 * sin(uv.y * 900.0);
+		vec2 cc = uv - 0.5;
+		g *= smoothstep(0.30, 0.16, dot(cc, cc) + cc.x * cc.x * 0.35);
+		col = pow(max(g, 0.0), vec3(1.0 / 2.2));
 	}
 	float v = smoothstep(0.35, 1.0, r) * clamp(hurt, 0.0, 1.0);
 	col = mix(col, vec3(0.45, 0.02, 0.02), v * 0.8);
