@@ -7,7 +7,7 @@
 # their whispered Pocket clips. Only keys the Godot pack already has are written, so the pack's contents don't change.
 # Run from the repo root after `node tools/collect_lines.mjs`:
 #   MODELS=/path/to/models python3 tools/gen_vo_supertonic.py [--only lead,a1] [--camp-only] [--limit N] [--keys misses.json]
-# $MODELS holds sherpa-onnx-supertonic-3-tts-int8-2026-05-11 and sherpa-onnx-whisper-small.en
+# $MODELS holds sherpa-onnx-supertonic-3-tts-int8-2026-05-11, kokoro-multi-lang-v1_0 and sherpa-onnx-whisper-small.en
 # (https://github.com/k2-fsa/sherpa-onnx/releases, tts-models / asr-models). Needs sherpa-onnx >= 2.0.3, numpy, scipy,
 # soundfile, pyworld, librosa, ffmpeg.
 import json, os, re, sys, hashlib, subprocess, tempfile, numpy as np, soundfile as sf, librosa, sherpa_onnx
@@ -22,10 +22,14 @@ LIMIT = int(args[args.index('--limit') + 1]) if '--limit' in args else None
 KEYS = set(json.load(open(args[args.index('--keys') + 1]))) if '--keys' in args else None
 PACK = 'godot/audio/voices.json'; VO = 'godot/audio/vo'
 SR = 24000
-# Supertonic speaker per character (0-4 are the female voices F1-F5, 5-9 the male M1-M5) and a base pace. The squad's
-# voices are spread by pitch so they stay apart on the net: Actual and Hammer lowest, Bravo-One and Two the youngest.
-VOICE = {'lead': (9, 1.0), 'weapons': (6, 0.97), 'a3': (7, 1.0), 'a1': (8, 1.05), 'a2': (5, 1.06), 'tech': (5, 0.98),
-         'viewer': (4, 0.9), 'brief': (6, 0.92)}
+# Voice per character: (engine, speaker, base pace). Raybon (Dec 8) heard British accents, so every voice was scored for
+# the American R (tools/accent_check.py: how far the third formant drops at the end of "car", "four", "her", which
+# British English doesn't do). Supertonic's M5 (was Actual) and F5 (was the Oracle) scored as British; M1-M4 and F4 as
+# American. Supertonic has only four American men, so Bravo-Three and Salvage read with Kokoro's US voices (am_michael,
+# am_liam), plain, without the WORLD processing that made the old Kokoro pack sound robotic.
+# Supertonic speakers: 0-4 female F1-F5, 5-9 male M1-M5. Kokoro v1.0 speakers: 11-19 US male (am_*).
+VOICE = {'lead': ('st', 8, 0.98), 'weapons': ('st', 6, 0.97), 'a1': ('st', 7, 1.05), 'a2': ('st', 5, 1.06),
+         'a3': ('ko', 16, 1.0), 'tech': ('ko', 15, 0.98), 'viewer': ('st', 3, 0.9), 'brief': ('st', 6, 0.92)}
 # how each tier is paced (speed multiplier): a shout comes out quicker and clipped
 PACE = {'calm': 0.97, 'tense': 1.03, 'shout': 1.12}
 TAKES = (1.0, 0.94, 1.07, 0.9, 1.02, 0.97)
@@ -35,10 +39,17 @@ SAME = {'hi': 'high', 'too': 'two', 'to': 'two', 'for': 'four', 'won': 'one', 'a
 
 def engines():
     d = os.path.join(MODELS, 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11') + '/'; W = os.path.join(MODELS, 'sherpa-onnx-whisper-small.en')
+    K = os.path.join(MODELS, 'kokoro-multi-lang-v1_0')
     n = int(os.environ.get('THREADS', os.cpu_count() or 2))
-    tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(supertonic=sherpa_onnx.OfflineTtsSupertonicModelConfig(
+    st = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(supertonic=sherpa_onnx.OfflineTtsSupertonicModelConfig(
         duration_predictor=d + 'duration_predictor.int8.onnx', text_encoder=d + 'text_encoder.int8.onnx', vector_estimator=d + 'vector_estimator.int8.onnx',
         vocoder=d + 'vocoder.int8.onnx', tts_json=d + 'tts.json', unicode_indexer=d + 'unicode_indexer.bin', voice_style=d + 'voice.bin'), num_threads=n)))
+    tts = {'st': st}
+    if any(v[0] == 'ko' for v in VOICE.values()):
+        V.K = K
+        lex, _ = V.lexicon()   # the US lexicon plus tools/lexicon_extra.txt (psionic, Berets...)
+        tts['ko'] = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+            model=f'{K}/model.onnx', voices=f'{K}/voices.bin', tokens=f'{K}/tokens.txt', data_dir=f'{K}/espeak-ng-data', dict_dir=f'{K}/dict', lexicon=lex), num_threads=n)))
     asr = sherpa_onnx.OfflineRecognizer.from_whisper(encoder=f'{W}/small.en-encoder.int8.onnx', decoder=f'{W}/small.en-decoder.int8.onnx', tokens=f'{W}/small.en-tokens.txt', num_threads=n)
     return tts, asr
 
@@ -53,10 +64,10 @@ def norm_words(h):
 def miss(text, h):
     return V.wer(norm_words(text), norm_words(h))
 
-def read(tts, asr, text, sid, speed, check=True):
-    best = None
+def read(tts, asr, text, voice, speed, check=True):
+    best = None; eng, sid = voice
     for k in TAKES:
-        a = tts.generate(V.spoken(text), sid=sid, speed=speed * k)
+        a = tts[eng].generate(V.spoken(text), sid=sid, speed=speed * k)
         x = librosa.resample(np.array(a.samples, dtype=np.float64), orig_sr=a.sample_rate, target_sr=SR); x = V.trim(x, SR)
         if not check or len(text.split()) <= 2: return x, 0.0, ''
         h = GP.hear(asr, x, SR); e = miss(text, h)
@@ -98,9 +109,9 @@ def main():
     if KEYS: jobs = [j for j in jobs if j[1] in KEYS]
     if LIMIT: jobs = jobs[:LIMIT]
     for kind, key, L in jobs:
-        role, text = L['role'], L['text']; sid, base = VOICE[role]
+        role, text = L['role'], L['text']; eng, sid, base = VOICE[role]
         tr = 'calm' if kind == 'camp' else GP.tier(L)
-        x, e, h = read(tts, asr, text, sid, base * PACE.get(tr, 1.0))
+        x, e, h = read(tts, asr, text, (eng, sid), base * PACE.get(tr, 1.0))
         if kind == 'camp':
             y = open_air(x, SR); y = librosa.resample(y, orig_sr=SR, target_sr=22050); sr, kb = 22050, '48k'
         else:
