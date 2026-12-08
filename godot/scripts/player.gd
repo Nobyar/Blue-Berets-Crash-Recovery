@@ -341,7 +341,10 @@ func _place_cam(dt: float, roll: float) -> void:
 	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + rec_y + sh.y, -lean * 0.12 + roll + sh.z)
+	# concussed: the head lolls in a slow sway and dips with each heartbeat
+	var tt := Time.get_ticks_msec() / 1000.0
+	var sway := Vector3(sin(tt * 0.9) * 0.012 - beat * 0.012, sin(tt * 0.63) * 0.02, sin(tt * 0.77) * 0.04) * ear * float(G.settings.get("shake", 1.0))
+	cam.rotation = Vector3(pitch + rec_p + sh.x + sway.x, yaw + rec_y + sh.y + sway.y, -lean * 0.12 + roll + sh.z + sway.z)
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
 	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
@@ -759,11 +762,26 @@ func shake_at(p: Vector3, power: float) -> void:
 	shake = minf(2.5, shake + power / (1.0 + pow(d / 60.0, 2.0)))
 
 ## concussion(): ears ring and the world goes muffled and soft, strongest at once, gone in about 7 s.
+## It comes on over a third of a second rather than in one frame, so the boom's first crack is heard before the world
+## goes muffled; while it lasts the heart pounds (heartbeat clip, faster the harder the hit), the view sways and the
+## screen pulses darker with each beat (overlay `beat`).
 func concussion(s: float) -> void:
-	ear = maxf(ear, clampf(s, 0.0, 1.0))
+	_ear_goal = maxf(_ear_goal, clampf(s, 0.0, 1.0))
 
+var _ear_goal := 0.0
+var _beat_t := 0.0
+var beat := 0.0   # 1 on a heartbeat, decaying; the overlay darkens and the view dips with it
 func _ears(dt: float) -> void:
-	ear = maxf(0.0, ear - dt * 0.14)
+	_ear_goal = maxf(0.0, _ear_goal - dt * 0.14)
+	ear = minf(_ear_goal, ear + dt * 3.0) if ear < _ear_goal else maxf(0.0, ear - dt * 0.14)
+	beat = maxf(0.0, beat - dt * 3.5)
+	if ear > 0.18:
+		_beat_t -= dt
+		if _beat_t <= 0.0:
+			_beat_t = lerpf(1.05, 0.62, clampf(ear, 0.0, 1.0))
+			beat = 1.0
+			if G.amb: G.amb.play("heartbeat", clampf(ear * 1.1, 0.2, 1.0))
+	else: _beat_t = 0.0
 	if _lp == null:
 		_lp = AudioEffectLowPassFilter.new()
 		AudioServer.add_bus_effect(0, _lp)
