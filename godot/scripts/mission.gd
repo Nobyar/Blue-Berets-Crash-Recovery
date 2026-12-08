@@ -134,6 +134,7 @@ func start(w: Node3D, sp: String) -> void:
 	AlienRig.warm([sp, "grey"] if sp == "nordic" else [sp])
 	horror.prepare(sp)
 	craft.prep_wreck()   # the dented hull for after the crash, built now under the loading cover
+	craft.skin_ray(Vector3.ZERO, Vector3.UP)   # and the skin the DEW strike sits on, so the first hit doesn't hitch
 	G.phase = "intercept"
 	set_objective("INTERCEPT", "Get eyes on the craft: follow the bearing on the compass")
 	G.radio("lead", "All stations, this is Actual. Psionic assets have a lock. This is not a drill. Mount up.")

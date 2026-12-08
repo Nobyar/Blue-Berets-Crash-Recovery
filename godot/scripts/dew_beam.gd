@@ -8,8 +8,8 @@ extends Node3D
 ##  - the barrel lights up: a hot glow and slow-turning star at the muzzle (depth-tested, so the gun stays solid metal
 ##    in front of it), the coil rings round the barrel heat to cyan from the muzzle back, and a cyan light at the tip
 ##    plays over the metal and the ground;
-##  - a flare and a light where it hits the hull.
-## player.gd calls set_gun(emitter model) once, show_beam(o, e, hit, dt, cam) each frame the trigger is down, and
+##  - where it bites the craft, the strike on the hull is DewHit's (scripts/dew_hit.gd).
+## player.gd calls set_gun(emitter model) once, show_beam(o, e, hit, dt, cam, n) each frame the trigger is down, and
 ## hide_beam() otherwise. Every material here has fog off: fog added onto an additive quad drew it as a solid square.
 
 const COL := Color(0.45, 0.85, 1.0)
@@ -35,29 +35,6 @@ void fragment() {
 	float prof = core > 0.5 ? pow(f, 2.0) : pow(f, 1.8) * 0.55;
 	vec3 c = mix(col, vec3(1.0), core * pow(f, 3.0));
 	ALBEDO = c * prof * shim * k * (core > 0.5 ? 3.0 : 1.0);
-}
-"""
-
-const FLARE_SH := """shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, depth_test_disabled, shadows_disabled, fog_disabled;
-uniform vec3 col = vec3(0.45, 0.85, 1.0);
-uniform float k = 1.0;
-uniform float t = 0.0;
-void vertex() {
-	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	float s = length(MODEL_MATRIX[0].xyz);
-	vec3 wp = c + (INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y) * s;
-	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
-}
-void fragment() {
-	vec2 p = UV * 2.0 - 1.0;
-	float r = length(p);
-	float a = atan(p.y, p.x);
-	float glow = exp(-r * r * 9.0) * 1.6 + exp(-r * 3.2) * 0.35;
-	// a few spikes that turn and flicker
-	float spikes = pow(abs(cos(a * 3.0 + t * 7.0)), 40.0) * exp(-r * 2.2) * 0.9 + pow(abs(cos(a * 2.0 - t * 5.0)), 60.0) * exp(-r * 1.6) * 0.6;
-	float e = (glow + spikes) * k * smoothstep(1.0, 0.7, r);
-	ALBEDO = mix(col, vec3(1.0), clamp(exp(-r * r * 30.0), 0.0, 1.0)) * e;
 }
 """
 
@@ -105,9 +82,7 @@ var arc_mesh: ImmediateMesh
 var muzzle: MeshInstance3D
 var muzzle_m: ShaderMaterial
 var tip_light: OmniLight3D
-var flare_e: MeshInstance3D
-var flare_em: ShaderMaterial
-var hit_light: OmniLight3D
+var hit_fx: DewHit
 var t := 0.0
 var arc_t := 0.0
 var on_k := 0.0   # 0..1, ramps up when the trigger goes down so the beam snaps on with a flash
@@ -136,13 +111,11 @@ func _ready() -> void:
 	var q := QuadMesh.new(); q.size = Vector2(2, 2)
 	muzzle_m = ShaderMaterial.new(); muzzle_m.shader = _shader(MUZZLE_SH)
 	muzzle = _mi(q, muzzle_m); muzzle.extra_cull_margin = 4.0
-	flare_em = ShaderMaterial.new(); flare_em.shader = _shader(FLARE_SH)
-	flare_e = _mi(q, flare_em); flare_e.extra_cull_margin = 64.0
 	tip_light = OmniLight3D.new(); tip_light.light_color = COL; tip_light.omni_range = 2.6; tip_light.omni_attenuation = 1.6
 	tip_light.shadow_enabled = false; tip_light.light_cull_mask = 1 | 2   # the world and the gun itself
 	add_child(tip_light)
-	hit_light = OmniLight3D.new(); hit_light.light_color = COL; hit_light.omni_range = 40.0; hit_light.shadow_enabled = false
-	add_child(hit_light)
+	hit_fx = DewHit.new()
+	add_child(hit_fx)
 	hide_beam()
 
 func _cone(start: float) -> CylinderMesh:
@@ -173,8 +146,9 @@ func set_gun(g: Node3D) -> void:
 
 func hide_beam() -> void:
 	on_k = 0.0
-	for n in [core, glow, arcs, muzzle, flare_e]: n.visible = false
-	hit_light.visible = false; tip_light.visible = false
+	for n in [core, glow, arcs, muzzle]: n.visible = false
+	tip_light.visible = false
+	if hit_fx: hit_fx.stop()
 
 ## The barrel's coils and core: heat up while firing, cool after. Called every frame by player.gd, firing or not.
 func tick_gun(dt: float, firing: bool) -> void:
@@ -190,8 +164,9 @@ func tick_gun(dt: float, firing: bool) -> void:
 		(c[1] as StandardMaterial3D).emission = (c[2] as Color).lerp(COL, k)
 		(c[1] as StandardMaterial3D).emission_energy_multiplier = lerpf(c[3], 6.0 * hum, k)
 
-## o: the emitter, e: where the beam ends (on the hull when hit), cam: the viewer.
-func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3) -> void:
+## o: the emitter, e: where the beam ends (on the hull when hit), cam: the viewer, n: the hull's normal at e,
+## R: the craft's radius.
+func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3, n := Vector3.ZERO, R := 20.0) -> void:
 	t += dt
 	on_k = minf(1.0, on_k + dt * 6.0)
 	var flash := 1.0 + (1.0 - on_k) * 1.5   # the first instant is brightest
@@ -218,14 +193,8 @@ func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3) -> vo
 	tip_light.global_position = o + dir * 0.06
 	tip_light.light_energy = TIP_LIGHT * flash * hum
 	tip_light.visible = true
-	flare_e.visible = hit; hit_light.visible = hit
-	if hit:
-		var de := cam.distance_to(e)
-		flare_e.global_position = e - dir * 0.5
-		flare_e.scale = Vector3.ONE * maxf(2.5, de * 0.035) * _rng.randf_range(0.8, 1.25)
-		flare_em.set_shader_parameter("t", t); flare_em.set_shader_parameter("k", 1.2)
-		hit_light.global_position = e - dir * 3.0
-		hit_light.light_energy = _rng.randf_range(4.0, 7.0)
+	if hit: hit_fx.strike(e, n if n != Vector3.ZERO else -dir, dir, cam, dt, R)
+	else: hit_fx.stop()
 	# the filaments are drawn in the beam's own frame and carried with it, so a fast turn doesn't leave them hanging
 	var side := dir.cross(up).normalized()
 	var fr := Transform3D(Basis(side, dir.cross(side).normalized(), dir), o)
@@ -233,20 +202,19 @@ func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3) -> vo
 	arc_t -= dt
 	if arc_t <= 0.0:
 		arc_t = ARC_DT
-		_arcs(L, hit, fr.affine_inverse() * cam, fr.affine_inverse() * e)
+		_arcs(L, fr.affine_inverse() * cam)
 	arcs.visible = true
 
-## Electric detail, kept subtle: ARCS hair-thin filaments twisting close round the beam for its first stretch, and
-## one at the impact. Built in the beam's frame: the emitter at the origin, the beam along +Z.
-func _arcs(L: float, hit: bool, cam: Vector3, e: Vector3) -> void:
+## Electric detail, kept subtle: ARCS hair-thin filaments twisting close round the beam for its first stretch.
+## Built in the beam's frame: the emitter at the origin, the beam along +Z.
+func _arcs(L: float, cam: Vector3) -> void:
 	arc_mesh.clear_surfaces()
 	arc_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var side := Vector3.RIGHT; var up2 := Vector3.UP
-	for a in ARCS + (1 if hit else 0):
-		var at_hit := a >= ARCS
-		var span := minf(L * 0.4, _rng.randf_range(14.0, 30.0)) if not at_hit else minf(L * 0.3, cam.distance_to(e) * 0.05)
-		var s0 := _rng.randf_range(0.8, 1.6) if not at_hit else L - span
-		var amp := (ARC_AMP if not at_hit else span * 0.08) * _rng.randf_range(0.6, 1.2)
+	for a in ARCS:
+		var span := minf(L * 0.4, _rng.randf_range(14.0, 30.0))
+		var s0 := _rng.randf_range(0.8, 1.6)
+		var amp := ARC_AMP * _rng.randf_range(0.6, 1.2)
 		var ph := _rng.randf() * TAU
 		var turns := _rng.randf_range(2.0, 4.0)
 		var pts: Array[Vector3] = []
@@ -256,7 +224,7 @@ func _arcs(L: float, hit: bool, cam: Vector3, e: Vector3) -> void:
 			var ang := ph + f * turns * TAU
 			var r := amp * env * _rng.randf_range(0.7, 1.2)
 			pts.append(Vector3.BACK * (s0 + span * f) + (side * cos(ang) + up2 * sin(ang)) * r)
-		var w := 0.004 if not at_hit else span * 0.005
+		var w := 0.004
 		_ribbon(pts, w, Color(0.7, 0.92, 1.0, _rng.randf_range(0.22, 0.4)), cam)
 	arc_mesh.surface_end()
 
