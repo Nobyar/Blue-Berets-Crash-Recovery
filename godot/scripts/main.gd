@@ -65,12 +65,14 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
+	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
+	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
@@ -1525,6 +1527,46 @@ func _grass_test(a: Array) -> void:
 ## --crash <map> <species> <outdir> (run as ./run.sh --fixed-fps 30 -- --crash ...): the player watches from the camp in daylight while the craft is brought down;
 ## reports the view shake, the white flash, the slow-motion beat, ringing ears and the shove from the pressure wave,
 ## and saves stills at the impact, as the wave arrives and after.
+## Where crashes end up next to the buildings: n falls from random spots in the craft's patch of sky, each run to the end
+## of its slide on the real terrain (then the ground is put back). Clearance = the closest any building footprint (over 2 m
+## across) comes to the hull's path from first touch to rest, less the hull's radius; negative means it hit one.
+##   run.sh -- --landing <map> <species> [n]
+func _landing_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var n: int = int(a[3]) if a.size() > 3 else 60
+	await _start_game()
+	playing = false
+	var c = G.craft
+	if c.summon > 0: c.arrive()
+	c.set_process(false); c.dry = true
+	var M = G.mission; G.mission = null
+	var H0: PackedFloat32Array = Core.H.duplicate()
+	var blds := []
+	for col in world.colliders: if col.rad >= 2.0 and not col.has("dead"): blds.append(col)
+	var hits := 0; var worst: float = INF; var sum := 0.0
+	for k in n:
+		var an := randf() * TAU; var r: float = randf() * c.SKY_R * 0.7
+		var x: float = Core.AREA.x + cos(an) * r; var z: float = Core.AREA.z + sin(an) * r
+		c.pos = Vector3(x, Core.height_at(x, z) + randf_range(c.S.alt[0], c.S.alt[1]), z)
+		var hv := Vector2.from_angle(randf() * TAU) * randf_range(0.0, 30.0)
+		c.vel = Vector3(hv.x, 0, hv.y)
+		c.state = "flying"; c.crashed = false; c.hit_once = false; c.scar_path.clear(); c.in_dir = Vector3.ZERO; c.settle_t = 0.0
+		c.disable()
+		var steps := 0
+		while c.state == "falling" and steps < 3000: c._fall(1.0 / 30.0); steps += 1
+		var p0: Vector3 = c.scar_path[0] if c.scar_path.size() > 0 else c.pos
+		var cl: float = INF
+		for b in blds:
+			var bp := Vector2(b.x, b.z)
+			var d := Geometry2D.get_closest_point_to_segment(bp, Vector2(p0.x, p0.z), Vector2(c.pos.x, c.pos.z)).distance_to(bp)
+			cl = minf(cl, d - b.rad - c.R * 0.7)
+		if cl < 0: hits += 1
+		worst = minf(worst, cl); sum += cl
+		Core.H = H0.duplicate()
+	G.mission = M
+	print("LANDING %s %s: %d falls, %d hit a building, closest %.0f m, mean clearance %.0f m" % [map_sel, sp_sel, n, hits, worst, sum / n])
+	get_tree().quit()
+
 func _crash_test(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var out: String = a[3]
@@ -1666,6 +1708,37 @@ func _muzzle_test(a: Array) -> void:
 		playing = true
 		await _step(10)
 	print("MUZZLE DONE")
+	get_tree().quit()
+
+## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
+## STEP ticks, saved as knife_<attack>_<frame>.png for a contact sheet. ./run.sh -- --knife <out> [step] [tod]
+func _knife_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/knife"
+	var step := int(a[2]) if a.size() > 2 else 3
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[3]) if a.size() > 3 else 10.0
+	world.update_time(0.0)
+	hud.visible = false
+	P.select(3)
+	await _step(45)
+	playing = false
+	P.pitch = 0.08
+	for k in 3:
+		P._lmb_pressed = true
+		var n := 0
+		for f in 36:
+			if f % step == 0:
+				await _save(out + "/knife_%d_%02d.png" % [k, n]); n += 1
+			P.tick(1.0 / 60.0)
+		while P.fire_cd > 0: P.tick(1.0 / 60.0)
+	print("KNIFE DONE")
 	get_tree().quit()
 
 ## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a

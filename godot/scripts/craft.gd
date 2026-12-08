@@ -6,6 +6,8 @@ const SUMMON_T := 15.0
 const SPOT_FRAC := 0.55
 const SKY_R := 260.0
 const FALL_BAND := [380.0, 950.0]
+const FALL_CLEAR := 1.6   # the fall is steered at least this many hull radii, plus FALL_CLEAR_M, off any building
+const FALL_CLEAR_M := 25.0
 const EV := {
 	"grey": {"heat": 2.2, "turn": [0.7, 1.6], "dist": [180, 520], "speed": 900.0, "shed": 7.0},
 	"insectoid": {"heat": 1.4, "turn": [0.6, 1.4], "dist": [200, 480], "speed": 200.0, "shed": 7.0},
@@ -37,6 +39,7 @@ var gone_t := 0.0
 var fall_t := 0.0
 var fall_goal := Vector3.ZERO
 var settle_t := 0.0
+var dry := false   # run.sh -- --landing: stop at the slide's end, without the scar, wreck or mission
 var light_k := 1.0
 var spin := 0.0
 var lights: Array = []   # [material, i0, pulse, o0] for each material the JS flickers (named "L|i0|pulse|o0")
@@ -254,6 +257,7 @@ func disable() -> void:
 	var dist := clampf(d.length(), FALL_BAND[0], FALL_BAND[1])
 	var dir := d.normalized() if d.length() > 1 else Vector2(Core.SITES.ux, Core.SITES.uz)
 	fall_goal = Vector3(F.x + dir.x * dist + randf_range(-40, 40), 0, F.z + dir.y * dist + randf_range(-40, 40))
+	fall_goal = clear_of_structures(fall_goal)
 	var flat := Vector3(fall_goal.x - pos.x, 0, fall_goal.z - pos.z)
 	var tfall := sqrt(2.0 * maxf(10.0, pos.y - Core.height_at(fall_goal.x, fall_goal.z)) / (9.81 * 0.82))
 	vel = flat / maxf(tfall, 1.0) + Vector3(0, 4, 0)
@@ -261,6 +265,24 @@ func disable() -> void:
 	trail = _emitter("smoke" if species == "reptilian" else "glow")
 	trail.emitting = true
 	if G.mission: G.mission.on_craft_disabled(self)
+
+## A spot near p that keeps the hull and its slide off the buildings (BB_NOCLEAR=1 turns it off for --landing) (Raybon, Dec 8: a wreck came down half under a
+## desert ranch house). Pushed straight out from each building footprint (over 2 m across) it is too close to.
+func clear_of_structures(p: Vector3) -> Vector3:
+	if not G.world or OS.get_environment("BB_NOCLEAR") == "1": return p
+	var q := Vector2(p.x, p.z)
+	for it in 6:
+		var moved := false
+		for c in G.world.colliders:
+			if c.rad < 2.0: continue
+			var cc := Vector2(c.x, c.z)
+			var need: float = c.rad + R * FALL_CLEAR + FALL_CLEAR_M
+			var d := q.distance_to(cc)
+			if d < need:
+				var away := (q - cc).normalized() if d > 0.5 else Vector2(Core.SITES.ux, Core.SITES.uz)
+				q = cc + away * (need + 1.0); moved = true
+		if not moved: break
+	return Vector3(q.x, p.y, q.y)
 
 func _fall(dt: float) -> void:
 	fall_t += dt
@@ -305,7 +327,9 @@ func _fall(dt: float) -> void:
 		vel.z *= 1.0 - 2.5 * dt
 		ang_vel *= 1.0 - 3.0 * dt
 		settle_t += dt
-		if vel.length() < 2.0 or settle_t > 6.0: _settle()
+		if vel.length() < 2.0 or settle_t > 6.0:
+			if dry: state = "wrecked"   # the landing test only wants where it stops
+			else: _settle()
 
 ## crashScar() in 05a_wreck.js: the long furrow the craft ploughed coming in. The recorded slide, stretched back along
 ## the line it came in on to 5.5-7 hulls long, gouged into the ground with spoil banks shoved up either side (kept off

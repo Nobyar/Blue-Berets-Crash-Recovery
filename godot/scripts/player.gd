@@ -56,7 +56,9 @@ var on_target := false
 var lean := 0.0
 var land := 0.0
 var swap_t := 0.0
-var knife_t := 0.0
+var throw_t := 0.0   # the arm dipping as a grenade leaves the hand
+var swing_t := -1.0   # seconds into the current knife attack, < 0 when the knife is at rest
+var swing_n := 0      # attacks so far: picks slash, backhand or jab in turn
 var frozen := 0.0
 var hurt_flash := 0.0
 var swx := 0.0   # weapon sway from mouse motion, as P.swx / P.swy
@@ -155,6 +157,7 @@ func select(i: int) -> void:
 	for k in vms.size(): vms[k].visible = k == i
 	swap_t = 0.35
 	reload_t = 0.0
+	swing_t = -1.0
 	beam_on = false
 
 # ---------------------------------------------------------------- input
@@ -378,14 +381,79 @@ func _viewmodel(dt: float, wd: Dictionary) -> void:
 	var boby := absf(sin(bob * PI)) * 0.008 * (1.0 - a) * bk
 	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 9.0)
 	var swk := 1.0 - a * (1.0 - ADS_SWAY)
-	var mel := knife_t
+	var mel := throw_t
+	var ks := _knife_swing(dt) if wd.get("melee", false) else []
 	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk - sp_k * 0.07,
 		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 - sp_k * 0.05 - sin(land * PI) * 0.03,
 		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25)
 	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) - sp_k * 0.25 + mel * 0.5,
 		swx * 2.0 * swk + sp_k * 0.75 + rl * 0.3,
 		rl * 0.5 + swx * 1.5 * swk - mel * 0.8)
+	if ks.size() > 0:
+		# the arm turns about the elbow, then the hand about the grip (the model's origin)
+		var eb := Basis.from_euler(ks[1])
+		g.transform = Transform3D(g.basis, g.position + ks[0]) * Transform3D(eb, KNIFE_ELBOW - eb * KNIFE_ELBOW) \
+			* Transform3D(Basis.from_euler(ks[2]), Vector3.ZERO)
 	vm_root.visible = veh == null and not dead and not ((wd.id == "dmr" or wd.id == "designator") and a > 0.85)
+
+## Knife attacks, in turn: a forehand slash from high right down across to the left, a backhand slash back the other
+## way, then a straight jab. The whole arm swings from the elbow (KNIFE_ELBOW, where the sleeve leaves the screen, so
+## the forearm stays planted off the bottom edge) while the wrist turns the blade into the cut. Each move is a set of
+## keys [time s, hand offset, elbow rotation, wrist rotation] from the ready stance (KNIFE_POSE), eased through with a
+## Catmull-Rom curve so the hand never stops dead or snaps: a short cock back, a fast cut, a follow-through that
+## carries past the target and slows, then an easy return. The cut crosses the centre about 0.15 s in, and every move
+## is back in the stance exactly when the next may start (KNIFE_SWING_T, the knife's fire_cd).
+const KNIFE_SWING_T := 0.55
+const KNIFE_ELBOW := Vector3(0.19, -0.28, 0.35)
+const KNIFE_MOVES := [
+	[   # forehand slash
+		[0.0, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+		[0.08, Vector3(0.03, 0.04, 0.03), Vector3(0.15, -0.15, -0.2), Vector3(0.1, -0.1, -0.25)],
+		[0.15, Vector3(-0.04, 0.03, -0.06), Vector3(0.02, 0.15, 0.1), Vector3(-0.15, 0.1, 0.25)],
+		[0.24, Vector3(-0.14, 0.0, -0.06), Vector3(-0.05, 0.3, 0.3), Vector3(-0.25, 0.15, 0.45)],
+		[0.34, Vector3(-0.13, -0.01, -0.05), Vector3(-0.05, 0.27, 0.27), Vector3(-0.22, 0.13, 0.4)],
+		[0.55, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+	],
+	[   # backhand slash
+		[0.0, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+		[0.08, Vector3(-0.02, 0.04, 0.03), Vector3(0.1, 0.35, 0.2), Vector3(0.05, 0.15, 0.35)],
+		[0.15, Vector3(0.0, 0.02, -0.05), Vector3(0.05, 0.0, -0.05), Vector3(-0.15, -0.05, -0.1)],
+		[0.24, Vector3(0.03, -0.01, -0.03), Vector3(-0.1, -0.3, -0.3), Vector3(-0.25, -0.15, -0.3)],
+		[0.34, Vector3(0.02, -0.02, -0.02), Vector3(-0.09, -0.27, -0.27), Vector3(-0.22, -0.13, -0.27)],
+		[0.55, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+	],
+	[   # jab
+		[0.0, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+		[0.08, Vector3(0.0, -0.02, 0.05), Vector3(0.12, 0.0, 0.0), Vector3(0.1, 0.0, 0.0)],
+		[0.15, Vector3(-0.05, 0.1, -0.1), Vector3(-0.36, 0.2, 0.1), Vector3(-0.38, 0.1, 0.1)],
+		[0.22, Vector3(-0.05, 0.1, -0.11), Vector3(-0.38, 0.21, 0.1), Vector3(-0.4, 0.1, 0.1)],
+		[0.34, Vector3(-0.02, 0.05, -0.05), Vector3(-0.18, 0.1, 0.05), Vector3(-0.19, 0.05, 0.05)],
+		[0.55, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO],
+	],
+]
+
+## Advances the current knife attack and returns its [hand offset, elbow rotation, wrist rotation], or [] at rest.
+func _knife_swing(dt: float) -> Array:
+	if swing_t < 0: return []
+	var keys: Array = KNIFE_MOVES[(swing_n - 1) % KNIFE_MOVES.size()]
+	var t := swing_t
+	swing_t += dt
+	if swing_t >= KNIFE_SWING_T: swing_t = -1.0
+	var i := 0
+	while i < keys.size() - 2 and t > keys[i + 1][0]: i += 1
+	var k1: Array = keys[i]; var k2: Array = keys[i + 1]
+	var k0: Array = keys[maxi(i - 1, 0)]; var k3: Array = keys[mini(i + 2, keys.size() - 1)]
+	var h: float = k2[0] - k1[0]
+	var u := clampf((t - k1[0]) / h, 0.0, 1.0)
+	var u2 := u * u; var u3 := u2 * u
+	var out := []
+	for c in [1, 2, 3]:
+		# Catmull-Rom with tangents scaled for the uneven key spacing; the first and last keys get zero tangents so
+		# the move eases out of and back into the stance
+		var m1: Vector3 = Vector3.ZERO if i == 0 else (k2[c] - k0[c]) / (k2[0] - k0[0]) * h
+		var m2: Vector3 = Vector3.ZERO if i + 1 == keys.size() - 1 else (k3[c] - k1[c]) / (k3[0] - k1[0]) * h
+		out.append(k1[c] * (2 * u3 - 3 * u2 + 1) + m1 * (u3 - 2 * u2 + u) + k2[c] * (-2 * u3 + 3 * u2) + m2 * (u3 - u2))
+	return out
 
 func _reload_mag(g: Node3D, ru: float) -> void:
 	var m := Viewmodel.part(g, "mag")
@@ -412,7 +480,7 @@ func _weapons(dt: float) -> void:
 	var trig := _lmb or (c != null and c.fire)
 	if c != null and c.fire_pressed: _lmb_pressed = true
 	fire_cd -= dt
-	knife_t = maxf(0.0, knife_t - dt * 4.0)
+	throw_t = maxf(0.0, throw_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
 	muzzle_flash.tick(dt)
 	beam_on = false
@@ -430,7 +498,7 @@ func _weapons(dt: float) -> void:
 	_dew(dt)
 	if wd.get("melee", false):
 		if (_lmb_pressed or (trig and fire_cd <= 0)) and fire_cd <= 0:
-			fire_cd = 0.55; knife_t = 1.0
+			fire_cd = KNIFE_SWING_T; swing_t = 0.0; swing_n += 1
 			_melee()
 		return
 	if reload_t > 0:
@@ -586,7 +654,7 @@ func _throw(type: String) -> void:
 	var o := cam.global_position + d * 0.5
 	var m := Mk.sphere(G.root3d, 0.05, Mk.mat(Color(0.23, 0.25, 0.19) if type == "frag" else Color(0.54, 0.55, 0.56), 0.6), o)
 	grenades.append({"p": o, "v": d * 17.0 + vel + Vector3(0, 3.5, 0), "fuse": 3.4 if type == "frag" else 2.2, "type": type, "m": m})
-	knife_t = 0.6
+	throw_t = 0.6
 
 func _grenades(dt: float) -> void:
 	whiteout = maxf(0.0, whiteout - dt * 0.6)
