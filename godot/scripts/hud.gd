@@ -14,6 +14,8 @@ var debug_txt := ""
 var tacmap: Control
 var wprev_rect := Rect2()
 var wnext_rect := Rect2()
+## Inside this many metres of a 4x4 whose .50 is free, a marker over its tailgate shows where to stand for the button.
+const MOUNT_MARK_R := 16.0
 ## Marksman scope: the overlay fades the tube in over this stretch of the aim (0 hip .. 1 fully aimed), and the
 ## laser range readout under the lens reaches out to SCOPE_RANGE metres.
 const SCOPE_UP := [0.55, 0.92]
@@ -261,7 +263,9 @@ func _draw() -> void:
 	var pr := _prompt(p)
 	gun_rect = Rect2()
 	if gun_truck(p) or p.gun: _gun_button(p, W, H)
-	elif pr != "": _txt(pr, Vector2(W / 2 - 200, H / 2 + 60), 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 400)
+	else:
+		_mount_marker(p, W, H)
+		if pr != "": _txt(pr, Vector2(W / 2 - 200, H / 2 + 60), 16, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 400)
 	if debug_txt != "": _txt(debug_txt, Vector2(24, 140), 13, Color(1, 1, 0.6))
 	var ctl := G.controls
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and G.phase != "done" and not get_tree().paused and not (G.main and G.main.paused) and not (ctl and (ctl.touch or ctl.pad_on)):
@@ -423,6 +427,34 @@ func _gun_button(p, W: float, H: float) -> void:
 		_txt(sub, Vector2(tx, cy + fs * 0.05 + 15 * u), int(12 * u), Color(0.85, 0.9, 0.86, 0.85))
 	else:
 		_txt(title, Vector2(tx, cy + fs * 0.36), fs, Color.WHITE)
+
+## On the way to a 4x4 with a free .50: an M2 icon, a chevron and the distance over the nearest tailgate in view.
+func _mount_marker(p, W: float, H: float) -> void:
+	var m = G.mission
+	if m == null or p.gun or p.veh or not G.wreck.has("pos") or p.dead: return
+	var cam: Camera3D = p.cam
+	var best = null
+	var bd := MOUNT_MARK_R
+	var sp := Vector2.ZERO
+	for v in m.trucks:
+		if v.gun50 == null or v.ai or v.run != null: continue
+		var d: float = p.pos.distance_to(v.rear_step())
+		var wp: Vector3 = v.rear_step() + Vector3(0, 3.0, 0)
+		if d >= bd or cam.is_position_behind(wp): continue
+		var s2 := cam.unproject_position(wp)
+		if not Rect2(Vector2.ZERO, Vector2(W, H)).has_point(s2): continue
+		bd = d; best = v; sp = s2
+	if best == null: return
+	var a := clampf((MOUNT_MARK_R - bd) / 4.0, 0.0, 1.0) * 0.9
+	var col := Color(NEON, a)
+	var o := sp + Vector2(0, -30 + sin(G.t * 3.0) * 3.0)
+	draw_line(o + Vector2(-30, -6), o + Vector2(4, -6), col, 2.5)       # an M2: barrel, receiver, grips, pintle
+	draw_rect(Rect2(o + Vector2(2, -11), Vector2(20, 11)), col)
+	draw_line(o + Vector2(22, -9), o + Vector2(28, -4), col, 2.0)
+	draw_line(o + Vector2(12, 0), o + Vector2(12, 12), col, 2.5)
+	draw_line(o + Vector2(4, 12), o + Vector2(20, 12), col, 2.0)
+	draw_colored_polygon(PackedVector2Array([o + Vector2(-10, 22), o + Vector2(10, 22), o + Vector2(0, 32)]), col)
+	_txt(".50 CAL  %d m" % roundi(bd), o + Vector2(-70, -20), 14, Color(NEON, a), HORIZONTAL_ALIGNMENT_CENTER, 140)
 
 func _prompt(p) -> String:
 	var m = G.mission
