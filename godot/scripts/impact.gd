@@ -25,6 +25,7 @@ var fires: OmniLight3D     # the burning wreckage scattered around the site, fli
 var column: CPUParticles3D
 var debris: Array = []     # [node, velocity, spin axis, trail, fire] per burning chunk in flight
 var _fire_emitters: Array[CPUParticles3D] = []
+var _later: Array = []      # [at t, emitter] fireballs that light a moment after the first
 const FIRE_T := 28.0
 
 ## p: impact point; hv: horizontal direction of travel; R: craft radius; pw: impact strength (0.2 to 1.5).
@@ -89,12 +90,12 @@ func _debris(hv: Vector3, R: float, pw: float, fc: Color) -> void:
 		var a := randf() * TAU
 		var out := (hv * 0.8 + Vector3(cos(a), 0, sin(a))).normalized()
 		var v := out * randf_range(14, 34) * (0.7 + pw * 0.4) + Vector3.UP * randf_range(16, 34)
-		var tr := _parts(60, 2.6, false, Vector3.ZERO, 0.0)
+		var tr := _parts(36, 2.6, false, Vector3.ZERO, 0.0)
 		tr.one_shot = false; tr.explosiveness = 0.0; tr.emitting = true
 		tr.spread = 20; tr.initial_velocity_min = 0.5; tr.initial_velocity_max = 2.0; tr.gravity = Vector3(0, 1.2, 0)
 		tr.scale_amount_min = 1.0; tr.scale_amount_max = 1.8; tr.scale_amount_curve = _grow(1.0, 3.5)
 		tr.color_ramp = _ramp([Color(0.18, 0.15, 0.13, 0.0), Color(0.16, 0.14, 0.12, 0.55), Color(0.4, 0.38, 0.36, 0.0)], 0.1)
-		var fi := _parts(30, 0.35, true, Vector3.ZERO, 0.0)
+		var fi := _parts(16, 0.35, true, Vector3.ZERO, 0.0)
 		fi.one_shot = false; fi.explosiveness = 0.0; fi.emitting = true
 		fi.spread = 30; fi.initial_velocity_min = 0.2; fi.initial_velocity_max = 1.0; fi.gravity = Vector3.ZERO
 		fi.scale_amount_min = 0.8; fi.scale_amount_max = 1.5
@@ -203,7 +204,7 @@ func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	fl.scale_amount_curve = _grow(1.0, 3.2)
 	fl.color_ramp = _ramp([Color(col.r * 1.7 + 0.3, col.g * 1.5 + 0.15, col.b * 1.3 + 0.05, 1.0), Color(col.r * 1.1, col.g * 0.7, col.b * 0.45, 0.8), Color(0.2, 0.08, 0.03, 0.0)], 0.3)
 	fl.preprocess = 0.0
-	if delay > 0: fl.emitting = false; get_tree().create_timer(delay).timeout.connect(func(): if is_instance_valid(fl): fl.emitting = true)
+	if delay > 0: fl.emitting = false; _later.append([delay, fl])   # lit from _process (a timer's lambda outlived a freed impact)
 	# its smoke: 30 dark puffs rolling up out of it and spreading to 3x
 	var sm := _parts(30, 8.0, false, at + Vector3(0, size * 0.3, 0), 0.0)
 	sm.spread = 60; sm.direction = Vector3.UP; sm.initial_velocity_min = size * 0.3; sm.initial_velocity_max = size * 0.9
@@ -258,4 +259,8 @@ func _process(dt: float) -> void:
 	if t > FIRE_T - 3.0:
 		for f in _fire_emitters: if is_instance_valid(f): f.emitting = false
 	_debris_tick(dt)
+	for k in range(_later.size() - 1, -1, -1):
+		if t >= _later[k][0]:
+			if is_instance_valid(_later[k][1]): _later[k][1].emitting = true
+			_later.remove_at(k)
 	if t > maxf(LIFE, FIRE_T + 6.0): queue_free()
