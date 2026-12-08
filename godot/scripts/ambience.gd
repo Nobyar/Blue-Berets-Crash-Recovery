@@ -12,7 +12,7 @@ const GUSTS := {"desert": {"gap": [16.0, 40.0], "amp": 0.28}, "ice": {"gap": [7.
 const AU := {"desert": {"wind": 0.3, "leaf": 0.35, "kind": "desert"}, "antarctic": {"wind": 0.65, "leaf": 0.0, "kind": "ice"},
 	"jungle": {"wind": 0.12, "leaf": 1.0, "kind": "jungle"}, "tundra": {"wind": 0.45, "leaf": 0.5, "kind": "tundra"}}
 const STEP := {"gain": 0.65, "kit": 0.16}
-const CAMP := {"range": 75.0, "gap": [7.0, 16.0]}
+const CAMP := {"range": 75.0, "gap": [20.0, 40.0]}   # seconds between camp moments (was 7 to 16: too much chatter)
 const CAMP_LINES := [
 	[["tech", "Who moved my crate? It was right here."], ["a1", "It walked off. Probably alien."]],
 	[["lead", "Check your straps. Nothing rattles on the way out."]],
@@ -45,6 +45,7 @@ var next_amb := 4.0
 var nat_next := {"chorus": 8.0, "night": 4.0}
 var camp_next := 6.0
 var camp_busy := 0.0
+var camp_said: Array = []   # camp exchanges already spoken this sortie
 var played := {}          # what played, by kind (tests)
 var _crashed := false
 var _foot := false
@@ -288,13 +289,16 @@ func _camp(dt: float) -> void:
 	var here: Array = G.team.filter(func(c): return not c.dead and not c.hidden and c.in_vehicle == null and Vector2(c.pos.x - F.x, c.pos.z - F.z).length() < 60 and c.pos.distance_to(cam) < 45)
 	var r := _rng.randf()
 	if r < 0.45 and G.settings.voices and here.size() and not G._voice.playing:
-		var ok: Array = CAMP_LINES.filter(func(ex): return ex.all(func(l): return here.any(func(c): return c.role == l[0]) and G.vo_dur.has(_ckey(l[0], l[1]))))
+		var ok: Array = CAMP_LINES.filter(func(ex): return not camp_said.has(ex) and ex.all(func(l): return here.any(func(c): return c.role == l[0]) and G.vo_dur.has(_ckey(l[0], l[1]))))
 		if ok.size():
 			var ex: Array = G.pick(ok)
+			camp_said.append(ex)   # each exchange once a sortie
 			var at := 0.2
 			for l in ex:
 				var c = here.filter(func(h): return h.role == l[0])[0]
-				at += _camp_voice(l[0], l[1], c.pos + Vector3(0, 1.6, 0), at) + rand(0.35, 0.9)
+				var cd := _camp_voice(l[0], l[1], c.pos + Vector3(0, 1.6, 0), at)
+				G.talk_log.append({"t": G.t, "phase": G.phase, "role": l[0], "pri": 0, "dur": cd, "text": l[1], "kind": "camp"})
+				at += cd + rand(0.35, 0.9)
 			camp_busy = at + 2.0
 			played["talk"] = int(played.get("talk", 0)) + 1
 			return
