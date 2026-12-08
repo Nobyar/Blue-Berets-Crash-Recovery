@@ -81,9 +81,9 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
+	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
-	if args.size() > 0 and args[0] == "--mount": await _mount_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1793,65 +1793,36 @@ func _muzzle_test(a: Array) -> void:
 	print("MUZZLE DONE")
 	get_tree().quit()
 
-## "Use mounted .50 cal" button: walking up to a 4x4 (marker over the tailgate), at the tailgate (button), a mouse
-## click on the button mounts the gun, the "get off" button dismounts, then the same by touch. Stills to <out>.
-## ./run.sh -- --mount <map> [out]
-func _mount_test(a: Array) -> void:
+## Tailgate marker: 9 m behind a 4x4 the marker shows (and no button), at the tailgate the button takes over.
+## ./run.sh -- --gunmark <map> [out]
+func _gunmark_test(a: Array) -> void:
 	map_sel = a[1] if a.size() > 1 else "desert"
-	var out: String = a[2] if a.size() > 2 else "/tmp/mount"
+	var out: String = a[2] if a.size() > 2 else "/tmp/gunmark"
 	DirAccess.make_dir_recursive_absolute(out)
 	await _start_game()
 	playing = false
 	G.god = true
-	var M = G.mission
 	var P = G.player
-	var v = M.trucks[0]
+	var v = G.mission.trucks[0]
 	G.wreck = {"pos": v.pos + Core.fwd_of(v.yaw) * 300.0, "R": 15.0, "species": "grey"}
 	G.craft.visible = false
 	world.tod = 10.0; world.update_time(0.0)
-	var ok := [true]
-	var check := func(name: String, cond: bool):
-		print("mount: %s: %s" % [name, "PASS" if cond else "FAIL"])
-		if not cond: ok[0] = false
+	for tm in G.team: tm.pos = v.pos + Core.right_of(v.yaw) * 40.0
 	var face := func(at: Vector3):
 		P.spawn_at(at, 0.0)
 		var d: Vector3 = v.pos - at
 		P.yaw = Core.yaw_to(d.x, d.z); P.pitch = -0.12
 		P._place_cam(1.0, 0.0)
-	for tm in G.team: tm.pos = v.pos + Core.right_of(v.yaw) * 40.0
 	face.call(v.rear_step() - Core.fwd_of(v.yaw) * 9.0 + Core.right_of(v.yaw) * 2.5)
-	await _save(out + "/mount_0_approach.png")
-	print("mount: approach %.1f m from the tailgate" % P.pos.distance_to(v.rear_step()))
-	check.call("no button 10 m back", hud.mount_rect.size == Vector2.ZERO and hud._mount_truck(P) == null)
+	await _save(out + "/gunmark_0_approach.png")
+	var wp: Vector3 = v.rear_step() + Vector3(0, 3.0, 0)
+	var seen: bool = not P.cam.is_position_behind(wp) and Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).has_point(P.cam.unproject_position(wp))
+	var ok1: bool = seen and hud.gun_rect.size == Vector2.ZERO and hud.gun_truck(P) == null
 	face.call(v.rear_step() - Core.fwd_of(v.yaw) * 0.4)
-	await _save(out + "/mount_1_tailgate.png")
-	check.call("button at the tailgate", hud.mount_rect.size != Vector2.ZERO and hud._mount_truck(P) == v)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE   # a click on the button only counts with the mouse free
-	var ev := InputEventMouseButton.new()
-	ev.button_index = MOUSE_BUTTON_LEFT; ev.pressed = true; ev.position = hud.mount_rect.get_center()
-	hud._input(ev)
-	check.call("click mounts the gun", P.gun == v)
-	for i in 20: _tick1(1.0 / 30.0)
-	await _save(out + "/mount_2_on_gun.png")
-	check.call("get-off button on the gun", hud.mount_rect.size != Vector2.ZERO)
-	ev.position = hud.mount_rect.get_center()
-	hud._input(ev)
-	check.call("click gets off", P.gun == null)
-	var t0: float = G.t
-	while v.run != null and G.t - t0 < 30.0: _tick1(1.0 / 30.0)   # the driver stops and climbs out
-	G.controls.touch_on()
-	face.call(v.rear_step() - Core.fwd_of(v.yaw) * 0.4)
-	await _save(out + "/mount_3_touch.png")
-	var tev := InputEventScreenTouch.new()
-	tev.index = 0; tev.pressed = true; tev.position = hud.mount_rect.get_center()
-	G.controls.hud_touch._input(tev)
-	check.call("tap mounts the gun", P.gun == v)
-	tev.pressed = false; G.controls.hud_touch._input(tev)
-	await _save(out + "/mount_4_touch_on_gun.png")
-	tev.pressed = true; tev.position = hud.mount_rect.get_center()
-	G.controls.hud_touch._input(tev)
-	check.call("tap gets off", P.gun == null)
-	print("MOUNT %s" % ("PASS" if ok[0] else "FAIL"))
+	await _save(out + "/gunmark_1_tailgate.png")
+	var ok2: bool = hud.gun_rect.size != Vector2.ZERO
+	print("gunmark: marker in view, no button at 9 m: %s; button at the tailgate: %s" % [ok1, ok2])
+	print("GUNMARK %s" % ("PASS" if ok1 and ok2 else "FAIL"))
 	get_tree().quit()
 
 ## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
