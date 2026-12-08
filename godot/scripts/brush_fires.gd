@@ -184,9 +184,7 @@ func _smoke_ramp(cols: Array, offs: Array) -> Gradient:
 
 ## The puffs are unlit: darken the smoke at dusk and night (and brighten it back by day) as the sun moves.
 func _retint() -> void:
-	var k := 1.0
-	if G.world and G.world.has_method("sun_dir_for"):
-		k = clampf((G.world.sun_dir_for(G.world.tod).y + 0.08) / 0.25, 0.05, 1.0)   # at night: dark shapes hiding the stars
+	var k := CrashImpact.smoke_light()   # at night: dark shapes hiding the stars
 	if is_equal_approx(k, _lit): return
 	_lit = k
 	for i in _smoke_ramps.size():
