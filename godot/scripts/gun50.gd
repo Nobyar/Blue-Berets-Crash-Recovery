@@ -2,8 +2,11 @@ class_name Gun50
 extends Node3D
 ## The M2 .50 cal on the 4x4's roof ring: a pintle, traverse ring, receiver, barrel with its cooling jacket, spade grips
 ## and the ammo can, built from primitives and hung off the truck's body so it pitches and rolls with the suspension.
-## Whoever is on it (the player, or a teammate later) aims it at a world direction; it fires heavy rounds with a tracer
+## Whoever is on it (the player, or a teammate) aims it at a world direction; it fires heavy rounds with a tracer
 ## each, a big muzzle flash, a thump you feel and a heat gauge that stops long bursts.
+## Sound: while the trigger is held a loop of rounds rendered at exactly the cyclic rate plays (tools/gen_m2_sfx.py),
+## so the cadence is the real gun's whatever the frame rate; letting go fades it into the last round's tail.
+## Each round throws a brass case and a belt link out of the right of the receiver, tumbling, bouncing and tinkling.
 
 const RPM := 550.0           # M2 cyclic rate
 const DMG := 120.0           # per round on the body (head x2, legs x0.7, as the rifles)
@@ -31,6 +34,14 @@ var cd := 0.0
 var last_shot := -9.0
 var kick := 0.0
 var shots := 0
+var snd: Node                 # the firing loop (flat for the player's own gun, 3D for a teammate's)
+var snd_far := false
+var brass: Array = []         # [{node, vel, spin, life, rest}] cases and links in flight or on the ground
+var brass_i := 0
+const BRASS_N := 70           # cases + links kept (a long burst leaves a scatter)
+const BRASS_LIFE := 6.0
+static var case_mesh: Mesh
+static var link_mesh: Mesh
 
 static func mount_on(truck: Node3D) -> Gun50:
 	var g := Gun50.new()
@@ -82,6 +93,22 @@ func _build() -> void:
 	for mi in find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	tip = Node3D.new(); tip.position = Vector3(0, 0.08, -1.72); cradle.add_child(tip)
+	if case_mesh == null:
+		# a .50 BMG case: 99 mm of brass, 20 mm across the base, bottlenecked; a belt link is a bent steel strip
+		var root := Node3D.new()
+		var br := Mk.metal(Color(0.78, 0.58, 0.25), 0.3, 0.95)
+		Mk.cyl(root, 0.0105, 0.0102, 0.07, br, Vector3(0, -0.012, 0), Vector3.ZERO, 10)
+		Mk.cyl(root, 0.0072, 0.0102, 0.014, br, Vector3(0, 0.03, 0), Vector3.ZERO, 10)
+		Mk.cyl(root, 0.0072, 0.0072, 0.016, br, Vector3(0, 0.045, 0), Vector3.ZERO, 10)
+		Mk.cyl(root, 0.0108, 0.0108, 0.004, br, Vector3(0, -0.048, 0), Vector3.ZERO, 10)
+		case_mesh = Mk.merge(root)
+		root.free()
+		var lk := Node3D.new()
+		var st := Mk.metal(Color(0.12, 0.12, 0.11), 0.5, 0.8)
+		Mk.box(lk, Vector3(0.026, 0.003, 0.034), st, Vector3(0, 0, 0))
+		Mk.box(lk, Vector3(0.026, 0.012, 0.003), st, Vector3(0, 0.006, 0.016))
+		link_mesh = Mk.merge(lk)
+		lk.free()
 	flash = MuzzleFlash.new(); tip.add_child(flash)
 	light = OmniLight3D.new(); light.light_color = Color(1.0, 0.7, 0.35); light.omni_range = 9.0; light.light_energy = 0.0
 	tip.add_child(light)
@@ -104,6 +131,8 @@ func eye_world() -> Vector3:
 	return ring.global_transform * EYE
 
 func tick(dt: float) -> void:
+	_sound_tick()
+	_brass(dt)
 	cd -= dt
 	if G.t - last_shot > 0.5: heat = maxf(0.0, heat - HEAT_COOL * dt)
 	if hot and heat <= HEAT_OK: hot = false
@@ -160,6 +189,105 @@ func _pick() -> Char:
 		if d < bd and Core.terrain_los(from, a.center()): bd = d; best = a
 	return best
 
+# ---------------------------------------------------------------- sound
+func _sound_on(by_player: bool) -> void:
+	var far := not by_player
+	if snd == null or snd_far != far:
+		if snd: snd.queue_free()
+		snd_far = far
+		var st = G._stream("m2_far_loop" if far else "m2_loop")
+		if st == null: return
+		st = st.duplicate()
+		if st is AudioStreamOggVorbis: st.loop = true
+		if far:
+			var p3 := AudioStreamPlayer3D.new(); p3.unit_size = 14.0; p3.max_distance = 1800.0
+			p3.volume_db = 4.0 + linear_to_db(G.settings.vol)
+			tip.add_child(p3); snd = p3
+		else:
+			var p2 := AudioStreamPlayer.new(); p2.volume_db = linear_to_db(G.settings.vol)
+			add_child(p2); snd = p2
+		snd.stream = st
+	if not snd.playing: snd.play(0.0)
+
+## The trigger let go (no round for a cycle and a half): fade the loop into the last round's tail.
+func _sound_tick() -> void:
+	if snd == null or not snd.playing: return
+	if G.t - last_shot > 60.0 / RPM * 1.5:
+		snd.stop()
+		G.sfx("m2_far_tail" if snd_far else "m2_tail", tip.global_position if snd_far else Vector3.INF, 2.0 if snd_far else -1.0, 1.0, 1800)
+
+# ---------------------------------------------------------------- brass
+func _eject() -> void:
+	var cb := cradle.global_basis
+	var right := cb.x.normalized()
+	var up := cb.y.normalized()
+	var back := cb.z.normalized()
+	var at: Vector3 = cradle.global_transform * Vector3(0.1, 0.02, 0.04)
+	var carry: Vector3 = Core.fwd_of(v.yaw) * v.speed   # the truck's own way
+	for kind in ["case", "link"]:
+		var e: Dictionary
+		if brass.size() < BRASS_N:
+			var mi := MeshInstance3D.new()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			G.root3d.add_child(mi)
+			e = {"node": mi}
+			brass.append(e)
+		else:
+			e = brass[brass_i]; brass_i = (brass_i + 1) % BRASS_N
+		var mi: MeshInstance3D = e.node
+		mi.mesh = case_mesh if kind == "case" else link_mesh
+		mi.visible = true
+		var off := Vector3.ZERO if kind == "case" else -back * 0.06
+		mi.global_position = at + off
+		mi.global_basis = cb * Basis(Vector3.RIGHT, PI / 2)
+		var sp := 1.0 if kind == "case" else 0.7
+		e.vel = carry + (right * randf_range(1.6, 2.6) + up * randf_range(0.6, 1.4) + back * randf_range(0.0, 0.6)) * sp
+		e.spin = Vector3(randf_range(-25, 25), randf_range(-12, 12), randf_range(-25, 25))
+		e.life = BRASS_LIFE
+		e.rest = false
+		e.kind = kind
+		e.tink = kind == "case" and randf() < 0.45
+
+func _floor_at(p: Vector3) -> float:
+	var h := Core.height_at(p.x, p.z)
+	# the truck's bed and bonnet catch what falls on them
+	var l: Vector3 = v.global_transform.affine_inverse() * p
+	if absf(l.x) < v.half_w and absf(l.z) < v.half_l - 0.4: h = maxf(h, (v.global_transform * Vector3(l.x, 0.95, l.z)).y)
+	return h
+
+func _brass(dt: float) -> void:
+	for e in brass:
+		var mi: MeshInstance3D = e.node
+		if not mi.visible: continue
+		e.life -= dt
+		if e.life <= 0.0: mi.visible = false; continue
+		if e.rest:
+			# one lying on the truck falls off when the truck moves out from under it
+			if _floor_at(mi.global_position) < mi.global_position.y - 0.05: e.rest = false
+			else: continue
+		e.vel += Vector3(0, -9.8, 0) * dt
+		var p: Vector3 = mi.global_position + e.vel * dt
+		var fl := _floor_at(p) + 0.012
+		if p.y < fl:
+			p.y = fl
+			if e.tink:
+				e.tink = false
+				G.sfx("cas" + str(1 + randi() % 3), p, -6.0, randf_range(0.72, 0.85), 60)
+			if absf(e.vel.y) < 1.2: e.rest = true; e.spin = Vector3.ZERO
+			e.vel = Vector3(e.vel.x * 0.45, -e.vel.y * 0.3, e.vel.z * 0.45)
+			e.spin *= 0.5
+		mi.global_position = p
+		var s: Vector3 = e.spin * dt
+		mi.global_basis = mi.global_basis * Basis.from_euler(s)
+		if e.rest:
+			# lie on its side
+			var y := mi.global_basis.get_euler().y
+			mi.global_basis = Basis(Vector3.UP, y) * Basis(Vector3.FORWARD, PI / 2)
+
+func _exit_tree() -> void:
+	for e in brass:
+		if is_instance_valid(e.node): e.node.queue_free()
+
 ## Pull the trigger this frame. from/dir: the line of fire (the player's view, or the barrel). Returns true on a shot.
 func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
 	if cd > 0 or hot: return false
@@ -175,7 +303,8 @@ func trigger(from: Vector3, dir: Vector3, by_player: bool) -> bool:
 	var spread := SPREAD + absf(v.speed) * SPREAD_MOVE
 	var b := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
 	var d := (dir + b.x * randf_range(-spread, spread) + b.y * randf_range(-spread, spread)).normalized()
-	G.sfx("dmr" + str(1 + randi() % 3), Vector3.INF if by_player else tip.global_position, 0.0 if by_player else 2.0, randf_range(0.58, 0.64), 1800)
+	_sound_on(by_player)
+	_eject()
 	if by_player and G.stats: G.stats.shots = G.stats.get("shots", 0) + 1
 	var res: Dictionary = G.player.shoot_ray(from, d, RANGE)
 	var M = G.mission

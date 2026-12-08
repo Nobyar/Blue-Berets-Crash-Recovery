@@ -203,6 +203,7 @@ func _stream(name: String) -> AudioStream:
 	if _sfx_cache.has(name): return _sfx_cache[name]
 	var p := "res://audio/sfx/%s.mp3" % name
 	if not ResourceLoader.exists(p): p = "res://audio/sfx/%s.wav" % name
+	if not ResourceLoader.exists(p): p = "res://audio/sfx/%s.ogg" % name
 	var s: AudioStream = load(p) if ResourceLoader.exists(p) else null
 	_sfx_cache[name] = s
 	return s

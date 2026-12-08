@@ -80,6 +80,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
+	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -2275,6 +2276,80 @@ func _guncrew_test(a: Array) -> void:
 	print("guncrew: player out, gunner down %s (on foot at %.1f m from the tailgate)" % [v.gun_crew == null and crew.in_vehicle == null, crew.pos.distance_to(v.rear_step())])
 	if v.gun_crew != null or crew.in_vehicle != null: fails.append("gunner stayed up")
 	print("GUNCREW %s %s" % [map_sel, "PASS" if fails.is_empty() else "FAIL " + str(fails)])
+	get_tree().quit(0 if fails.is_empty() else 1)
+
+## --gunsound <map> [out]: the player on the .50 of a parked truck holds the trigger 2.5 s, then taps twice. Reports the
+## rounds and their spacing, whether the firing loop runs and stops, the brass in the air and on the ground, and saves
+## the gunner's view mid-burst and a close look at the cases. Ends GUNSOUND PASS/FAIL.
+func _gunsound_test(a: Array) -> void:
+	map_sel = a[1]
+	var out: String = a[2] if a.size() > 2 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var c = G.craft
+	var v = M.trucks[0]
+	c.visible = false; c.set_process(false)
+	var W: Vector3 = v.pos + Core.fwd_of(v.yaw) * 400.0; W.y = Core.height_at(W.x, W.z)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	P.spawn_at(v.rear_step(), v.yaw)
+	M.interact()
+	v.run.set_state("stop")   # stay parked for this test
+	var g: Gun50 = v.gun50
+	var fails := []
+	P.yaw = v.yaw - 0.5; P.pitch = 0.02
+	await _step(4)
+	P._lmb = true
+	var times := []
+	var n0: int = g.shots
+	var playing_mid := false
+	var dt := 1.0 / 60.0
+	for i in int(2.5 / dt):
+		var s0: int = g.shots
+		_tick1(dt)
+		if g.shots > s0: times.append(G.t)
+		if i == 60:
+			playing_mid = g.snd != null and g.snd.playing
+			if out != "": await _save(out + "/1_burst_view.png")
+		if i == 61 and out != "":
+			var sc := Camera3D.new(); sc.far = 500; sc.fov = 40; add_child(sc)
+			var gp: Vector3 = g.cradle.global_position
+			sc.look_at_from_position(gp + Core.right_of(v.yaw) * 2.6 + Core.fwd_of(v.yaw) * 1.0 + Vector3(0, 0.5, 0), gp + Core.right_of(v.yaw) * 0.6 + Vector3(0, -0.3, 0), Vector3.UP)
+			sc.current = true
+			await _save(out + "/2_brass_close.png")
+			P.cam.current = true; sc.queue_free()
+	P._lmb = false
+	var gaps := []
+	for k in range(1, times.size()): gaps.append(times[k] - times[k - 1])
+	var mean := 0.0
+	for x in gaps: mean += x
+	mean /= maxf(1, gaps.size())
+	var flying := 0
+	for e in g.brass: if e.node.visible and not e.rest: flying += 1
+	print("gunsound: %d rounds in 2.5 s, mean spacing %.1f ms (%.0f rpm), loop playing mid-burst %s, brass out %d (%d in the air)" % [g.shots - n0, mean * 1000.0, 60.0 / maxf(mean, 1e-6), playing_mid, g.brass.size(), flying])
+	for i in 30: _tick1(dt)
+	var stopped: bool = g.snd == null or not g.snd.playing
+	for i in 120: _tick1(dt)
+	var resting := 0; var on_truck := 0
+	for e in g.brass:
+		if e.node.visible and e.rest:
+			resting += 1
+			if e.node.global_position.y > Core.height_at(e.node.global_position.x, e.node.global_position.z) + 0.3: on_truck += 1
+	print("gunsound: loop stopped on release %s; after 2.5 s %d cases/links lying (%d on the truck)" % [stopped, resting, on_truck])
+	if g.shots - n0 < 18: fails.append("too few rounds")
+	if absf(60.0 / maxf(mean, 1e-6) - Gun50.RPM) > 40.0: fails.append("rate %.0f rpm" % (60.0 / mean))
+	if not playing_mid or not stopped: fails.append("loop")
+	if resting < 10: fails.append("brass")
+	if out != "":
+		var sc2 := Camera3D.new(); sc2.far = 500; sc2.fov = 45; add_child(sc2)
+		var gp2: Vector3 = v.pos
+		sc2.look_at_from_position(gp2 + Core.right_of(v.yaw) * 4.5 + Vector3(0, 2.4, 0), gp2 + Core.right_of(v.yaw) * 1.6 + Vector3(0, 0.2, 0), Vector3.UP)
+		sc2.current = true
+		await _save(out + "/3_brass_on_ground.png")
+		P.cam.current = true; sc2.queue_free()
+	print("GUNSOUND %s %s" % [map_sel, "PASS" if fails.is_empty() else "FAIL " + str(fails)])
 	get_tree().quit(0 if fails.is_empty() else 1)
 
 func _old_push(v: Vector3, c) -> Vector3:
