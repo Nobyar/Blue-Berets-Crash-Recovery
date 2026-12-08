@@ -48,6 +48,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
@@ -66,6 +67,18 @@ func _ready() -> void:
 		await get_tree().process_frame
 		JavaScriptBridge.eval("window.bbReady && window.bbReady()")
 		Packs.prefetch(map_sel)   # the chosen site's map downloads while the player is on the menu
+		_loader_idle()
+
+## While the page's loading screen is still up (it waits for CONTINUE so the player can fly the saucer), the menu behind
+## it only needs to tick: cap the frame rate so the browser's time goes to the saucer, and lift the cap on CONTINUE.
+const LOADER_FPS := 12
+var _cont_cb: JavaScriptObject
+func _loader_idle() -> void:
+	if not JavaScriptBridge.eval("window.bbLoaderUp === true", true): return
+	var fps0 := Engine.max_fps
+	Engine.max_fps = LOADER_FPS
+	_cont_cb = JavaScriptBridge.create_callback(func(_a): Engine.max_fps = fps0)
+	JavaScriptBridge.get_interface("window").bbOnContinue = _cont_cb
 
 # ---------------------------------------------------------------- world
 ## Web build: fetch the map's content pack first (Packs), with a progress line on screen.
@@ -1005,6 +1018,63 @@ func _craft_shot(a: Array) -> void:
 	cam.current = true
 	for k in 5: await get_tree().process_frame
 	await _save(a[2])
+	get_tree().quit()
+
+## Loading-screen sprites (web/loader/ufo_<species>.webp, drawn by web/shell.html): each species' craft on a clear
+## background, turned through FRAMES headings, seen from a little above. Run: ./run.sh -- --loader-sprites /tmp/ls
+## then python3 tools/loader_sheets.py /tmp/ls web/loader
+const LS_FRAMES := 32
+const LS_CELL := 256
+func _loader_sprites(a: Array) -> void:
+	var out: String = a[1]
+	DirAccess.make_dir_recursive_absolute(out)
+	var sv := SubViewport.new()
+	sv.size = Vector2i(LS_CELL * 2, LS_CELL * 2)   # rendered at 2x, shrunk when the sheet is built
+	sv.transparent_bg = true
+	sv.msaa_3d = Viewport.MSAA_4X
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	sv.own_world_3d = true
+	add_child(sv)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.55, 0.62, 0.72)
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var we := WorldEnvironment.new(); we.environment = env; sv.add_child(we)
+	var key := DirectionalLight3D.new(); key.light_energy = 1.6; key.rotation_degrees = Vector3(-50, -35, 0); sv.add_child(key)
+	var rim := DirectionalLight3D.new(); rim.light_energy = 0.7; rim.light_color = Color(0.6, 0.9, 1.0); rim.rotation_degrees = Vector3(-10, 150, 0); sv.add_child(rim)
+	var cam := Camera3D.new(); cam.fov = 26.0; cam.far = 2000; sv.add_child(cam); cam.current = true
+	for sp in ["grey", "insectoid", "reptilian", "nordic"]:
+		var c = load("res://scripts/craft.gd").new()
+		c.species = sp; c.S = Core.SPECIES[sp]; c.R = c.S.R * Core.CRAFT_SCALE
+		sv.add_child(c)
+		c._build()
+		c.glow.visible = false
+		for i in c.drones.size():
+			var an: float = TAU * i / c.drones.size()
+			c.drones[i].position = Vector3(cos(an) * c.R * 1.25, -c.R * 0.15, sin(an) * c.R * 1.25)
+		c.t = 0.0; c._set_lights(1.0)
+		# fit the camera to the craft's widest extent so every species fills its cell the same way
+		var ab := AABB()
+		var first := true
+		for mi in c.find_children("*", "MeshInstance3D", true, false):
+			var b: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+			ab = b if first else ab.merge(b); first = false
+		var ctr := ab.get_center()
+		var rad := Vector2(ab.size.x, ab.size.z).length() * 0.5
+		var el := deg_to_rad(20.0)
+		var dist := rad / tan(deg_to_rad(cam.fov * 0.5)) * 1.08
+		cam.position = ctr + Vector3(0, sin(el), cos(el)) * dist
+		cam.look_at(ctr, Vector3.UP)
+		for f in LS_FRAMES:
+			c.rotation.y = TAU * f / LS_FRAMES
+			for k in 3: await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			sv.get_texture().get_image().save_png("%s/%s_%02d.png" % [out, sp, f])
+		print("loader sprites ", sp, " radius ", rad)
+		c.queue_free()
+		await get_tree().process_frame
 	get_tree().quit()
 
 ## Service record check: guest round, sign-up moves it, PIN rules, a second round, reload from disk. Uses a scratch file.
