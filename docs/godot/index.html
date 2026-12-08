@@ -18,7 +18,7 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 #ldt { position: absolute; top: max(4vh, env(safe-area-inset-top)); left: 0; right: 0; text-align: center; pointer-events: none; }
 #ldt h1 { margin: 0; font-size: clamp(20px, 4.6vw, 40px); letter-spacing: .18em; color: #e8f6ff; text-shadow: 0 0 18px #46f59a55; font-weight: 700; }
 #ldt div { margin-top: .5em; font-size: clamp(10px, 1.6vw, 13px); letter-spacing: .3em; color: #46f59a; opacity: .8; }
-#ldhint { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font-size: 12px; letter-spacing: .2em; color: #8ab; opacity: .7; pointer-events: none; transition: opacity 1s; }
+#ldt #ldhint { margin-top: 1.4em; text-align: inherit; font-size: 11px; letter-spacing: .2em; color: #8ab; opacity: .7; pointer-events: none; transition: opacity 1s; }
 #ldb { position: absolute; left: 50%; bottom: max(3vh, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(640px, 92vw); }
 #lore { background: #07121acc; border: 1px solid #46f59a44; border-left: 3px solid #46f59a; padding: 12px 14px 10px; margin-bottom: 14px; min-height: 96px; box-shadow: 0 0 24px #0008; }
 #lore .h { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; letter-spacing: .22em; color: #46f59a; }
@@ -33,6 +33,22 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 #bar.busy i { width: 30% !important; animation: busy 1.2s ease-in-out infinite; }
 @keyframes busy { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 #st { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; letter-spacing: .2em; color: #8fb; }
+#go { display: none; width: 100%; padding: 14px 0; background: #0c2a1e; border: 1px solid #46f59a; color: #e8fff3; font: 700 clamp(15px, 2.6vw, 19px) 'Courier New', ui-monospace, monospace; letter-spacing: .4em; cursor: pointer; box-shadow: 0 0 18px #46f59a55, inset 0 0 14px #46f59a33; animation: gopulse 1.8s ease-in-out infinite; }
+#go:active { background: #13402d; }
+#ld.ready #go { display: block; }
+#ld.ready #bar, #ld.ready #st { display: none; }
+@keyframes gopulse { 50% { box-shadow: 0 0 30px #46f59a99, inset 0 0 20px #46f59a55; } }
+#ldt .sp { margin-top: .9em; font-size: clamp(9px, 1.4vw, 11px); letter-spacing: .32em; opacity: .65; }
+/* phones held sideways and other short screens: the crash file moves to the lower right so the saucer has the sky */
+@media (max-height: 520px) and (min-aspect-ratio: 4/3) {
+  #ldt { text-align: left; left: max(4vw, env(safe-area-inset-left)); }
+  #ldt h1 { font-size: 22px; } #ldt div { font-size: 10px; } #ldt .sp, #ldt #ldhint { font-size: 9px; }
+  #ldb { left: auto; right: max(3vw, env(safe-area-inset-right)); transform: none; width: min(400px, 46vw); bottom: max(3vh, env(safe-area-inset-bottom)); }
+  #lore { padding: 8px 10px 7px; margin-bottom: 8px; min-height: 0; }
+  #lore .t { font-size: 13px; margin: 5px 0 3px; } #lore .x { font-size: 11px; line-height: 1.35; } #lore .f { font-size: 10px; }
+  #go { padding: 10px 0; font-size: 14px; }
+}
+@media (max-height: 380px) and (min-aspect-ratio: 4/3) { #lore .x { display: none; } }
 #err { display: none; margin-top: 10px; padding: 10px; background: #3a1b22; border: 1px solid #9b3943; color: #f3dada; font-size: 13px; line-height: 1.35; }
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
@@ -45,8 +61,7 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 
 <div id="ld">
   <canvas id="ldc"></canvas>
-  <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div></div>
-  <div id="ldhint">DRAG THE SAUCER</div>
+  <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div><div class="sp" id="ldsp"></div><div id="ldhint">DRAG THE SAUCER</div></div>
   <div id="ldb">
     <div id="lore">
       <div class="h"><span>CRASH FILES · <span id="lyr"></span></span><button id="lnext" type="button">NEXT &#8250;</button></div>
@@ -56,10 +71,166 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
     </div>
     <div id="bar"><i></i></div>
     <div id="st"><span id="stl">DOWNLOADING</span><span id="str"></span></div>
+    <button id="go" type="button">CONTINUE &#8250;</button>
     <div id="err"></div>
   </div>
 </div>
 
+<script type="text/plain" id="ufosrc">
+/* The loading-screen saucer. Runs in a worker on an OffscreenCanvas when the browser has one, so it keeps flying while
+   the game engine boots on the page's own thread; otherwise on the page. Messages: init, size, ptr, stop. */
+(function (scope, post) {
+  if (!scope.requestAnimationFrame) scope.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);
+  let cv = null, cx = null, W = 0, H = 0, dpr = 1, stars = [], sp = 'grey', meta = null, img = null, col = [0.8, 0.9, 1], on = true, last = 0;
+  const u = { x: 0, y: 0, vx: 0, vy: 0, bank: 0, yaw: 0, spin: 0, glow: 0 };
+  const p = { down: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, ox: 0, oy: 0, call: false };
+  let idle = 9, wand = 0, sparks = [];
+  const an = { x: 0, y: 0 };   // where it hovers when left alone; drifts back toward home
+  const home = () => (H < 520 && W > H * 1.33) ? [W * 0.3, H * 0.48] : [W * 0.5, H * 0.36];   // short landscape: left of the crash file
+  const SPINS = { grey: 1.5, insectoid: 2.2, reptilian: 0, nordic: 0 };
+  function size(m) {
+    W = m.w; H = m.h; dpr = m.dpr; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    stars = [];
+    for (let i = 0; i < Math.min(260, W * H / 4000); i++) stars.push([Math.random() * W, Math.random() * H * 0.85, Math.random() * 1.3 + 0.2, Math.random() * 6.28, Math.random() * 0.6 + 0.2]);
+    if (!u.x) { [u.x, u.y] = home(); an.x = u.x; an.y = u.y; }
+  }
+  const R = () => Math.max(120, Math.min(360, Math.min(W, H) * 0.42)) * 0.5;   // half the sprite's drawn width
+  const hh = () => meta ? R() * meta.h / meta.w : R() * 0.3;
+  function ptr(m) {
+    const now = m.ms;
+    if (m.k === 'down') {
+      p.down = true; p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.t = now;
+      const onIt = Math.abs(m.x - u.x) < R() * 1.05 && Math.abs(m.y - u.y) < hh() * 1.6 + 18;
+      p.ox = onIt ? u.x - m.x : 0; p.oy = onIt ? u.y - m.y : 0; p.call = !onIt; idle = 0;
+    } else if (m.k === 'move') {
+      if (!p.down) return;
+      const dt = Math.max(0.008, (now - p.t) / 1000);
+      const ivx = (m.x - p.x) / dt, ivy = (m.y - p.y) / dt, a = Math.min(1, dt * 14);
+      p.vx += (ivx - p.vx) * a; p.vy += (ivy - p.vy) * a; p.x = m.x; p.y = m.y; p.t = now;
+    } else if (m.k === 'up') {
+      if (!p.down) return;
+      p.down = false; idle = 0; an.x = u.x; an.y = u.y;
+      if ((now - p.t) > 90) { p.vx = 0; p.vy = 0; }   // held still before letting go: no throw
+      const sp2 = Math.hypot(p.vx, p.vy), cap = 2600;
+      if (!p.call && sp2 > 60) { const k = Math.min(1, cap / sp2); u.vx = p.vx * k; u.vy = p.vy * k; }
+    }
+  }
+  function step(dt, now) {
+    const r = R(), h = hh(), t = now / 1000;
+    let gx, gy, w;
+    if (p.down) {
+      p.ox *= Math.exp(-dt * 2.5); p.oy *= Math.exp(-dt * 2.5);
+      gx = p.x + p.ox; gy = p.y + p.oy; w = p.call ? 7 : 22;   // springs: a firm hold, a softer swoop when called
+    } else {
+      idle += dt;
+      const sp2 = Math.hypot(u.vx, u.vy);
+      if (idle < 1.2 || sp2 > 140) {   // thrown: coast with drag, bounce softly off the edges
+        u.vx *= Math.exp(-dt * 1.1); u.vy *= Math.exp(-dt * 1.1);
+        u.x += u.vx * dt; u.y += u.vy * dt; edges(r, h);
+        wand = t; an.x = u.x; an.y = u.y; return;
+      }
+      // left alone: a lazy figure-of-eight around a point that eases back toward the middle of the sky
+      const k = Math.min(1, (t - wand) / 5), e = 1 - Math.exp(-dt * 0.25);
+      const hm = home(); an.x += (hm[0] - an.x) * e; an.y += (hm[1] - an.y) * e;
+      gx = an.x + Math.sin((t - wand) * 0.42) * W * 0.16 * k; gy = an.y + Math.sin((t - wand) * 0.84) * H * 0.05 * k;
+      w = 1.8;
+    }
+    // critically damped spring toward the goal (no overshoot wobble, no lag spike)
+    const ax = (gx - u.x) * w * w - 2 * w * u.vx, ay = (gy - u.y) * w * w - 2 * w * u.vy;
+    u.vx += ax * dt; u.vy += ay * dt; u.x += u.vx * dt; u.y += u.vy * dt;
+    edges(r, h);
+  }
+  function edges(r, h) {
+    const x0 = r * 0.9, x1 = W - r * 0.9, y0 = h + 8, y1 = H - h - 30;
+    if (u.x < x0) { u.x = x0; if (u.vx < 0) u.vx *= -0.55; }
+    if (u.x > x1) { u.x = x1; if (u.vx > 0) u.vx *= -0.55; }
+    if (u.y < y0) { u.y = y0; if (u.vy < 0) u.vy *= -0.55; }
+    if (u.y > y1) { u.y = y1; if (u.vy > 0) u.vy *= -0.55; }
+  }
+  const rgba = (a, m) => `rgba(${Math.round(col[0] * 255 * (m || 1))},${Math.round(col[1] * 255 * (m || 1))},${Math.round(col[2] * 255 * (m || 1))},${a})`;
+  function frame(now) {
+    if (!on) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
+    for (let i = 0, n = Math.ceil(dt / 0.008); i < n; i++) step(dt / n, now);
+    const sp2 = Math.hypot(u.vx, u.vy), r = R(), h = hh();
+    u.bank += (Math.max(-0.4, Math.min(0.4, u.vx / 1500)) - u.bank) * Math.min(1, dt * 8);
+    const sr = SPINS[sp] || 0;
+    if (sr) u.spin += dt * (sr + Math.min(5, sp2 / 260));
+    else {   // the long hulls turn to show their side to the way they're going
+      const want = sp2 > 120 ? (u.vx >= 0 ? Math.PI / 2 : -Math.PI / 2) : u.yaw + dt * 0.35;
+      let d = want - u.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      u.yaw += d * Math.min(1, dt * (sp2 > 120 ? 3 : 1));
+      u.spin = u.yaw;
+    }
+    u.glow += ((sp2 > 300 ? 1 : 0.35) - u.glow) * Math.min(1, dt * 3);
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+    // stars drift a little against the saucer's motion
+    const px = (u.x - W / 2) * 0.03, py = (u.y - H / 2) * 0.03;
+    cx.fillStyle = '#cfe8ff';
+    for (const s of stars) {
+      cx.globalAlpha = 0.3 + 0.35 * Math.sin(now / 700 + s[3]);
+      const x = ((s[0] - px * s[4]) % W + W) % W; cx.fillRect(x, s[1] - py * s[4], s[2], s[2]);
+    }
+    cx.globalAlpha = 1;
+    const bob = Math.sin(now / 520) * 5, y = u.y + bob;
+    // tractor beam
+    const bt = 0.16 + 0.06 * Math.sin(now / 90) * Math.sin(now / 37);
+    const g0 = cx.createLinearGradient(0, y + h * 0.3, 0, Math.min(H, y + r * 3.4));
+    g0.addColorStop(0, rgba(bt * 1.6)); g0.addColorStop(1, rgba(0));
+    cx.fillStyle = g0; cx.beginPath(); cx.moveTo(u.x - r * 0.18, y + h * 0.3); cx.lineTo(u.x + r * 0.18, y + h * 0.3);
+    cx.lineTo(u.x + r * 0.95 + u.vx * 0.08, y + r * 3.4); cx.lineTo(u.x - r * 0.95 + u.vx * 0.08, y + r * 3.4); cx.closePath(); cx.fill();
+    // sparks shed when it's flung about
+    if (sp2 > 380) for (let i = 0; i < Math.min(4, sp2 / 500); i++) sparks.push([u.x + (Math.random() - 0.5) * r * 0.8, y + (Math.random() - 0.3) * h, -u.vx * 0.05 + (Math.random() - 0.5) * 30, -u.vy * 0.05 + (Math.random() - 0.5) * 30, 0.7]);
+    cx.globalCompositeOperation = 'lighter';
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i]; s[4] -= dt; if (s[4] <= 0) { sparks.splice(i, 1); continue; }
+      s[0] += s[2] * dt; s[1] += s[3] * dt; cx.fillStyle = rgba(s[4] * 0.9); cx.fillRect(s[0] - 1.5, s[1] - 1.5, 3, 3);
+    }
+    // halo
+    const hg = cx.createRadialGradient(u.x, y, 0, u.x, y, r * 1.5);
+    hg.addColorStop(0, rgba(0.22 * u.glow + 0.08)); hg.addColorStop(1, rgba(0));
+    cx.fillStyle = hg; cx.fillRect(u.x - r * 1.5, y - r * 1.5, r * 3, r * 3);
+    cx.globalCompositeOperation = 'source-over';
+    cx.save(); cx.translate(u.x, y); cx.rotate(u.bank);
+    if (img && meta) {
+      const n = meta.n, f = ((Math.round(u.spin / (Math.PI * 2) * n) % n) + n) % n;
+      cx.drawImage(img, (f % meta.cols) * meta.w, Math.floor(f / meta.cols) * meta.h, meta.w, meta.h, -r, -h, r * 2, h * 2);
+    } else drawDisc(r, now);
+    cx.restore();
+    scope.requestAnimationFrame(frame);
+  }
+  /* drawn saucer, used until (or if) the craft pictures arrive */
+  function drawDisc(R, now) {
+    const dome = cx.createRadialGradient(-R * 0.12, -R * 0.42, R * 0.05, 0, -R * 0.2, R * 0.5);
+    dome.addColorStop(0, '#e9fffb'); dome.addColorStop(0.5, '#6fd8c8'); dome.addColorStop(1, '#1b4d55');
+    cx.fillStyle = dome; cx.beginPath(); cx.ellipse(0, -R * 0.12, R * 0.42, R * 0.4, 0, Math.PI, 0); cx.fill();
+    const hull = cx.createLinearGradient(0, -R * 0.2, 0, R * 0.22);
+    hull.addColorStop(0, '#d7e0e6'); hull.addColorStop(0.45, '#7d8b96'); hull.addColorStop(1, '#2a3138');
+    cx.fillStyle = hull; cx.beginPath(); cx.ellipse(0, 0, R, R * 0.24, 0, 0, Math.PI * 2); cx.fill();
+    for (let i = 0; i < 10; i++) {
+      const a = u.spin + i * Math.PI / 5, c = Math.cos(a), sn = Math.sin(a);
+      if (sn < -0.05) continue;
+      cx.fillStyle = (i + Math.floor(now / 160)) % 3 === 0 ? '#ffd27a' : rgba(1);
+      cx.beginPath(); cx.arc(c * R * 0.86, sn * R * 0.16 + R * 0.03, R * (0.035 + 0.025 * sn), 0, Math.PI * 2); cx.fill();
+    }
+  }
+  async function loadSheet(url) {
+    try {
+      const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+      img = await createImageBitmap(await r.blob());
+    } catch (e) { img = null; post({ t: 'nosheet', err: String(e) }); }
+  }
+  return function (m) {
+    if (m.t === 'init') {
+      cv = m.canvas; cx = cv.getContext('2d'); sp = m.sp; meta = m.meta; col = m.col;
+      size(m); last = m.now || 0; loadSheet(m.sheet); scope.requestAnimationFrame(frame);
+    } else if (m.t === 'size') size(m);
+    else if (m.t === 'ptr') ptr(m);
+    else if (m.t === 'stop') on = false;
+    else if (m.t === 'q') post({ t: 'state', x: u.x, y: u.y, vx: u.vx, vy: u.vy, sheet: !!img });
+  };
+})
+</script>
 <script>
 /* ---- crash lore: reported incidents, told as they were reported ---- */
 const LORE = [
@@ -91,75 +262,61 @@ const LORE = [
   el('lnext').addEventListener('pointerdown', (e) => { e.stopPropagation(); next(); });
   const iv = setInterval(() => { if (!lore.isConnected) return clearInterval(iv); if (performance.now() - lt > 11000) next(); }, 500);
 
-  /* ---- the saucer: spins, banks into its motion, follows a finger or the mouse, drifts on its own when left alone ---- */
-  const cv = el('ldc'), cx = cv.getContext('2d'), ld = el('ld');
-  let W = 0, H = 0, dpr = 1;
-  const stars = [];
-  function size() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
-    cv.width = W * dpr; cv.height = H * dpr;
-    stars.length = 0;
-    for (let i = 0; i < Math.min(260, W * H / 4000); i++) stars.push([Math.random() * W, Math.random() * H * 0.8, Math.random() * 1.3 + 0.2, Math.random() * 6.28]);
+  /* ---- the saucer: one of the four races' craft each time (never the same twice running), drawn from sprite sheets
+     rendered from the game's own models (main.gd --loader-sprites, tools/loader_sheets.py) ---- */
+  const CRAFT = { grey: ['GREY', 'CLASSIC SAUCER', [0.81, 0.91, 1.0], 121], insectoid: ['INSECTOID', 'CHITIN SAUCER', [0.38, 1.0, 0.56], 103],
+    reptilian: ['REPTILIAN', 'TIC-TAC GUNSHIP', [1.0, 0.45, 0.15], 151], nordic: ['NORDIC', 'LUMINOUS BOOMERANG', [1.0, 0.86, 0.44], 107] };
+  let sp = 'grey';
+  try {
+    const was = localStorage.getItem('bb_ufo'), all = Object.keys(CRAFT).filter((k) => k !== was);
+    sp = all[Math.floor(Math.random() * all.length)]; localStorage.setItem('bb_ufo', sp);
+  } catch (_) { sp = Object.keys(CRAFT)[Math.floor(Math.random() * 4)]; }
+  const C = CRAFT[sp];
+  el('ldsp').textContent = 'INBOUND · ' + C[0] + ' ' + C[1];
+  const cv = el('ldc'), ld = el('ld'), hint = el('ldhint');
+  const src = el('ufosrc').textContent;
+  const dims = () => ({ w: innerWidth, h: innerHeight, dpr: Math.min(window.devicePixelRatio || 1, 2) });
+  const sheet = new URL('loader/ufo_' + sp + '.webp', location.href).href;
+  const init = Object.assign({ t: 'init', sp: sp, col: C[2], meta: { w: 256, h: C[3], n: 32, cols: 8 }, sheet: sheet }, dims());
+  let send;
+  try {
+    if (!cv.transferControlToOffscreen || typeof OffscreenCanvas === 'undefined') throw 0;
+    const off = cv.transferControlToOffscreen();
+    const wk = new Worker(URL.createObjectURL(new Blob(['const h = ' + src + '(self, (m) => postMessage(m)); onmessage = (e) => h(e.data);'], { type: 'text/javascript' })));
+    wk.onerror = (e) => console.warn('loader worker', e.message);
+    wk.onmessage = (e) => { if (e.data && e.data.t === 'state') window.bbUfoState = e.data; else console.warn('loader', e.data); };
+    send = (m, tr) => wk.postMessage(m, tr || []);
+    send(Object.assign(init, { canvas: off }), [off]);
+    window.bbUfoMode = 'worker';
+  } catch (_) {
+    const h = (0, eval)(src)(window, (m) => { if (m.t === 'state') window.bbUfoState = m; else console.warn('loader', m); });
+    send = (m) => h(m);
+    send(Object.assign(init, { canvas: cv }));
+    window.bbUfoMode = 'page';
   }
-  size(); addEventListener('resize', size);
-  const u = { x: W * 0.5, y: H * 0.42, vx: 0, vy: 0, spin: 0 };
-  let tgt = null, held = false, last = performance.now(), idle = 0, hint = el('ldhint');
-  function at(e) { return { x: e.clientX, y: e.clientY }; }
-  ld.addEventListener('pointerdown', (e) => { held = true; tgt = at(e); ld.classList.add('grab'); hint.style.opacity = 0; try { ld.setPointerCapture(e.pointerId); } catch (_) {} });
-  ld.addEventListener('pointermove', (e) => { if (held || e.pointerType === 'mouse') tgt = at(e); });
-  const up = () => { held = false; ld.classList.remove('grab'); idle = 0; };
+  addEventListener('resize', () => send(Object.assign({ t: 'size' }, dims())));
+  const pt = (k, e) => send({ t: 'ptr', k: k, x: e.clientX, y: e.clientY, ms: e.timeStamp || performance.now() });
+  let held = null;
+  ld.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    held = e.pointerId; pt('down', e); ld.classList.add('grab'); hint.style.opacity = 0;
+    try { ld.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  ld.addEventListener('pointermove', (e) => {
+    if (held !== e.pointerId) return;
+    const es = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (es.length) for (const c of es) pt('move', c); else pt('move', e);
+  });
+  const up = (e) => { if (held !== e.pointerId) return; held = null; pt('up', e); ld.classList.remove('grab'); };
   ld.addEventListener('pointerup', up); ld.addEventListener('pointercancel', up);
-  ld.addEventListener('pointerleave', () => { if (!held) tgt = null; });
-  function frame(now) {
-    if (!ld.isConnected) return;
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; idle += dt;
-    const s = Math.min(W, H) / 700;
-    let gx, gy;
-    if (tgt && (held || idle < 4)) { gx = tgt.x; gy = tgt.y; }
-    else { const t = now / 1000; gx = W * (0.5 + 0.3 * Math.sin(t * 0.37)); gy = H * (0.4 + 0.12 * Math.sin(t * 0.74)); }
-    gy = Math.max(H * 0.14, Math.min(H * 0.62, gy));
-    const k = held ? 26 : 6, d = held ? 9 : 3.2;
-    u.vx += ((gx - u.x) * k - u.vx * d) * dt; u.vy += ((gy - u.y) * k - u.vy * d) * dt;
-    u.x += u.vx * dt; u.y += u.vy * dt;
-    u.spin += dt * (2.2 + Math.min(6, Math.hypot(u.vx, u.vy) / 120));
-    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
-    for (const st of stars) { cx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 700 + st[3]); cx.fillStyle = '#cfe8ff'; cx.fillRect(st[0], st[1], st[2], st[2]); }
-    cx.globalAlpha = 1;
-    drawUfo(u.x, u.y + Math.sin(now / 520) * 6 * s, 90 * s, Math.max(-0.45, Math.min(0.45, u.vx / 900)), u.spin, now);
-    requestAnimationFrame(frame);
-  }
-  function drawUfo(x, y, R, bank, spin, now) {
-    const g0 = cx.createLinearGradient(x, y + R * 0.2, x, Math.min(H, y + R * 4.6));
-    g0.addColorStop(0, 'rgba(120,255,190,0.28)'); g0.addColorStop(1, 'rgba(120,255,190,0)');
-    cx.fillStyle = g0; cx.beginPath(); cx.moveTo(x - R * 0.28, y + R * 0.18); cx.lineTo(x + R * 0.28, y + R * 0.18); cx.lineTo(x + R * 1.25, y + R * 4.6); cx.lineTo(x - R * 1.25, y + R * 4.6); cx.closePath(); cx.fill();
-    cx.save(); cx.translate(x, y); cx.rotate(bank);
-    const dome = cx.createRadialGradient(-R * 0.12, -R * 0.42, R * 0.05, 0, -R * 0.2, R * 0.5);
-    dome.addColorStop(0, '#e9fffb'); dome.addColorStop(0.5, '#6fd8c8'); dome.addColorStop(1, '#1b4d55');
-    cx.fillStyle = dome; cx.beginPath(); cx.ellipse(0, -R * 0.12, R * 0.42, R * 0.4, 0, Math.PI, 0); cx.fill();
-    const hull = cx.createLinearGradient(0, -R * 0.2, 0, R * 0.22);
-    hull.addColorStop(0, '#d7e0e6'); hull.addColorStop(0.45, '#7d8b96'); hull.addColorStop(1, '#2a3138');
-    cx.fillStyle = hull; cx.beginPath(); cx.ellipse(0, 0, R, R * 0.24, 0, 0, Math.PI * 2); cx.fill();
-    cx.strokeStyle = '#ffffff55'; cx.lineWidth = 1.2; cx.beginPath(); cx.ellipse(0, -R * 0.02, R * 0.98, R * 0.2, 0, Math.PI * 1.02, Math.PI * 1.98); cx.stroke();
-    cx.fillStyle = '#20282e'; cx.beginPath(); cx.ellipse(0, R * 0.14, R * 0.36, R * 0.09, 0, 0, Math.PI * 2); cx.fill();
-    cx.fillStyle = 'rgba(130,255,200,0.9)'; cx.beginPath(); cx.ellipse(0, R * 0.15, R * 0.24, R * 0.05, 0, 0, Math.PI * 2); cx.fill();
-    const n = 10;
-    for (let i = 0; i < n; i++) {
-      const a = spin + i * Math.PI * 2 / n, c = Math.cos(a), sn = Math.sin(a);
-      if (sn < -0.05) continue;
-      const lx = c * R * 0.86, ly = sn * R * 0.16 + R * 0.03, on = (i + Math.floor(now / 160)) % 3 === 0;
-      const r = R * (0.035 + 0.025 * sn), col = on ? '#ffd27a' : (i % 2 ? '#46f59a' : '#7fd6ff');
-      cx.shadowColor = col; cx.shadowBlur = on ? 18 : 9; cx.fillStyle = col;
-      cx.beginPath(); cx.arc(lx, ly, r, 0, Math.PI * 2); cx.fill();
-    }
-    cx.shadowBlur = 0; cx.restore();
-  }
-  requestAnimationFrame(frame);
+  window.bbUfoStop = () => send({ t: 'stop' });
+  window.bbUfoSend = send;   // tests ask it where the saucer is: bbUfoSend({ t: "q" }) -> window.bbUfoState
 }());
 </script>
 
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":47388964,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":41986736,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 window.bbEngine = engine;
@@ -197,13 +354,24 @@ window.bbFetchPack = function (id) {
 (function () {
   const ld = document.getElementById('ld'), bar = document.getElementById('bar'), fill = bar.firstElementChild;
   const stl = document.getElementById('stl'), str = document.getElementById('str'), err = document.getElementById('err');
-  let gone = false;
-  /* The game calls this once its main menu has drawn (main.gd), so the loader covers the engine boot too. */
+  let ready = false, gone = false;
+  /* The game calls this once its main menu has drawn (main.gd). The loader then stays up with a CONTINUE button, so the
+     player can keep flying the saucer; the game idles behind it (window.bbLoaderUp) until it's pressed. */
+  window.bbLoaderUp = true;
   window.bbReady = function () {
-    if (gone) return; gone = true;
-    ld.classList.add('out'); setTimeout(() => ld.remove(), 700);
-    const c = document.getElementById('canvas'); if (c) c.focus();
+    if (ready) return; ready = true;
+    ld.classList.add('ready'); stl.textContent = 'READY';
+    try { document.getElementById('go').focus({ preventScroll: true }); } catch (_) {}
   };
+  function go() {
+    if (!ready || gone) return; gone = true;
+    window.bbLoaderUp = false;
+    ld.classList.add('out'); setTimeout(() => { if (window.bbUfoStop) window.bbUfoStop(); ld.remove(); }, 700);
+    if (typeof window.bbOnContinue === 'function') { try { window.bbOnContinue(); } catch (e) { console.warn(e); } }
+    const c = document.getElementById('canvas'); if (c) c.focus();
+  }
+  document.getElementById('go').addEventListener('click', go);
+  addEventListener('keydown', (e) => { if (ready && !gone && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } });
   function fail(e) {
     console.error(e);
     err.textContent = (e && e.message) ? e.message : String(e || 'Something went wrong while loading.');
@@ -212,16 +380,33 @@ window.bbFetchPack = function (id) {
   const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
   if (missing.length !== 0) { fail('This browser is missing features the game needs:\n' + missing.join(', ')); return; }
   const mb = (b) => (b / 1048576).toFixed(0);
+  /* Download speed and time left from the last few seconds; the last map site picked (main.gd remembers it in
+     localStorage) starts downloading the moment the game itself is in, so DEPLOY rarely waits. */
+  const t0 = performance.now(), hist = [];
+  let mapGo = false;
+  function prefetchMap() {
+    if (mapGo) return; mapGo = true;
+    let m = 'desert'; try { m = localStorage.getItem('bb_map') || 'desert'; } catch (_) {}
+    if (!/^(desert|antarctic|jungle|tundra)$/.test(m)) m = 'desert';
+    window.bbFetchPack(m);
+  }
   engine.startGame({
     onProgress: function (cur, tot) {
       if (cur > 0 && tot > 0) {
         bar.classList.remove('busy'); fill.style.width = (100 * cur / tot).toFixed(1) + '%';
-        str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB';
-        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; }
+        const now = performance.now(); hist.push([now, cur]); while (hist.length > 2 && now - hist[0][0] > 4000) hist.shift();
+        let tail = '';
+        if (now - t0 > 1500 && hist.length > 1 && cur < tot) {
+          const rate = (cur - hist[0][1]) / Math.max(0.001, (now - hist[0][0]) / 1000);
+          if (rate > 0) { const left = Math.ceil((tot - cur) / rate); tail = ' · ' + (rate / 1048576).toFixed(1) + ' MB/s · ' + (left > 90 ? Math.ceil(left / 60) + ' MIN' : left + ' S') + ' LEFT'; }
+        }
+        str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB' + tail;
+        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; str.textContent = mb(tot) + ' MB'; prefetchMap(); }
       } else { bar.classList.add('busy'); }
     },
   }).then(() => {
-    stl.textContent = 'PREPARING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
+    stl.textContent = 'BUILDING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
+    prefetchMap();
     setTimeout(window.bbReady, 45000);
   }, fail);
 }());
