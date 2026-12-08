@@ -29,6 +29,7 @@ var scar_path: Array[Vector3] = []   # ground contacts while sliding to a stop (
 var in_dir := Vector3.ZERO
 var slide_acc := 0.0   # metres slid since the last dust burst
 var scar_len := 0.0
+var fires: BrushFires    # the brush fires and smoke plumes left along the furrow (brush_fires.gd)
 var moves := 0
 var pos := Vector3.ZERO
 var vel := Vector3.ZERO
@@ -401,11 +402,13 @@ func _crash_scar() -> void:
 	var verts := PackedVector3Array(); var norms := PackedVector3Array(); var cols := PackedColorArray(); var tans := PackedFloat32Array()
 	var idx := PackedInt32Array()
 	var col := Core.COLMAP
+	var hws := PackedFloat32Array(); hws.resize(np)
 	for j in np:
 		var t := lens[j] / maxf(tot, 1.0)
 		var sd: Vector2 = side.call(j)
 		var hw := R * lerpf(0.32, 0.55, t) * 1.15 * lerpf(0.25, 1.0, Core.sstep(0.0, 0.08, t))   # tapers in where it first touched down
 		var dk := lerpf(0.62, 0.42, t)
+		hws[j] = hw
 		if j % 3 == 0: Core.CLEARS.append([pts[j].x, pts[j].z, hw * 0.9])
 		for k in XS:
 			var u := float(k) / (XS - 1)
@@ -439,6 +442,8 @@ func _crash_scar() -> void:
 	G.world.add_child(mi)
 	scar_len = tot
 	if G.world.plants and G.world.plants.has_method("refill_near"): G.world.plants.refill_near()
+	# a real crash (not a wreck placed by a test): brush fires along the furrow and smoke plumes over the site
+	if hit_once and G.mission: fires = BrushFires.spawn(G.world, pts, hws, pos, R)
 	print("crash scar %.0f m, %d banks" % [tot, nb])
 
 const WRECK_SINK := 0.4        # this share of the underside (by area) ends up below ground
