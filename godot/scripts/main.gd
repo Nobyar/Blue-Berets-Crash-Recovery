@@ -71,6 +71,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
+	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
@@ -1518,6 +1519,46 @@ func _grass_test(a: Array) -> void:
 ## --crash <map> <species> <outdir> (run as ./run.sh --fixed-fps 30 -- --crash ...): the player watches from the camp in daylight while the craft is brought down;
 ## reports the view shake, the white flash, the slow-motion beat, ringing ears and the shove from the pressure wave,
 ## and saves stills at the impact, as the wave arrives and after.
+## Where crashes end up next to the buildings: n falls from random spots in the craft's patch of sky, each run to the end
+## of its slide on the real terrain (then the ground is put back). Clearance = the closest any building footprint (over 2 m
+## across) comes to the hull's path from first touch to rest, less the hull's radius; negative means it hit one.
+##   run.sh -- --landing <map> <species> [n]
+func _landing_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var n: int = int(a[3]) if a.size() > 3 else 60
+	await _start_game()
+	playing = false
+	var c = G.craft
+	if c.summon > 0: c.arrive()
+	c.set_process(false); c.dry = true
+	var M = G.mission; G.mission = null
+	var H0: PackedFloat32Array = Core.H.duplicate()
+	var blds := []
+	for col in world.colliders: if col.rad >= 2.0 and not col.has("dead"): blds.append(col)
+	var hits := 0; var worst: float = INF; var sum := 0.0
+	for k in n:
+		var an := randf() * TAU; var r: float = randf() * c.SKY_R * 0.7
+		var x: float = Core.AREA.x + cos(an) * r; var z: float = Core.AREA.z + sin(an) * r
+		c.pos = Vector3(x, Core.height_at(x, z) + randf_range(c.S.alt[0], c.S.alt[1]), z)
+		var hv := Vector2.from_angle(randf() * TAU) * randf_range(0.0, 30.0)
+		c.vel = Vector3(hv.x, 0, hv.y)
+		c.state = "flying"; c.crashed = false; c.hit_once = false; c.scar_path.clear(); c.in_dir = Vector3.ZERO; c.settle_t = 0.0
+		c.disable()
+		var steps := 0
+		while c.state == "falling" and steps < 3000: c._fall(1.0 / 30.0); steps += 1
+		var p0: Vector3 = c.scar_path[0] if c.scar_path.size() > 0 else c.pos
+		var cl: float = INF
+		for b in blds:
+			var bp := Vector2(b.x, b.z)
+			var d := Geometry2D.get_closest_point_to_segment(bp, Vector2(p0.x, p0.z), Vector2(c.pos.x, c.pos.z)).distance_to(bp)
+			cl = minf(cl, d - b.rad - c.R * 0.7)
+		if cl < 0: hits += 1
+		worst = minf(worst, cl); sum += cl
+		Core.H = H0.duplicate()
+	G.mission = M
+	print("LANDING %s %s: %d falls, %d hit a building, closest %.0f m, mean clearance %.0f m" % [map_sel, sp_sel, n, hits, worst, sum / n])
+	get_tree().quit()
+
 func _crash_test(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var out: String = a[3]
