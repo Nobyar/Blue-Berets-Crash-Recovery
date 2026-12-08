@@ -43,6 +43,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--record": _record_test(); return
 	if args.size() > 0 and args[0] == "--soak": await _soak(args); return
 	if args.size() > 0 and args[0] == "--hitch": G.prof_on = true; await _soak(args); return
+	if args.size() > 0 and args[0] == "--chatter": chatter_report = true; await _soak(args); return
 	if args.size() > 0 and args[0] == "--oneoff": await _oneoff_test(args); return
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
@@ -908,6 +909,7 @@ func _soak(a: Array) -> void:
 	var n := worst.size()
 	print("soak tick us: median=%d p99=%d max=%d" % [worst[n / 2], worst[int(n * 0.99)], worst[n - 1]])
 	if G.prof_on: _prof_report()
+	if chatter_report: _chatter_report()
 	# growth over the second half (after the world has filled in)
 	var h: Array = samples.slice(samples.size() / 2)
 	var grow_nodes: int = h[-1].nodes - h[0].nodes
@@ -1639,6 +1641,30 @@ func _warm_shaders() -> void:
 	for e in M.fx.slice(n_fx):
 		for k in e: if e[k] is Node and is_instance_valid(e[k]): e[k].queue_free()
 	M.fx.resize(n_fx)
+
+## --chatter <map> <species> [minutes]: the soak, then how much the team says: lines and seconds of speech asked for per
+## minute of game time, by phase and by who speaks. Radio lines queue and play one after another, so more than ~60 s a
+## minute means the net never goes quiet.
+var chatter_report := false
+func _chatter_report() -> void:
+	var by_phase := {}; var by_role := {}; var phase_t := {}
+	var last_t := 0.0; var last_p := ""
+	var tot := 0.0
+	for e in G.talk_log:
+		var ph: String = e.phase
+		if not by_phase.has(ph): by_phase[ph] = [0, 0.0]
+		by_phase[ph][0] += 1; by_phase[ph][1] += float(e.dur)
+		var rk: String = "%s/%s" % [e.kind, e.role]
+		if not by_role.has(rk): by_role[rk] = [0, 0.0]
+		by_role[rk][0] += 1; by_role[rk][1] += float(e.dur)
+		tot += float(e.dur)
+	var mins := maxf(G.t / 60.0, 0.01)
+	for ph in by_phase: print("chatter phase %-10s lines %3d  speech %5.0f s" % [ph, by_phase[ph][0], by_phase[ph][1]])
+	var keys := by_role.keys(); keys.sort_custom(func(x, y): return by_role[x][1] > by_role[y][1])
+	for rk in keys: print("chatter who %-16s lines %3d  speech %5.0f s" % [rk, by_role[rk][0], by_role[rk][1]])
+	for e in G.talk_log: print("chatter line t=%5.0f %-9s %-8s p%d %4.1fs %s" % [e.t, e.phase, e.role, e.pri, e.dur, e.text.left(70)])
+	print("chatter total: %d lines, %.0f s of speech in %.1f game minutes = %.0f s per minute" % [G.talk_log.size(), tot, mins, tot / mins])
+	print("CHATTER DONE")
 
 func _exit_tree() -> void:
 	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks

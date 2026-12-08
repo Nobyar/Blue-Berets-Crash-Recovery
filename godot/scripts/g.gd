@@ -40,6 +40,7 @@ var controls: Controls     # controller / touch input and key bindings
 var vo_dur := {}
 var sfx_dur := {}
 var _q: Array = []
+var talk_log: Array = []   # every line put on the air (radio) or spoken at the camp: t, phase, role, pri, dur (tests: --chatter)
 var _recent := {}
 var _cur: Dictionary = {}
 var _cur_t := 0.0
@@ -130,14 +131,30 @@ func has_voice(role: String, parts: Array) -> bool:
 	return parts.size() > 0
 
 ## Queue a radio line. o.vo = list of clip texts to play in sequence (bearing digits); o.pri = priority.
+## Radio discipline. Lines queue and play one after another, so every line used to be heard however busy the net was,
+## and someone was talking about half of every minute. Routine lines (priority 1: banter, colour, status) now give way:
+## one is dropped if the net already carried TALK_BUDGET seconds in the last TALK_WINDOW, or if it waited in the queue
+## longer than STALE_S. Orders, spotter calls and alarms (priority 2 and up) always play.
+const TALK_WINDOW := 60.0
+const TALK_BUDGET := 18.0
+const STALE_S := 6.0
+var _aired: Array = []   # [start time, seconds] of lines put on the air, for the budget
+
+func _air_last(window: float) -> float:
+	var s := 0.0
+	for a in _aired: if t - a[0] < window: s += a[1]
+	return s
+
 func radio(role: String, text: String, o: Dictionary = {}) -> void:
 	if text == "": return
 	if _recent.has(text) and t - _recent[text] < 45.0: return
 	_recent[text] = t
-	var e := {"role": role, "text": text, "pri": o.get("pri", 1), "vo": o.get("vo", [text])}
+	var e := {"role": role, "text": text, "pri": o.get("pri", 1), "vo": o.get("vo", [text]), "at": t}
+	if e.pri <= 1 and _air_last(TALK_WINDOW) >= TALK_BUDGET: return
 	_q.append(e)
 
 func clear_radio() -> void:
+	_aired.clear()
 	_q.clear(); _cur = {}; _voice.stop(); _vo_parts.clear()
 
 func _process(dt: float) -> void:
@@ -145,6 +162,8 @@ func _process(dt: float) -> void:
 	if _cur.is_empty() or (t > _cur_t and not _voice.playing and _vo_parts.is_empty()):
 		if _cur.size() > 0 and hud: hud.radio_line({})
 		_cur = {}
+		for i in range(_q.size() - 1, -1, -1):
+			if _q[i].pri <= 1 and t - float(_q[i].at) > STALE_S: _q.remove_at(i)
 		if _q.size() > 0:
 			var best := 0
 			for i in _q.size():
@@ -153,6 +172,9 @@ func _process(dt: float) -> void:
 			var dur := _start_voice(_cur.role, _cur.vo)
 			if dur <= 0.0: dur = 1.2 + _cur.text.length() * 0.055
 			_cur_t = t + dur + 0.5
+			_aired.append([t, dur])
+			if _aired.size() > 40: _aired.pop_front()
+			talk_log.append({"t": t, "phase": phase, "role": _cur.role, "pri": _cur.pri, "dur": dur, "text": _cur.text, "kind": "radio"})
 			if hud: hud.radio_line(_cur)
 
 func _start_voice(role: String, parts: Array) -> float:
