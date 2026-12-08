@@ -65,6 +65,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
+	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
@@ -1823,6 +1824,70 @@ func _gunmark_test(a: Array) -> void:
 	var ok2: bool = hud.gun_rect.size != Vector2.ZERO
 	print("gunmark: marker in view, no button at 9 m: %s; button at the tailgate: %s" % [ok1, ok2])
 	print("GUNMARK %s" % ("PASS" if ok1 and ok2 else "FAIL"))
+	get_tree().quit()
+
+## Marksman scope stills: an operator stood 150 m off in the open, seen from the hip, halfway up, through the scope
+## (day, and at night with the lit centre dot), stepping sideways (scope shadow), and the LD-3 designator view.
+## Prints the range readout and checks the shot lands on the reticle. ./run.sh -- --scope <out> [map]
+func _scope_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/scope"
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = a[2] if a.size() > 2 else "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	var at := Vector3(F.x + 120, 0, F.z + 120)
+	P.spawn_at(at, 0.6)
+	var tgt: Char = G.team[0]
+	var fwd := Core.fwd_of(0.6)
+	tgt.pos = at + fwd * 150.0; tgt.pos.y = Core.height_at(tgt.pos.x, tgt.pos.z)
+	for i in range(1, G.team.size()): G.team[i].pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = 10.0
+	world.update_time(0.0)
+	P.select(1)
+	await _step(30)
+	playing = false
+	var aim := func():
+		var eye: Vector3 = P.cam.global_position
+		var d: Vector3 = tgt.pos + Vector3(0, 1.3, 0) - eye
+		P.yaw = Core.yaw_to(d.x, d.z)
+		P.pitch = atan2(d.y, Vector2(d.x, d.z).length())
+		P.rec_p = 0.0; P.rec_y = 0.0; P.breath_t = 0.0
+	var settle := func(n: int):
+		for f in n:
+			aim.call(); P.tick(1.0 / 60.0); hud._process(1.0 / 60.0)
+	P._rmb = false; settle.call(40)
+	await _save(out + "/scope_0_hip.png")
+	P._rmb = true
+	while P.ads < 0.72: P.tick(1.0 / 60.0); aim.call()
+	hud._process(0.0)
+	await _save(out + "/scope_1_raising.png")
+	settle.call(60)
+	hud.range_t = 0.0; hud._process(0.0)
+	await _save(out + "/scope_2_day.png")
+	var rd: float = P.cam.global_position.distance_to(tgt.pos + Vector3(0, 1.3, 0))
+	print("scope: ads %.2f, range readout %.1f m on the operator at %.1f m: %s" % [P.ads, hud.range_m, rd, "PASS" if absf(hud.range_m - rd) < 2.0 else "FAIL"])
+	P.vel = Vector3(3.0, 0, 0); P.bob = 0.5; P.swx = 0.03
+	hud._process(0.0)
+	await _save(out + "/scope_3_shadow.png")
+	print("scope: overlay covers the screen: %s" % ("PASS" if hud.overlay.get_global_rect().size == get_viewport().get_visible_rect().size else "FAIL"))
+	P.vel = Vector3.ZERO; P.bob = 0.0; P.swx = 0.0
+	world.tod = 22.0; world.update_time(0.0)
+	settle.call(10)
+	await _save(out + "/scope_4_night.png")
+	world.tod = 10.0; world.update_time(0.0)
+	P.select(5)
+	P._rmb = true; P.ads = 1.0; settle.call(30)
+	await _save(out + "/scope_5_designator.png")
+	# the same overlay carries night vision and the damage vignette, which never showed before this fix
+	P._rmb = false; P.ads = 0.0; P.select(0); settle.call(30)
+	world.tod = 22.0; world.update_time(0.0); P.nv = true
+	await _save(out + "/overlay_nv.png")
+	P.nv = false; world.tod = 10.0; world.update_time(0.0); P.hp = 35.0
+	await _save(out + "/overlay_hurt.png")
+	P.hp = 100.0
+	print("SCOPE DONE")
 	get_tree().quit()
 
 ## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every

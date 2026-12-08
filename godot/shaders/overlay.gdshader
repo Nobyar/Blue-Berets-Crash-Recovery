@@ -3,12 +3,16 @@
 shader_type canvas_item;
 uniform float hurt = 0.0;
 uniform float nv = 0.0;
-uniform float scope = 0.0;
+uniform float scope = 0.0;      // 0..1: how far the scope is up to the eye (the tube closes in as the rifle comes up)
+uniform int scope_kind = 1;     // 1: Mk11 marksman scope (mil-dot duplex reticle), 0: LD-3 designator (plain cross)
+uniform vec2 scope_off = vec2(0.0);   // eye off the scope's axis (sway, steps, breathing), in lens radii: the scope shadow
+uniform float scope_lit = 0.0;  // illuminated centre dot: 0 by day, 1 at night
 uniform float time_s = 0.0;
 uniform float white = 0.0;   // flashbang whiteout
 uniform float dread = 0.0;
 uniform float ring = 0.0;    // concussion: the view swims soft and washes out   // horror director: ghosting, colour fringing, closing vignette
 uniform float beat = 0.0;    // concussion heartbeat: the edges close in and darken with each beat
+const float SCOPE_R = 0.44;   // lens radius in screen heights when the scope is fully up
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time_s * 7.0) * 43758.5453); }
 void fragment() {
@@ -16,6 +20,18 @@ void fragment() {
 	vec2 c = (uv - 0.5) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
 	float r = length((uv - 0.5) * vec2(1.6, 1.0));
 	vec3 col = texture(screen, uv).rgb;
+	if (scope > 0.01) {
+		// through the scope: the rim of the lens bends the view inward a little, with colour fringes, a faint cool
+		// tint and a touch more contrast (done first so night vision and the rest still apply on top)
+		float R = mix(0.95, SCOPE_R, smoothstep(0.0, 1.0, scope));
+		vec2 asp = vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
+		float e = clamp(length(c) / R, 0.0, 1.0);
+		float bend = 0.06 * pow(e, 4.0) * scope;
+		vec3 lc = vec3(texture(screen, 0.5 + c * (1.0 - bend * 0.7) / asp).r, texture(screen, 0.5 + c * (1.0 - bend) / asp).g,
+			texture(screen, 0.5 + c * (1.0 - bend * 1.35) / asp).b);
+		lc = mix(lc, (lc - 0.5) * 1.06 + 0.5, scope) * mix(vec3(1.0), vec3(0.97, 1.0, 1.02), scope);
+		col = mix(col, max(lc, 0.0), step(e, 0.999));
+	}
 	if (ring > 0.01) {
 		// shellshock: a soft swimming blur, colour fringes pulling apart toward the edges, a drifting double image,
 		// washed-out colour, and a dark tunnel that closes in on each heartbeat
@@ -45,17 +61,73 @@ void fragment() {
 		col *= 1.0 - smoothstep(0.2, 1.1, r) * dread * 0.9;
 	}
 	if (nv > 0.5) {
-		float l = dot(col, vec3(0.3, 0.59, 0.11));
-		l = pow(clamp(l * 6.0, 0.0, 1.0), 0.6);
-		col = vec3(0.12, 1.0, 0.35) * (l * 0.9 + 0.06) + (h(uv * 900.0) - 0.5) * 0.12;
-		col *= smoothstep(0.85, 0.35, r);
+		// as the browser game's post pass (03_fx.js): a soft-kneed gain on linear light, a bright bloom where it
+		// saturates, grain, scan lines and the tube's oval edge. The screen here is already sRGB, so undo that first.
+		float l = dot(pow(max(col, 0.0), vec3(2.2)), vec3(0.3, 0.59, 0.11));
+		float lum = l * 9.0 + 0.012;
+		lum = lum / (1.0 + lum * 0.55);
+		vec3 g = vec3(0.12, 1.0, 0.22) * lum * 1.5 + vec3(0.5, 1.0, 0.6) * smoothstep(1.0, 2.2, l * 9.0) * 0.6;
+		g += (h(uv * vec2(640.0, 360.0)) - 0.5) * 0.11;
+		g *= 0.92 + 0.08 * sin(uv.y * 900.0);
+		vec2 cc = uv - 0.5;
+		g *= smoothstep(0.30, 0.16, dot(cc, cc) + cc.x * cc.x * 0.35);
+		col = pow(max(g, 0.0), vec3(1.0 / 2.2));
 	}
 	float v = smoothstep(0.35, 1.0, r) * clamp(hurt, 0.0, 1.0);
 	col = mix(col, vec3(0.45, 0.02, 0.02), v * 0.8);
-	if (scope > 0.5) {
+	if (scope > 0.01) {
+		// A real rifle scope: a round lens in a black tube, the view through it refracted and fringed toward the rim,
+		// a dark crescent when the eye is off the axis, and an etched mil-dot duplex reticle (thick posts outside,
+		// fine crosshair and mil dots inside, a lit centre dot at night). c is in screen heights, centred.
+		float px = SCREEN_PIXEL_SIZE.y;
+		float R = mix(0.95, SCOPE_R, smoothstep(0.0, 1.0, scope));
 		float rr = length(c);
-		col *= smoothstep(0.42, 0.40, rr);
-		col = mix(col, vec3(0.0), step(abs(c.x), 0.0012) * step(rr, 0.4) + step(abs(c.y), 0.0012) * step(rr, 0.4));
+		vec3 lens = col;
+		lens *= 1.0 - smoothstep(0.7, 1.0, clamp(rr / R, 0.0, 1.0)) * 0.25 * scope;
+		// scope shadow: the exit pupil sits where the eye is; off the axis a dark crescent eats in from the far side
+		float sh = smoothstep(R * 1.0, R * 0.88, length(c - scope_off * R));
+		lens *= mix(1.0, sh, scope);
+		// faint sheen on the glass, top left
+		lens += vec3(0.03, 0.035, 0.045) * smoothstep(0.35, 0.0, length(c / R - vec2(-0.45, -0.5))) * scope;
+		// the reticle, etched: anti-aliased in pixels so it stays crisp at any resolution
+		float ink = 0.0;
+		vec2 a = abs(c);
+		if (scope_kind == 1) {
+			float inner = R * 0.42;    // where the fine crosshair gives way to the thick posts
+			float mil = inner / 5.0;   // mil-dot spacing
+			float thin = 0.7 * px;
+			float thick = mix(2.2, 3.4, step(720.0, 1.0 / px)) * px;
+			float ln = max(clamp((thin - a.y) / px + 0.5, 0.0, 1.0) * step(a.x, inner), clamp((thin - a.x) / px + 0.5, 0.0, 1.0) * step(a.y, inner));
+			float post = max(clamp((thick - a.y) / px + 0.5, 0.0, 1.0) * smoothstep(inner - px, inner + px, a.x),
+				clamp((thick - a.x) / px + 0.5, 0.0, 1.0) * smoothstep(inner - px, inner + px, a.y));
+			ink = max(ln, post);
+			// mil dots along both arms, and small hash marks halfway between them
+			float dr = max(1.6 * px, mil * 0.09);
+			for (int k = 1; k <= 4; k++) {
+				float o = float(k) * mil;
+				ink = max(ink, clamp((dr - length(vec2(a.x - o, a.y))) / px + 0.5, 0.0, 1.0));
+				ink = max(ink, clamp((dr - length(vec2(a.x, a.y - o))) / px + 0.5, 0.0, 1.0));
+				float hm = o - mil * 0.5;
+				ink = max(ink, clamp((thin * 1.4 - abs(a.x - hm)) / px + 0.5, 0.0, 1.0) * step(a.y, 3.0 * px));
+				ink = max(ink, clamp((thin * 1.4 - abs(a.y - hm)) / px + 0.5, 0.0, 1.0) * step(a.x, 3.0 * px));
+			}
+			// gap at the very centre so the lit dot (or the target) reads
+			ink *= smoothstep(mil * 0.18, mil * 0.3, rr);
+		} else {
+			float thin = 0.9 * px;
+			ink = max(clamp((thin - a.y) / px + 0.5, 0.0, 1.0), clamp((thin - a.x) / px + 0.5, 0.0, 1.0)) * step(rr, R);
+		}
+		lens = mix(lens, vec3(0.01), ink * smoothstep(0.3, 0.8, scope));
+		if (scope_kind == 1) {
+			float dot_ = clamp((max(1.6 * px, R * 0.006) - rr) / px + 0.5, 0.0, 1.0);
+			lens = mix(lens, mix(vec3(0.01), vec3(1.0, 0.16, 0.08), scope_lit), dot_ * smoothstep(0.3, 0.8, scope));
+			lens += vec3(1.0, 0.1, 0.05) * scope_lit * 0.25 * exp(-rr / (R * 0.012)) * scope;
+		}
+		// the tube: a dark metal rim catching a little light, then black
+		float rim = smoothstep(R - px, R + px, rr);
+		vec3 tube = vec3(0.035, 0.037, 0.04) * (1.0 - smoothstep(R, R + 0.02, rr)) + vec3(0.006);
+		vec3 outside = mix(col, tube, smoothstep(0.0, 0.65, scope));
+		col = mix(lens, outside, rim);
 	}
 	col = mix(col, vec3(1.0), clamp(white, 0.0, 1.0));
 	COLOR = vec4(col, 1.0);

@@ -406,12 +406,32 @@ func _place_cam(dt: float, roll: float) -> void:
 	var tt := Time.get_ticks_msec() / 1000.0
 	var sway := Vector3(sin(tt * 0.9) * 0.012 - beat * 0.012, sin(tt * 0.63) * 0.02, sin(tt * 0.77) * 0.04) * ear * float(G.settings.get("shake", 1.0))
 	cam.rotation = Vector3(pitch + rec_p + sh.x + sway.x, yaw + rec_y + sh.y + sway.y, -lean * 0.12 + roll + sh.z + sway.z)
+	var br := _breath(dt)
+	cam.rotation.x += br.y; cam.rotation.y += br.x
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
 	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
 	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
 	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
+
+## Marksman scope: a slow figure-eight of breathing that the reticle drifts through when scoped in, smaller crouched and
+## smallest prone (SCOPE_BREATH, radians per stance), larger while moving or winded. Returns [yaw, pitch] offsets.
+const SCOPE_BREATH := [0.0016, 0.0009, 0.00045]
+var breath_t := 0.0
+func _breath(dt: float) -> Vector2:
+	breath_t += dt
+	if wdef().id != "dmr" or veh != null or gun != null: return Vector2.ZERO
+	var k: float = SCOPE_BREATH[clampi(stance, 0, 2)] * ads * (1.0 + minf(1.0, Vector2(vel.x, vel.z).length() / 3.0) * 2.0 + (1.0 if winded else 0.0))
+	return Vector2(sin(breath_t * 0.55) * k, sin(breath_t * 1.1) * k * 0.6)
+
+## Where the eye sits off the scope's axis, in lens radii, for the scope shadow: the gun's sway from looking around, a
+## step bobbing the head, and the kick of a shot.
+func scope_eye() -> Vector2:
+	var spd := minf(1.0, Vector2(vel.x, vel.z).length() / 4.0)
+	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 5.0)
+	var o := Vector2(-swx * 4.0 + cos(bob * PI) * 0.1 * spd, -swy * 4.0 + absf(sin(bob * PI)) * 0.14 * spd + kick * 0.18)
+	return o.limit_length(0.35)
 
 ## Weapon pose: hip / aimed position, bob, sway, sprint, swap, kick, reload and knife swing, as updateViewmodel() in
 ## 04_chars.js, with the magazine change from reloadMag().
