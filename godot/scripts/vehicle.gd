@@ -264,13 +264,7 @@ func _drive(dt: float, thr: float, st: float, brake: bool) -> void:
 	tmp.pos = pos
 	if G.world:
 		for c in G.world.colliders: tmp._push_box(c)
-	if G.wreck.has("pos"):
-		var wp: Vector3 = G.wreck.pos
-		var r: float = G.wreck.R * 0.85 + 1.8
-		var d := Vector2(tmp.pos.x - wp.x, tmp.pos.z - wp.z)
-		if d.length() < r:
-			var nn := d.normalized()
-			tmp.pos.x = wp.x + nn.x * r; tmp.pos.z = wp.z + nn.y * r
+	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 1.8)
 	if tmp.pos.distance_to(pos) > 0.05: speed *= 0.5
 	pos.x = clampf(tmp.pos.x, -Core.EDGE, Core.EDGE)
 	pos.z = clampf(tmp.pos.z, -Core.EDGE, Core.EDGE)

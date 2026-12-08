@@ -57,6 +57,46 @@ func _ready() -> void:
 	_voice.finished.connect(_next_part)
 
 ## The combat rule: nothing from the craft can hurt anyone until it has hit the ground (set once, at first impact).
+## The wreck's footprint circles, Vector3(x, z, radius) (craft.footprint); one circle round the centre if it has none.
+func wreck_foot() -> Array:
+	if not wreck.has("pos"): return []
+	if wreck.has("foot"): return wreck.foot
+	return [Vector3(wreck.pos.x, wreck.pos.z, wreck.R * 0.8)]
+
+## Push a body of radius rad at p out of the wreck's footprint; returns p with x and z moved. A few passes, deepest
+## circle first, so a body between two overlapping circles settles outside both instead of being bounced between them.
+func wreck_push(p: Vector3, rad: float) -> Vector3:
+	var foot := wreck_foot()
+	for it in 3:
+		var deep := 0.0; var fi := -1
+		for i in foot.size():
+			var f: Vector3 = foot[i]
+			var pen := f.z + rad - Vector2(p.x - f.x, p.z - f.y).length()
+			if pen > deep: deep = pen; fi = i
+		if fi < 0: break
+		var g: Vector3 = foot[fi]
+		var d := Vector2(p.x - g.x, p.z - g.y)
+		var n := d.normalized() if d.length() > 0.01 else Vector2(1, 0)
+		p.x = g.x + n.x * (g.z + rad); p.z = g.y + n.y * (g.z + rad)
+	return p
+
+## Where a ray from `from` along unit `dir` first meets the wreck (spheres on the footprint, a little inside it, as
+## segHitsWreck); INF if it misses or the hit is beyond max_t.
+func wreck_ray(from: Vector3, dir: Vector3, max_t: float) -> float:
+	if not wreck.has("pos"): return INF
+	var cy: float = wreck.pos.y + (float(wreck.get("top", wreck.pos.y + wreck.R * 0.3)) - wreck.pos.y) * 0.25
+	var best := INF
+	for f: Vector3 in wreck_foot():
+		var c := Vector3(f.x, cy, f.y)
+		var r := f.z * 0.85
+		var oc := from - c
+		var b := oc.dot(dir)
+		var disc := b * b - (oc.dot(oc) - r * r)
+		if disc <= 0: continue
+		var th := -b - sqrt(disc)
+		if th > 0 and th < minf(best, max_t): best = th
+	return best
+
 ## Tick profiler for test runs (--hitch): pstart() at the top of a tick, pmark(name) after each section adds the time
 ## since the last mark to prof[name]. Off in play, where both return at once.
 var prof_on := false

@@ -333,13 +333,7 @@ func _collide() -> void:
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
 		tmp._push_box(c)
-	if G.wreck.has("pos"):
-		var wp: Vector3 = G.wreck.pos
-		var r: float = G.wreck.R * 0.8 + 0.38
-		var d := Vector2(tmp.pos.x - wp.x, tmp.pos.z - wp.z)
-		if d.length() < r:
-			var nn := d.normalized() if d.length() > 0.01 else Vector2(1, 0)
-			tmp.pos.x = wp.x + nn.x * r; tmp.pos.z = wp.z + nn.y * r
+	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 0.38)
 	pos.x = tmp.pos.x; pos.z = tmp.pos.z
 	tmp.free()
 
@@ -520,16 +514,11 @@ func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 		t += step
 		step = minf(step * 1.04, 6.0)
 	if G.wreck.has("pos") and not out.has("char"):
-		var wp: Vector3 = G.wreck.pos
-		var r: float = G.wreck.R * 0.7
-		var oc := from - wp
-		var b := oc.dot(dir)
-		var disc := b * b - (oc.dot(oc) - r * r)
-		if disc > 0:
-			var th := -b - sqrt(disc)
-			if th > 0 and th < best_t:
-				var pp := from + dir * th
-				return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
+		var th := G.wreck_ray(from, dir, best_t)
+		if th < INF:
+			var pp := from + dir * th
+			var wp: Vector3 = G.wreck.pos
+			return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
 	return out
 
 func _melee() -> void:
