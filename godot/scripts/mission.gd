@@ -307,6 +307,7 @@ func on_craft_impact(c: Node3D, pw: float, first: bool) -> void:
 	player.shake_at(c.pos, (9.0 if first else 2.5) * pw)
 	if first:
 		CrashImpact.spawn(world, c.pos, c.in_dir, c.R, pw, c.species)
+		ShockFront.spawn(world, Vector3(c.pos.x, Core.height_at(c.pos.x, c.pos.z), c.pos.z), pw, CrashImpact.FLASHCOL.get(c.species, Color.WHITE))
 		_shellshock(c)
 		later(2.5, func():
 			var bd := digits3(Core.bearing_deg(c.pos.x - player.pos.x, c.pos.z - player.pos.z))
@@ -338,6 +339,31 @@ func _blast_tick() -> void:
 	player.concussion(clampf(b.pw * 0.8, 0.0, 1.0))
 	if player.veh == null: player.vel += b.dir * 3.5 * b.pw
 	G.sfx("exp2", Vector3.INF, -3.0 + 4.0 * b.pw, 0.42, 0)
+	_gust(b.dir, b.pw)
+
+## The pressure wave going past the player: a roaring rush of air, grit and dust streaming by along the blast, and every
+## plant around whipped over and back for a few seconds.
+func _gust(dir: Vector3, pw: float) -> void:
+	if G.amb: G.amb.play("blast_rush", clampf(0.45 + pw * 0.45, 0.0, 1.0))
+	if world.plants and world.plants.has_method("gust"): world.plants.gust(Vector2(dir.x, dir.z), pw)
+	var c := CPUParticles3D.new()
+	world.add_child(c)
+	c.global_position = player.pos - dir * 18.0 + Vector3(0, 1.5, 0)
+	c.one_shot = true; c.explosiveness = 0.7; c.amount = int(40 + 50 * pw); c.lifetime = 1.8
+	c.local_coords = false
+	var q := QuadMesh.new(); q.material = PFX.puff(false); c.mesh = q
+	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX; c.emission_box_extents = Vector3(14, 2.5, 14)
+	c.direction = (dir + Vector3(0, 0.12, 0)).normalized(); c.spread = 12
+	c.initial_velocity_min = 22.0 * pw + 8.0; c.initial_velocity_max = 40.0 * pw + 12.0
+	c.gravity = Vector3(0, -1.0, 0); c.damping_min = 6.0; c.damping_max = 12.0
+	c.lifetime_randomness = 0.4
+	c.scale_amount_min = 1.2; c.scale_amount_max = 3.2
+	c.scale_amount_curve = CrashImpact._grow(1.0, 2.5)
+	var d: Color = CrashImpact.dust_col()
+	c.color_ramp = CrashImpact._ramp([Color(d.r, d.g, d.b, 0.0), Color(d.r, d.g, d.b, 0.5), Color(d.r, d.g, d.b, 0.0)], 0.15)
+	c.emitting = true
+	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
 func on_wreck_settled(c: Node3D) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}

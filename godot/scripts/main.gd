@@ -1474,7 +1474,7 @@ func _crash_test(a: Array) -> void:
 	print("crash: impact at %.0f m, t=%.1f" % [d, G.t])
 	var max_rot := 0.0; var max_shake := 0.0; var max_ear := 0.0; var max_white := 0.0; var slow_steps := 0
 	var wave_t := -1.0; var push := 0.0
-	var shots := {3: "1_impact", 20: "2_fireball"}
+	var shots := {3: "1_impact", 15: "2b_front", 20: "2_fireball"}
 	var i := 0
 	while G.t - t0 < 9.0:
 		var was_ear: float = P.ear
