@@ -184,7 +184,7 @@ func pose(c: Char, dt: float) -> void:
 				fy = heel * (1 - sstep(0, 0.3, u)) + clr * sin(PI * pow(u, ex))
 			setp.call(e[0], e[2] * hx * (1.25 - 0.4 * run), fy, fz + pz)
 		# a leg can only reach so far: if a foot is out of reach, the hips sink instead
-		var L2 := 0.524 * Hh * 0.965
+		var L2 := (OpBody.LEG.thigh + OpBody.LEG.shin) / 1.8 * Hh * 0.98
 		var sink := 0.0
 		for e in [[13, 9], [14, 10]]:
 			var q: Vector3 = out[e[1]]; var b: Vector3 = out[e[0]]
@@ -231,11 +231,20 @@ func pose(c: Char, dt: float) -> void:
 			if c.aim > 0.5: out[i].y += drop
 			else: out[i] += Vector3(r.x * ws2 * 0.6, drop + breathe * 0.5, r.z * ws2 * 0.6) + f * ln * 0.8
 	# two-bone legs and arms: knees forward and a little out, elbows down, out and back
+	# legs: thigh and shin at their real lengths (OpBody.LEG), knee forward and a little out
+	var LT: float = OpBody.LEG.thigh * Hh / 1.8
+	var LS: float = OpBody.LEG.shin * Hh / 1.8
 	for e in [[13, 9, 11, -1.0], [14, 10, 12, 1.0]]:
-		var Lg := 0.262 * Hh
-		var d := minf((out[e[1]] as Vector3).distance_to(out[e[0]]), Lg * 1.99)
-		var off := sqrt(maxf(Lg * Lg - d * d / 4, 0))
-		out[e[2]] = (out[e[1]] + out[e[0]]) * 0.5 + f * off + r * (e[3] * off * 0.14)
+		var Hp: Vector3 = out[e[1]]
+		var dv: Vector3 = out[e[0]] - Hp
+		var d := clampf(dv.length(), absf(LT - LS) + 1e-3, (LT + LS) * 0.995)
+		var dir := dv.normalized() if dv.length_squared() > 1e-8 else Vector3.DOWN
+		var a := (d * d + LT * LT - LS * LS) / (2 * d)
+		var h := sqrt(maxf(LT * LT - a * a, 0))
+		var ax: Vector3 = f + r * (e[3] * 0.14)
+		var perp := ax - dir * ax.dot(dir)
+		perp = perp.normalized() if perp.length_squared() > 1e-6 else f
+		out[e[2]] = Hp + dir * a + perp * h
 	# arms: upper arm and forearm at their real lengths (OpBody.ARM), elbow found on the circle the two bones allow
 	var LU: float = OpBody.ARM.upper * Hh / 1.8
 	var LF: float = OpBody.ARM.fore * Hh / 1.8
@@ -292,11 +301,12 @@ func draw(c: Char, dt: float) -> void:
 	for i in 2:
 		var ft: Vector3 = p[13 + i]
 		var bn := "boot%d" % i
+		var bsc := Vector3.ONE * s if body.has(bn) else _sc(bn)
 		if alive and c.pose == "stand":
 			var f2 := Vector3(fw.x, 0, fw.z).normalized()
-			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), _sc(bn))
+			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), bsc)
 		else:
-			_place(bn, ft, basis_y((p[11 + i] - ft).normalized(), fw), _sc(bn))
+			_place(bn, ft, basis_y((p[11 + i] - ft).normalized(), fw), bsc)
 	# head: steady on the neck, scanning slowly; looks along the rifle when aiming
 	var want := fw
 	if alive and c.stun <= 0:
