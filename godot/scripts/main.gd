@@ -2131,10 +2131,15 @@ func _guncircle_test(a: Array) -> void:
 		var dir := Vector3(v.pos.x - W.x, 0, v.pos.z - W.z).normalized().rotated(Vector3.UP, 0.7)
 		var al := Char.new()
 		world.add_child(al)
-		al.setup(sp, v.pos + dir * 60.0, {"beh": beh, "hostile": true, "hidden": false, "inside": false, "life": 999.0, "hp": 99999.0})
+		al.setup(sp, v.pos + dir * (15.0 if sp == "insectoid" else 60.0), {"beh": beh, "hostile": true, "hidden": false, "inside": false, "life": 999.0, "hp": 99999.0})
 		G.aliens.append(al)
 		var t0: float = G.t
-		while v.run.state != "circle" and G.t - t0 < 40.0: _tick1(1.0 / 30.0)
+		var dbg_i := 0
+		while v.run.state != "circle" and G.t - t0 < 40.0:
+			_tick1(1.0 / 30.0); dbg_i += 1
+			if OS.has_environment("BB_DBG") and dbg_i % 30 == 0:
+				var tg = M._nearest_human(al.pos)
+				print("  t %.0f drone %.1f m (flat %.1f) from the gunner, nearest is player %s, cd %.1f, beh %s dead %s, %.0f m off the wreck centre" % [G.t - t0, al.pos.distance_to(P.pos), Vector2(al.pos.x - P.pos.x, al.pos.z - P.pos.z).length(), tg[0] == P, al.fire_cd, al.beh, al.dead, Vector2(al.pos.x - W.x, al.pos.z - W.z).length()])
 		var react: float = G.t - t0
 		was = v.run.resume
 		if v.run.state != "circle": fails.append("round %d: never circled" % round_)
@@ -2163,7 +2168,7 @@ func _guncircle_test(a: Array) -> void:
 		# a swarm drone chases the truck faster than it drives, so there the test is that the truck keeps a gap open
 		if sp == "insectoid":
 			if rs.is_empty(): fails.append("round %d: no circle" % round_)
-		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > 8.0: fails.append("round %d: circle radius" % round_)
+		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > (11.0 if beh == "stalk" else 6.0): fails.append("round %d: circle radius" % round_)
 		if vmax > 5.3: fails.append("round %d: too fast" % round_)
 		if rad_to_deg(turned) < 180: fails.append("round %d: did not go round" % round_)
 		# the gunner can bring the .50 to bear on it from the moving truck

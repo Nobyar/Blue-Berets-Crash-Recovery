@@ -502,7 +502,7 @@ func _alien_ai(a: Char, dt: float) -> void:
 				if a.life <= 0: _kill(a, Vector3.UP, "burnout"); return
 			# a drone at the gun truck leaps for the gunner up on the roof: measured on the flat there
 			var reach: float = Vector2(tp.x - a.pos.x, tp.z - a.pos.z).length() if on_gunner else td
-			if reach < (2.6 if on_gunner else 1.8) and a.fire_cd <= 0:
+			if reach < (3.6 if on_gunner else 1.8) and a.fire_cd <= 0:
 				a.fire_cd = 0.8
 				if G.hostile_gate("claw"): _hurt_human(tgt[0], 9.0)
 				if on_gunner: player.gun.run.attacked_by(a)
