@@ -1865,7 +1865,7 @@ func _gunner_test(a: Array) -> void:
 	if v.gun50.shots - s0 < 20: fails.append("burst too short")
 	# the lap: wait out the hold, then once round the hull alongside it
 	var tw: float = G.t
-	while v.run.state == "hold" and G.t - tw < GunRun.HOLD_T + 5.0: await _step(1)
+	while v.run.state == "hold" and G.t - tw < GunRun.HOLD_T + 5.0: await _step(15)
 	if v.run.state != "lap": fails.append("no lap after the hold")
 	var t1: float = G.t; var lo := INF; var hi := 0.0; vmax = 0.0; amax = 0.0; wmax = 0.0; jmax = 0.0
 	sp0 = v.speed; y0 = v.yaw; i = 0
@@ -1893,7 +1893,7 @@ func _gunner_test(a: Array) -> void:
 	if v.run.laps != 1: fails.append("lap not finished")
 	if lo < GunRun.LAP_GAP - 5.0 or hi > GunRun.LAP_GAP + 8.0: fails.append("lap off the hull %.1f-%.1f" % [lo, hi])
 	if vmax > GunRun.LAP_V + 0.4: fails.append("lap too fast")
-	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(1)
+	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(15)
 	print("gunner: back at a firing point: %s" % [v.run.state == "hold"])
 	# outside view of the truck and its gun
 	var sc := Camera3D.new(); sc.far = 4000; sc.fov = 50; add_child(sc)
