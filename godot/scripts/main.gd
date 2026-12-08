@@ -81,6 +81,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
+	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
@@ -2549,4 +2550,89 @@ func _gunbtn_test(a: Array) -> void:
 	print("gunbtn: at the cab door: button %s, prompt '%s'" % [H.gun_rect.size != Vector2.ZERO, H._prompt(P)])
 	if H.gun_rect.size != Vector2.ZERO: fails.append("button at the cab")
 	print("GUNBTN %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## The .50's iron sights: the front post tip and the rear peep ring must sit on the screen centre (what the post covers
+## is what the round hits), and 30-round bursts on a still target at 150 / 300 m from the hip ring vs on the sights,
+## parked. run.sh -- --gunsights <map> [out]
+func _gunsights_test(a: Array) -> void:
+	map_sel = a[1]
+	var out: String = a[2] if a.size() > 2 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player
+	var v = M.trucks[0]
+	G.craft.visible = false; G.craft.set_process(false); G.craft.crashed = true
+	var fwd: Vector3 = Core.fwd_of(v.yaw)
+	var W: Vector3 = v.pos - fwd * 300.0; W.y = Core.height_at(W.x, W.z)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	for tm in G.team: tm.pos = v.pos - fwd * 30.0 + Core.right_of(v.yaw) * 20.0; tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	P.spawn_at(v.rear_step(), v.yaw)
+	M.gun_on(v)
+	var fails := []
+	if P.gun != v: fails.append("not on the gun")
+	v.run.set_state("stop")
+	var g: Gun50 = v.gun50
+	var al := Char.new(); world.add_child(al)
+	al.setup("reptilian", v.pos + fwd * 150.0, {"beh": "plead", "hostile": true, "hidden": false, "inside": false, "hp": 1.0e9})
+	G.aliens.append(al)
+	var aim_at := func(d: float) -> void:
+		var tp: Vector3 = v.pos + fwd * d; tp.y = Core.height_at(tp.x, tp.z)
+		al.pos = tp; al.hp = 1.0e9; al.vel = Vector3.ZERO; al.global_position = tp; al.visible = true
+		var tgt: Vector3 = tp + Vector3(0, al.height * 0.4, 0)   # the kneeling body's centre (Char.ray_hit)
+		var e: Vector3 = P.cam.global_position
+		var dv: Vector3 = tgt - e
+		P.yaw = Core.yaw_to(dv.x, dv.z); P.pitch = atan2(dv.y, Vector2(dv.x, dv.z).length())
+	var cam: Camera3D = P.cam
+	var res := {}
+	for sights in [false, true]:
+		P._rmb = sights
+		for i in 20:
+			aim_at.call(150.0); v.speed = 0.0; _tick1(1.0 / 30.0)
+		if sights:
+			# the sight line: post tip and peep ring centre projected onto the screen
+			await get_tree().process_frame
+			var vs: Vector2 = get_viewport().get_visible_rect().size
+			var post: Vector2 = cam.unproject_position(g.cradle.global_transform * Vector3(0, Gun50.SIGHT_Y, Gun50.SIGHT_FRONT_Z))
+			var peep: Vector2 = cam.unproject_position(g.cradle.global_transform * Vector3(0, Gun50.SIGHT_Y, Gun50.SIGHT_REAR_Z))
+			print("gunsights: on the sights (ads %.2f, fov %.1f): post tip %.1f px and peep centre %.1f px off the screen centre" % [P.ads, cam.fov, post.distance_to(vs / 2), peep.distance_to(vs / 2)])
+			if post.distance_to(vs / 2) > 2.0 or peep.distance_to(vs / 2) > 2.0: fails.append("sights off centre")
+		if out != "": await _save(out + ("/2_sights_150m.png" if sights else "/1_hip_150m.png"))
+		for d in [150.0, 300.0]:
+			var n := 0
+			var miss1 := 0.0; var n1 := 0; var missb := 0.0; var torso := 0
+			for burst in 4:
+				aim_at.call(d)
+				for i in 45: _tick1(1.0 / 30.0); aim_at.call(d)   # cool down between bursts, settle the aim
+				g.heat = 0.0; g.hot = false
+				var s0: int = g.shots
+				P._lmb = true
+				var k := 0
+				var last := s0
+				while g.shots - s0 < 10 and k < 200:
+					v.speed = 0.0
+					aim_at.call(d)   # the gunner holds the post on the target; recoil still climbs (rec_p)
+					_tick1(1.0 / 30.0); k += 1
+					if g.shots != last:
+						last = g.shots
+						var e: Vector3 = P.cam.global_position
+						var tgt: Vector3 = al.pos + Vector3(0, al.height * 0.4, 0)
+						var off: float = (tgt - e).cross(g.last_dir).length()   # metres from the aim point at the target
+						missb += off
+						if off < 0.4: torso += 1
+						if g.shots - s0 == 1: miss1 += off; n1 += 1
+					if out != "" and sights and d == 150.0 and burst == 0 and g.shots - s0 == 4: await _save(out + "/3_sights_firing.png")
+				P._lmb = false
+				n += g.shots - s0
+			res["%s_%d" % ["sights" if sights else "hip", int(d)]] = missb / maxf(1, n)
+			print("gunsights: %s at %d m: first round %.2f m off the aim point, 10-round bursts %.2f m on average; %d / %d rounds within 0.4 m (a torso)" % ["sights" if sights else "hip ring", int(d), miss1 / maxf(1, n1), missb / maxf(1, n), torso, n])
+	P._rmb = false
+	for i in 20: _tick1(1.0 / 30.0)
+	print("gunsights: off the sights again: ads %.2f fov %.1f" % [P.ads, cam.fov])
+	if P.ads > 0.01: fails.append("did not come off the sights")
+	if res.sights_300 >= res.hip_300: fails.append("sights no tighter at 300 m")
+	print("GUNSIGHTS %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
