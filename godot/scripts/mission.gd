@@ -625,6 +625,7 @@ func _aliens(dt: float) -> void:
 func _team(dt: float) -> void:
 	for v in trucks:
 		if v.run: _gun_crew(v, dt)
+		if v.gun_crew: _crew_gun(v, dt)
 	var pv: Node3D = player.veh
 	# boarding: once the player drives off in one truck, the team takes the other
 	if pv and not team_mounted:
@@ -704,7 +705,7 @@ func _dismount_team(drv: Node3D) -> void:
 	# dismount next to the truck
 	for i in G.team.size():
 		var c: Char = G.team[i]
-		if c.dead: continue
+		if c.dead or c.in_vehicle != drv: continue   # only those riding in it (not a gunner who just climbed down)
 		c.in_vehicle = null; c.visible = true
 		c.pos = drv.pos + Core.right_of(drv.yaw) * (1.8 if i % 2 else -1.8) + Core.fwd_of(drv.yaw) * (i - 2)
 		c.pos.y = Core.height_at(c.pos.x, c.pos.z)
@@ -766,6 +767,48 @@ func _gun_crew(v: Node3D, dt: float) -> void:
 		v.ai = false
 		v.run = null
 
+## The player takes the wheel of a 4x4: the nearest teammate runs to the tailgate and gets on the .50.
+func _crew_up(v: Node3D) -> void:
+	var best: Char = null
+	var bd := 60.0
+	for c in G.team:
+		if c.dead or c.in_vehicle: continue
+		var d: float = c.pos.distance_to(v.rear_step())
+		if d < bd: bd = d; best = c
+	if best == null: return
+	best.in_vehicle = v   # spoken for: the others board the other truck
+	best.set_meta("boarding", true)
+	v.gun_crew = best
+	G.radio(best.role, "I am on the fifty. You drive, Six.", {"pri": 2})
+
+func _crew_gun(v: Node3D, dt: float) -> void:
+	var c: Char = v.gun_crew
+	if c.dead: v.gun_crew = null; v.gun50.crew = null; return
+	if c.get_meta("boarding", false):
+		var rs: Vector3 = v.rear_step()
+		c.visible = true; c.pose = "stand"
+		if absf(v.speed) > 2.5 and c.pos.distance_to(rs) > 3.0:
+			# left behind: he goes with the others
+			c.in_vehicle = null; c.remove_meta("boarding"); v.gun_crew = null
+			return
+		c.move_toward(rs, 4.6, dt, 0.3)
+		c.animate(dt)
+		if c.pos.distance_to(rs) < 1.2:
+			c.remove_meta("boarding")
+			v.gun50.crew = c
+		return
+	v.gun50.crew_tick(c, dt)
+
+func _crew_down(v: Node3D) -> void:
+	var c: Char = v.gun_crew
+	v.gun_crew = null
+	v.gun50.crew = null
+	if c == null or c.dead: return
+	c.remove_meta("boarding")
+	c.in_vehicle = null; c.visible = true
+	c.pos = v.rear_step(); c.pos.y = Core.height_at(c.pos.x, c.pos.z)
+	c.aim = 0.0
+
 func gun_off() -> void:
 	var v: Node3D = player.gun
 	if v == null: return
@@ -792,6 +835,7 @@ func interact() -> void:
 			player.vyaw = 0.0
 			v.cam_yaw = v.yaw
 			v.enter(true)
+			if v.gun50 and v.gun_crew == null: _crew_up(v)
 			return
 	if G.wreck.has("pos"):
 		# breaching charge on the marked hatch
@@ -929,8 +973,8 @@ func pulse(manual: bool) -> void:
 	else:
 		G.radio("weapons", "Pulse away. No effect — target outside fifteen hundred meters of the truck." if fl else "Pulse away. Nothing up there to hit.")
 
-func on_exit_vehicle(_v: Node3D) -> void:
-	pass
+func on_exit_vehicle(v: Node3D) -> void:
+	if v.get("gun_crew"): _crew_down(v)
 
 func on_player_dead() -> void:
 	if player.gun: gun_off()

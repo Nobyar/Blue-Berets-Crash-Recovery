@@ -299,6 +299,10 @@ func _gun_hud(p, W: float, H: float, rx: float) -> void:
 func _prompt(p) -> String:
 	var m = G.mission
 	if m == null: return ""
+	if p.veh and p.veh.get("gun_crew") and not p.veh.gun_crew.get_meta("boarding", false):
+		var nm: String = G.ROLES.get(p.veh.gun_crew.role, {"name": "Bravo"}).name
+		var g50: Gun50 = p.veh.gun50
+		return "[F] get out   ·   %s on the .50%s" % [nm, (" — FIRING" if G.t - g50.last_shot < 0.4 else "")]
 	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
 	if p.gun: return ""
 	if G.world.bunker and G.world.bunker.can_open(p.pos): return "[F] open blast door"

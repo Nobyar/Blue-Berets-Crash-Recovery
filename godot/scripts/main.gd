@@ -79,6 +79,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
+	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -2192,6 +2193,88 @@ func _guncircle_test(a: Array) -> void:
 		if was == "lap" and v.run.state != "lap": fails.append("round %d: lap not resumed" % round_)
 	M.gun_off()
 	print("GUNCIRCLE %s %s %s" % [map_sel, sp, "PASS" if fails.is_empty() else "FAIL " + str(fails)])
+	get_tree().quit(0 if fails.is_empty() else 1)
+
+## --guncrew <map> [out]: the player takes the wheel of a 4x4 and a teammate gets on the .50. Checks he boards, holds
+## fire while the craft is still up, engages a hostile but never a pleading occupant, keeps hitting while the player
+## drives, and climbs down when the player gets out. Ends GUNCREW PASS/FAIL.
+func _guncrew_test(a: Array) -> void:
+	map_sel = a[1]
+	var out: String = a[2] if a.size() > 2 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var c = G.craft
+	var v = M.trucks[0]
+	c.visible = false; c.set_process(false)
+	var fails := []
+	for i in G.team.size():
+		var tm: Char = G.team[i]
+		tm.pos = v.pos + Core.right_of(v.yaw) * (4.0 + i) + Core.fwd_of(v.yaw) * 2.0; tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	P.spawn_at(v.driver_door(), v.yaw)
+	M.interact()
+	var crew: Char = v.gun_crew
+	if P.veh != v or crew == null: fails.append("no gunner")
+	var t0: float = G.t
+	while crew and crew.get_meta("boarding", false) and G.t - t0 < 15.0: _tick1(1.0 / 30.0)
+	print("guncrew: %s on the gun after %.1f s" % [crew.role if crew else "nobody", G.t - t0])
+	if crew == null or v.gun50.crew != crew: fails.append("never mounted")
+	var fwd: Vector3 = Core.fwd_of(v.yaw)
+	var mk := func(sp: String, at: Vector3, o: Dictionary) -> Char:
+		var al := Char.new(); world.add_child(al)
+		al.setup(sp, at, o); G.aliens.append(al); return al
+	# craft still flying: a hostile in plain view, and he must not fire
+	c.crashed = false
+	var h0: Char = mk.call("grey", v.pos + fwd * 60.0, {"beh": "plead", "hostile": true, "hidden": false, "inside": false})
+	var s0: int = v.gun50.shots
+	for i in 150: _tick1(1.0 / 30.0)
+	print("guncrew: craft up, hostile at 60 m: %d rounds" % (v.gun50.shots - s0))
+	if v.gun50.shots != s0: fails.append("fired before the crash")
+	h0.dead = true; h0.visible = false
+	c.crashed = true
+	var W: Vector3 = v.pos + fwd * 400.0; W.y = Core.height_at(W.x, W.z)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	# a pleading one close in front, a hostile one beyond it to the side
+	var pl: Char = mk.call("grey", v.pos + fwd * 35.0, {"beh": "plead", "hostile": false, "hidden": false, "inside": false})
+	var ho: Char = mk.call("grey", v.pos + fwd.rotated(Vector3.UP, 0.6) * 90.0, {"beh": "plead", "hostile": true, "hidden": false, "inside": false})
+	var pl_hp: float = pl.hp
+	t0 = G.t; s0 = v.gun50.shots
+	var first := -1.0
+	while not ho.dead and G.t - t0 < 20.0:
+		_tick1(1.0 / 30.0)
+		if first < 0 and v.gun50.shots > s0: first = G.t - t0
+		if out != "" and v.gun50.shots - s0 == 3: await _save(out + "/1_chase_firing.png")
+	print("guncrew: hostile at 90 m: first round after %.1f s, dead %s after %.1f s, %d rounds; pleading one hp %.0f -> %.0f" % [first, ho.dead, G.t - t0, v.gun50.shots - s0, pl_hp, pl.hp])
+	if not ho.dead: fails.append("hostile not killed")
+	if pl.hp < pl_hp or pl.dead: fails.append("hit the pleading one")
+	if out != "":
+		var sc := Camera3D.new(); sc.far = 4000; sc.fov = 50; add_child(sc)
+		sc.look_at_from_position(v.pos + Core.right_of(v.yaw) * 5.0 + fwd * 6.0 + Vector3(0, 3.4, 0), v.pos + Vector3(0, 2.2, 0), Vector3.UP)
+		sc.current = true
+		await _save(out + "/2_gunner_on_truck.png")
+		P.cam.current = true; sc.queue_free()
+	# on the move: the player drives in a wide turn while a stalker circles out at 70 m
+	var st: Char = mk.call("reptilian", v.pos + Core.right_of(v.yaw) * 70.0, {"beh": "stalk", "hostile": true, "hidden": false, "inside": false, "hp": 400.0})
+	var sh: float = st.hp
+	P.held[KEY_W] = true; P.held[KEY_A] = true
+	s0 = v.gun50.shots; t0 = G.t
+	var vmax := 0.0
+	while G.t - t0 < 12.0 and not st.dead:
+		P.held[KEY_W] = v.speed < 10.0   # a steady 10 m/s
+		_tick1(1.0 / 30.0); vmax = maxf(vmax, v.speed)
+	P.held[KEY_W] = false; P.held[KEY_A] = false
+	print("guncrew: driving a wide turn (up to %.0f m/s) past a stalker: %d rounds, %.0f damage, dead %s" % [vmax, v.gun50.shots - s0, sh - st.hp, st.dead])
+	if sh - st.hp < 100: fails.append("no hits on the move")
+	P.held[KEY_SPACE] = true
+	for i in 120: _tick1(1.0 / 30.0)
+	P.held[KEY_SPACE] = false
+	v.exit_vehicle()
+	_tick1(1.0 / 30.0)
+	print("guncrew: player out, gunner down %s (on foot at %.1f m from the tailgate)" % [v.gun_crew == null and crew.in_vehicle == null, crew.pos.distance_to(v.rear_step())])
+	if v.gun_crew != null or crew.in_vehicle != null: fails.append("gunner stayed up")
+	print("GUNCREW %s %s" % [map_sel, "PASS" if fails.is_empty() else "FAIL " + str(fails)])
 	get_tree().quit(0 if fails.is_empty() else 1)
 
 func _old_push(v: Vector3, c) -> Vector3:

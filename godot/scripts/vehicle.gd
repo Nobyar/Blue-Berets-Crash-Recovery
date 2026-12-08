@@ -43,6 +43,7 @@ var lean := 0.0
 var roll_spin := 0.0
 var gun50: Gun50          # the .50 cal on the 4x4's roof ring
 var run: GunRun           # a teammate driving the gunner (gunrun.gd)
+var gun_crew: Char        # a teammate on the .50 while the player drives
 
 func setup(p: Vector3, y: float, col: Color, k: String = "ltv") -> void:
 	kind = k
