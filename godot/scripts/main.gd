@@ -75,6 +75,8 @@ func _ready() -> void:
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
+	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
+	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1780,6 +1782,154 @@ func _reach_test(a: Array) -> void:
 		if wrecks_ok < seeds: bad += 1
 	print("REACH DONE ", "PASS" if bad == 0 else "FAIL")
 	get_tree().quit(bad)
+
+## --gunner <map> <species> <out>: brings the craft down, puts the player on the .50 of a 4x4 at the FOB and lets the
+## teammate drive. Reports the drive (top speed, acceleration, turn rate and how fast it changes), where it holds
+## (metres off the hull, line to the hatch), fires a burst, gets off, and saves stills. Ends GUNNER DONE PASS/FAIL.
+func _gunner_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var out: String = a[3]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(20)
+	if c.summon > 0: c.arrive()
+	await _step(20)
+	c.disable()
+	var k := 0
+	while c.state != "wrecked" and k < 3000:
+		await _step(1); k += 1
+	await _step(60)
+	var W: Vector3 = G.wreck.pos
+	var fails := []
+	var v = M.trucks[0]
+	print("gunner: wreck at %.0f m from the truck, R %.1f" % [Vector2(W.x - v.pos.x, W.z - v.pos.z).length(), G.wreck.R])
+	P.spawn_at(v.rear_step(), v.yaw)
+	await _step(2)
+	var near_tm := INF
+	for t_ in G.team: near_tm = minf(near_tm, t_.pos.distance_to(v.driver_door()))
+	print("gunner: nearest teammate %.1f m from the driver's door" % near_tm)
+	var pr: String = G.hud._prompt(P) if G.hud else ""
+	M.interact()
+	if P.gun != v: fails.append("not on the gun (prompt '%s')" % pr)
+	print("gunner: prompt '%s' on=%s driver=%s" % [pr, P.gun == v, v.run.driver.role if v.run and v.run.driver else "none"])
+	await _step(10)
+	await _save(out + "/1_on_gun.png")
+	# ride: measure the drive
+	var vmax := 0.0; var amax := 0.0; var wmax := 0.0; var jmax := 0.0; var path := 0.0
+	var sp0: float = v.speed; var y0: float = v.yaw; var w0 := 0.0; var p0: Vector3 = v.pos; var board_t := -1.0
+	var t0: float = G.t
+	var dt := 1.0 / 30.0
+	var i := 0
+	while v.run and v.run.state != "hold" and G.t - t0 < 300.0:
+		P.yaw = Core.yaw_to(W.x - P.pos.x, W.z - P.pos.z); P.pitch = -0.04
+		_tick1(dt); i += 1
+		if v.run.state != "board" and board_t < 0: board_t = G.t - t0
+		var acc: float = (v.speed - sp0) / dt
+		var w: float = Core.ang_diff(v.yaw, y0) / dt
+		if acc < -20.0 and OS.has_environment("BB_DBG"):
+			for col in world.colliders:
+				var cp := GunRun._box_closest(col, Vector2(v.pos.x, v.pos.z))
+				if cp.distance_to(Vector2(v.pos.x, v.pos.z)) < 3.0: print("  near box at %.0f,%.0f hw %.1f hd %.1f y1 %.1f ground %.1f state %s" % [col.x, col.z, col.hw, col.hd, col.y1, Core.height_at(col.x, col.z), v.run.state])
+			print("  wreck push? %.1f m from the centre" % Vector2(v.pos.x - W.x, v.pos.z - W.z).length())
+		if absf(acc) > 3.0 and OS.has_environment("BB_DBG"): print("  jolt %.1f m/s2 at %.1f s, speed %.1f, %.0f m from the wreck, pos %s" % [acc, G.t - t0, v.speed, Vector2(v.pos.x - W.x, v.pos.z - W.z).length(), v.pos])
+		vmax = maxf(vmax, v.speed); amax = maxf(amax, absf(acc)); wmax = maxf(wmax, absf(w))
+		if i > 2: jmax = maxf(jmax, absf(w - w0) / dt)
+		path += Vector2(v.pos.x - p0.x, v.pos.z - p0.z).length()
+		sp0 = v.speed; y0 = v.yaw; w0 = w; p0 = v.pos
+		if i % 15 == 0: await get_tree().process_frame
+		if i == 900: await _save(out + "/2_approach.png")
+	var dw: Vector3 = Vector3(v.pos.x - W.x, 0, v.pos.z - W.z)
+	var off: float = dw.length() - GunRun.hull_edge(dw.normalized())
+	var los: bool = Core.terrain_los(v.pos + Vector3(0, 2.6, 0), c.hatch_p + Vector3(0, 0.8, 0))
+	print("gunner: boarded in %.1f s, at the firing point in %.0f s, drove %.0f m; top speed %.1f m/s, accel max %.2f m/s2, turn max %.0f deg/s, turn change max %.0f deg/s2" % [board_t, G.t - t0, path, vmax, amax, rad_to_deg(wmax), rad_to_deg(jmax)])
+	print("gunner: holding %.1f m off the hull (%.0f m from the centre), line to the hatch %s" % [off, dw.length(), los])
+	if v.run == null or v.run.state != "hold": fails.append("never reached the firing point")
+	if absf(off - GunRun.STANDOFF) > 5.0: fails.append("standoff %.1f m" % off)
+	if vmax > GunRun.RUN_V + 0.6: fails.append("too fast %.1f" % vmax)
+	if amax > 3.0: fails.append("jerky accel %.1f" % amax)
+	await _step(30)
+	await _save(out + "/3_hold_view.png")
+	# a burst at the wreck
+	P._lmb = true
+	var s0: int = v.gun50.shots
+	await _step(4)
+	await _save(out + "/4_firing.png")
+	await _step(int(4.5 * 30))
+	P._lmb = false
+	print("gunner: burst of %d rounds, heat %.2f, overheated %s" % [v.gun50.shots - s0, v.gun50.heat, v.gun50.hot])
+	if v.gun50.shots - s0 < 20: fails.append("burst too short")
+	# outside view of the truck and its gun
+	var sc := Camera3D.new(); sc.far = 4000; sc.fov = 50; add_child(sc)
+	var side: Vector3 = Core.right_of(v.yaw)
+	sc.look_at_from_position(v.pos + side * 7.0 - Core.fwd_of(v.yaw) * 4.0 + Vector3(0, 3.2, 0), v.pos + Vector3(0, 2.0, 0), Vector3.UP)
+	sc.current = true
+	await _save(out + "/5_truck_gun.png")
+	P.cam.current = true; sc.queue_free()
+	# get off
+	M.gun_off()
+	var kk := 0
+	while v.run and kk < 300: await _step(1); kk += 1
+	var drv_out := true
+	for t_ in G.team: if t_.in_vehicle == v: drv_out = false
+	print("gunner: off the gun %s, truck released %s, driver out %s, player at %.1f m from the truck" % [P.gun == null, v.run == null and not v.ai, drv_out, P.pos.distance_to(v.pos)])
+	if P.gun != null or v.run != null or v.ai or not drv_out: fails.append("dismount")
+	print("GUNNER DONE ", "PASS" if fails.is_empty() else "FAIL " + str(fails))
+	get_tree().quit(0 if fails.is_empty() else 1)
+
+## --gundrive <map> [n]: the gun truck's driver leaving the FOB for a stand-in wreck 300 m out on n bearings (no crash
+## needed): counts bumps into camp obstacles (a frame where a collider halves the speed) and times each run.
+func _gundrive_test(a: Array) -> void:
+	map_sel = a[1]
+	var n := int(a[2]) if a.size() > 2 else 12
+	await _start_game()
+	playing = false
+	G.god = true
+	var M = G.mission
+	var v = M.trucks[0]
+	var home: Vector3 = v.pos; var hy: float = v.yaw
+	var bumps_all := 0; var fails := 0
+	G.craft.visible = false
+	if OS.has_environment("BB_DBG"):
+		var cl := []
+		for col in world.colliders:
+			if Vector2(col.x - home.x, col.z - home.z).length() < 90: cl.append([col.x, col.z, col.hw, col.hd, col.cs, col.sn, col.y1 - Core.height_at(col.x, col.z)])
+		print("COLS ", JSON.stringify(cl))
+		print("HOME ", home, " ", hy)
+	for k in n:
+		var b := TAU * k / n
+		var W := home + Vector3(cos(b), 0, sin(b)) * 300.0
+		W.x = clampf(W.x, -Core.EDGE + 120, Core.EDGE - 120); W.z = clampf(W.z, -Core.EDGE + 120, Core.EDGE - 120)
+		W.y = Core.height_at(W.x, W.z)
+		G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+		v.pos = home; v.yaw = hy; v.speed = 0.0; v._place(0.0)
+		v.run = GunRun.new(v); v.ai = true; v.run.go()
+		if OS.has_environment("BB_DBG"): print("PATH ", k, " ", JSON.stringify(v.run.path.map(func(q): return [snappedf(q.x, 0.1), snappedf(q.z, 0.1)])))
+		var bumps := 0; var sp0 := 0.0; var t0: float = G.t
+		var trail := []
+		while v.run.state != "hold" and G.t - t0 < 150.0:
+			_tick1(1.0 / 30.0)
+			if v.pos.distance_to(home) < 80 and int((G.t - t0) * 30) % 10 == 0: trail.append([snappedf(v.pos.x, 0.1), snappedf(v.pos.z, 0.1)])
+			if (v.speed - sp0) * 30.0 < -20.0:
+				bumps += 1
+				if OS.has_environment("BB_DBG"):
+					for col in world.colliders:
+						var cp := GunRun._box_closest(col, Vector2(v.pos.x, v.pos.z))
+						if cp.distance_to(Vector2(v.pos.x, v.pos.z)) < 3.0: print("  bump: box at %.1f,%.1f hw %.1f hd %.1f top %.1f over ground; truck %s path %s" % [col.x, col.z, col.hw, col.hd, col.y1 - Core.height_at(col.x, col.z), v.pos, v.run.path])
+			sp0 = v.speed
+		var ok: bool = v.run.state == "hold" and bumps == 0
+		if not ok: fails += 1
+		bumps_all += bumps
+		print("gundrive bearing %3d deg: %s in %.0f s, %d bumps" % [roundi(rad_to_deg(b)), "held" if v.run.state == "hold" else "NOT THERE", G.t - t0, bumps])
+		if OS.has_environment("BB_DBG"): print("TRAIL ", k, " ", JSON.stringify(trail))
+		v.run = null; v.ai = false
+		await get_tree().process_frame
+	print("GUNDRIVE %s: %d runs, %d bumps, %s" % [map_sel, n, bumps_all, "PASS" if fails == 0 else "FAIL"])
+	get_tree().quit(0 if fails == 0 else 1)
 
 func _old_push(v: Vector3, c) -> Vector3:
 	var d := Vector2(v.x - c.pos.x, v.z - c.pos.z)

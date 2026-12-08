@@ -172,6 +172,9 @@ func tick(dt: float) -> void:
 	for tr in trucks + parked:
 		if tr != player.veh and tr.ai: tr.tick(dt)
 		elif tr != player.veh: tr._place(dt)
+	for tr in trucks:
+		if tr.gun50: tr.gun50.tick(dt)
+	if player.gun: player.gun_cam(dt)
 	G.pmark("vehicles")
 	_team(dt)
 	G.pmark("team")
@@ -613,7 +616,8 @@ func _aliens(dt: float) -> void:
 
 # ---------------------------------------------------------------- team
 func _team(dt: float) -> void:
-	var leader_truck: Node3D = trucks[1]
+	for v in trucks:
+		if v.run: _gun_crew(v, dt)
 	var pv: Node3D = player.veh
 	# boarding: once the player drives off in one truck, the team takes the other
 	if pv and not team_mounted:
@@ -637,15 +641,7 @@ func _team(dt: float) -> void:
 		var other: Node3D = trucks[0] if (pv == trucks[1] or (pv == null and trucks[1].ai == false and trucks[0].ai)) else trucks[1]
 		var drv: Node3D = trucks[0] if trucks[0].ai else trucks[1]
 		if pv == null and drv.speed < 0.5 and drv.pos.distance_to(player.pos) < 40:
-			# dismount next to the truck
-			for i in G.team.size():
-				var c: Char = G.team[i]
-				if c.dead: continue
-				c.in_vehicle = null; c.visible = true
-				c.pos = drv.pos + Core.right_of(drv.yaw) * (1.8 if i % 2 else -1.8) + Core.fwd_of(drv.yaw) * (i - 2)
-				c.pos.y = Core.height_at(c.pos.x, c.pos.z)
-			team_mounted = false
-			drv.ai = false
+			_dismount_team(drv)
 			return
 		if pv == null and drv.speed < 0.5:
 			pass
@@ -655,13 +651,15 @@ func _team(dt: float) -> void:
 	for a in G.aliens:
 		if not a.dead and not a.hidden and not a.inside and a.hostile: hostiles.append(a)
 	for c in G.team:
-		if c.dead: continue
+		if c.dead or c.in_vehicle or _drives_gun(c): continue
 		if at_camp and c.role != "":
 			c.animate(dt)
 			continue
 		c.pose = "stand"
 		var goal: Vector3
-		if G.wreck.has("pos") and not hatch_open and visited:
+		if player.gun and c.has_meta("hold"):
+			goal = c.get_meta("hold")   # the gun truck is working the wreck: hold where they were, out of its line of fire
+		elif G.wreck.has("pos") and not hatch_open and visited:
 			var wp: Vector3 = G.wreck.pos
 			var base := atan2(player.pos.z - wp.z, player.pos.x - wp.x)
 			var o: float = {"lead": 0.3, "a1": -0.3, "a2": 0.7, "a3": -0.7, "tech": 0.0}.get(c.role, 0.0)
@@ -695,11 +693,90 @@ func _team(dt: float) -> void:
 			c.move_toward(goal, sp, dt, 1.2)
 		c.animate(dt)
 
+func _dismount_team(drv: Node3D) -> void:
+	# dismount next to the truck
+	for i in G.team.size():
+		var c: Char = G.team[i]
+		if c.dead: continue
+		c.in_vehicle = null; c.visible = true
+		c.pos = drv.pos + Core.right_of(drv.yaw) * (1.8 if i % 2 else -1.8) + Core.fwd_of(drv.yaw) * (i - 2)
+		c.pos.y = Core.height_at(c.pos.x, c.pos.z)
+	team_mounted = false
+	drv.ai = false
+
+# ---------------------------------------------------------------- .50 cal gun runs
+func _drives_gun(c: Char) -> bool:
+	for v in trucks:
+		if v.run and v.run.driver == c: return true
+	return false
+
+## The player can take the .50 on a parked 4x4 once there is a wreck to work.
+func can_gun(v: Node3D) -> bool:
+	return v.gun50 != null and not v.ai and v.run == null and G.wreck.has("pos") and not player.dead and G.phase != "done" \
+		and player.veh == null and player.gun == null and player.pos.distance_to(v.rear_step()) < 2.4
+
+func gun_on(v: Node3D) -> void:
+	var others: Array = trucks.filter(func(t): return t != v and t.ai)
+	if team_mounted and others.size() > 0: _dismount_team(others[0])
+	player.gun = v
+	player.vel = Vector3.ZERO; player.stance = 0
+	player.yaw = v.yaw; player.pitch = 0.0
+	v.gun50.crew = "player"
+	v.run = GunRun.new(v)
+	var best: Char = null
+	var bd := INF
+	for c in G.team:
+		if c.dead or c.in_vehicle: continue
+		c.set_meta("hold", c.pos)
+		var d: float = c.pos.distance_to(v.driver_door())
+		if d < bd: bd = d; best = c
+	v.run.driver = best
+	if best: G.radio(best.role, "I have the wheel. Get on that gun, Six.", {"pri": 2})
+	else: _gun_go(v)
+
+func _gun_go(v: Node3D) -> void:
+	v.ai = true
+	v.enter(false)
+	v.run.go()
+	G.radio(v.run.driver.role if v.run.driver else "lead", "Moving. Fifty meters off the hull.", {"pri": 2})
+
+func _gun_crew(v: Node3D, dt: float) -> void:
+	var r: GunRun = v.run
+	var d: Char = r.driver
+	if r.state == "board":
+		if d == null or d.dead: _gun_go(v); return
+		var door: Vector3 = v.driver_door()
+		d.pose = "stand"
+		d.move_toward(door, 4.4, dt, 0.4)
+		d.animate(dt)
+		if d.pos.distance_to(door) < 1.3:
+			d.in_vehicle = v; d.visible = false
+			_gun_go(v)
+	elif r.state == "stop" and absf(v.speed) < 0.3:
+		if d and not d.dead:
+			d.in_vehicle = null; d.visible = true
+			d.pos = v.driver_door(); d.pos.y = Core.height_at(d.pos.x, d.pos.z)
+		v.ai = false
+		v.run = null
+
+func gun_off() -> void:
+	var v: Node3D = player.gun
+	if v == null: return
+	player.gun = null
+	v.gun50.crew = null
+	if v.run: v.run.set_state("stop")
+	var rs: Vector3 = v.rear_step()
+	player.spawn_at(rs, player.yaw)
+
 # ---------------------------------------------------------------- player actions
 func interact() -> void:
 	if world.bunker and world.bunker.can_open(player.pos):
 		world.bunker.open_door()
 		return
+	for v in trucks:
+		if can_gun(v):
+			gun_on(v)
+			return
 	# vehicles
 	for v in trucks + parked:
 		if v.ai: continue
@@ -849,6 +926,7 @@ func on_exit_vehicle(_v: Node3D) -> void:
 	pass
 
 func on_player_dead() -> void:
+	if player.gun: gun_off()
 	G.stats.deaths = G.stats.get("deaths", 0) + 1
 	if killcam: killcam.finish()
 	G.radio("lead", "Six is down! Six is down!", {"pri": 3})
