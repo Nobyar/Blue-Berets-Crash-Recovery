@@ -86,9 +86,8 @@ var vms := []
 var flash_light: SpotLight3D
 var muzzle_light: OmniLight3D
 var muzzle_flash: MuzzleFlash
-var beam: MeshInstance3D
-var beam_mat: StandardMaterial3D
-var beam_light: OmniLight3D
+var beam: DewBeam
+var _beam_was := false   # for the DEW's fire / power-down sounds
 var _mouse := Vector2.ZERO
 var _lmb := false
 var _lmb_pressed := false
@@ -127,19 +126,8 @@ func _ready() -> void:
 	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
 	muzzle_flash = MuzzleFlash.new()
 	cam.add_child(muzzle_flash)
-	beam_mat = StandardMaterial3D.new()
-	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	beam_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.7)
-	beam_mat.emission_enabled = true; beam_mat.emission = Color(0.5, 0.85, 1.0); beam_mat.emission_energy_multiplier = 8.0
-	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var bc := CylinderMesh.new(); bc.top_radius = 0.06; bc.bottom_radius = 0.012; bc.height = 1.0; bc.radial_segments = 6; bc.rings = 1
-	beam = Mk.inst(G.root3d, bc, beam_mat)
-	beam.visible = false
-	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	beam_light = OmniLight3D.new(); beam_light.omni_range = 18; beam_light.light_color = Color(0.5, 0.85, 1.0); beam_light.visible = false
-	G.root3d.add_child(beam_light)
+	beam = DewBeam.new()
+	G.root3d.add_child(beam)
 	select(0)
 
 func spawn_at(p: Vector3, y: float) -> void:
@@ -214,6 +202,7 @@ func tick(dt: float) -> void:
 		_place_cam(dt, 1.2)
 		_mouse = Vector2.ZERO
 		_pressed.clear()
+		_beam_stop()
 		if G.controls: G.controls.consume()
 		if dead_t > 4.0 and G.mission: G.mission.respawn(); G.pmark("p_respawn")
 		return
@@ -239,6 +228,7 @@ func tick(dt: float) -> void:
 		# the weapon stays on the camera, so in the chase view it filled the screen as a black shape: put it away
 		vm_root.visible = false
 		muzzle_flash.visible = false
+		_beam_stop()
 		if hit(KEY_F): veh.exit_vehicle()
 		_pressed.clear()
 		if G.controls: G.controls.consume()
@@ -531,15 +521,23 @@ func _melee() -> void:
 			G.mission.damage_char(a, 55.0, dir, "player")
 			return
 
+## The beam off without going through _dew (dead, or in a vehicle), with its power-down if it was firing.
+func _beam_stop() -> void:
+	if _beam_was and G.amb: G.amb.play("dew_off", 0.6)
+	beam_on = false; _beam_was = false
+	if beam: beam.hide_beam()
+
 ## DEW-7: lock cone, range, line of sight and grace as updateDowning() in 05_craft.js.
 func _dew(dt: float) -> void:
 	on_target = false
-	beam.visible = false
-	beam_light.visible = false
 	var c = G.craft
 	var fl: bool = c != null and c.state == "flying" and c.summon <= 0
 	var glow := Viewmodel.part(vms[4], "glow") as MeshInstance3D
+	if beam_on != _beam_was and G.amb:
+		G.amb.play("dew_on" if beam_on else "dew_off", 0.9 if beam_on else 0.6)
+	_beam_was = beam_on
 	if not beam_on:
+		beam.hide_beam()
 		if glow: glow.material_override.emission_energy_multiplier = 2.0
 		return
 	var from := cam.global_position
@@ -561,18 +559,9 @@ func _dew(dt: float) -> void:
 	on_target = hit_
 	if hit_: c.beam(dt * (3.0 if G.god else 1.0))
 	var o: Vector3 = glow.global_position if glow else from + dir
-	var e: Vector3 = c.global_position if hit_ else from + dir * 900.0
-	var L := o.distance_to(e)
-	beam.visible = true
-	beam.global_position = (o + e) * 0.5
-	beam.look_at(e, Vector3.UP if absf((e - o).normalized().y) < 0.99 else Vector3.RIGHT)
-	beam.rotate_object_local(Vector3.RIGHT, -PI / 2)
-	var wob := randf_range(0.7, 1.3)
-	beam.scale = Vector3(wob * (1.0 + L / 150.0), L, wob * (1.0 + L / 150.0))
-	beam_mat.albedo_color.a = randf_range(0.35, 0.8)
-	beam_light.visible = true
-	beam_light.global_position = o + (e - o).normalized() * 2.0
-	beam_light.light_energy = randf_range(1.5, 3.0)
+	# ends on the near side of the hull when it bites, not at the craft's centre inside it
+	var e: Vector3 = (c.global_position - (c.global_position - o).normalized() * c.R * 0.75) if hit_ else from + dir * 900.0
+	beam.show_beam(o, e, hit_, dt, from)
 	shake = maxf(shake, 0.25)
 	if glow: glow.material_override.emission_energy_multiplier = randf_range(3, 8)
 

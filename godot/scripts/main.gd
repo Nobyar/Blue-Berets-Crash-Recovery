@@ -56,6 +56,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
+	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 
@@ -561,6 +562,46 @@ func _menu_test(a: Array) -> void:
 	print("screen click on the jungle marker -> '%s'" % hit)
 	if hit != "jungle": fails.append("screen pick")
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## DEW-7 look: --dew <outdir> [map]. The craft arrives, the player holds the emitter on it; stills from the player's
+## view as it snaps on and a moment later, and from the side. Prints DEW PASS if it locked and drained the craft.
+func _dew_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/dew"
+	map_sel = a[2] if a.size() > 2 else "desert"
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 19.2; world.update_time(0.0)
+	var P = G.player; var c = G.craft
+	P.spawn_at(G.mission.fob.dish_spot + G.mission.fob.fwd * 8.0, 0.0)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(20)
+	P.select(4)
+	await _step(12)
+	var dis0: float = c.dis
+	for k in 40:
+		P._lmb = true
+		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
+		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
+		await _step(1)
+		if k == 2: await _save(out + "/dew_snap.png")
+		if k == 25: await _save(out + "/dew_hold.png")
+		if k == 30:
+			var cc := Camera3D.new(); cc.far = 4000; cc.fov = 50; add_child(cc)
+			var mid: Vector3 = (P.cam.global_position + c.pos) * 0.5
+			var side: Vector3 = (c.pos - P.pos).cross(Vector3.UP).normalized()
+			cc.look_at_from_position(P.cam.global_position + side * 30.0 + Vector3(0, 6, 0) - (c.pos - P.pos).normalized() * 10.0, mid, Vector3.UP)
+			cc.current = true
+			await _save(out + "/dew_side.png")
+			P.cam.current = true; cc.queue_free()
+	var locked: bool = P.on_target
+	P._lmb = false
+	await _step(3)
+	print("dew: locked %s, craft systems %.0f -> %.0f, beam hidden after release %s" % [locked, dis0, c.dis, not P.beam.core.visible])
+	print("DEW %s" % ("PASS" if locked and c.dis > dis0 and not P.beam.core.visible else "FAIL"))
 	get_tree().quit()
 
 ## Menu briefing: --brief <outdir>. Opens it from the menu, checks every paragraph has its voice clip, that it plays
@@ -1254,7 +1295,8 @@ func _scene(a: Array) -> void:
 		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
 		await _step(1)
 		k += 1
-		if k == 60: await _save(out + "/04_beam.png")
+		if k == 15: await _save(out + "/04_beam.png")
+		if k == 30: await _save(out + "/04b_beam.png")
 	P._lmb = false
 	print("t=%.1f craft state=%s dis=%.0f moves=%d" % [G.t, c.state, c.dis, c.moves])
 	await _step(20)
@@ -1745,12 +1787,10 @@ func _warm_shaders() -> void:
 	var al := Char.new(); world.add_child(al)
 	al.setup(G.species, o + fw * 7.0 - Vector3(0, 1.6, 0), {"beh": "ghost", "hostile": false}); nodes.append(al)
 	P.muzzle_flash.fire(1.0)
-	var bv: bool = P.beam.visible
-	P.beam.visible = true
-	P.beam.global_position = o + fw * 20.0
+	P.beam.show_beam(o + fw * 2.0, o + fw * 40.0, true, 0.016, o)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	P.beam.visible = bv
+	P.beam.hide_beam()
 	P.muzzle_flash.tick(10.0)
 	for n in nodes: if is_instance_valid(n): n.queue_free()
 	for e in M.fx.slice(n_fx):
