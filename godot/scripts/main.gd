@@ -1034,7 +1034,7 @@ func _soak(a: Array) -> void:
 	get_tree().quit(0 if ok else 1)
 
 ## Line-up of operators for looking at the character models: idle, walking, running, aiming, kneeling, down.
-## --ops <map> <out.png> [cam distance] [yaw offset deg] [operator 0-5 to frame, chest high]
+## --ops <map> <out.png> [cam distance] [yaw offset deg] [operator 0-5 to frame] [height to frame, m]
 func _ops(a: Array, aliens := false) -> void:
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
@@ -1080,7 +1080,7 @@ func _ops(a: Array, aliens := false) -> void:
 	var ctr := F + Vector3(0, Core.height_at(F.x, F.z) - F.y + 1.0, 0)
 	if a.size() > 5:
 		var fc: Char = cs[int(a[5])]
-		ctr = fc.global_position + Vector3(0, 1.15, 0)
+		ctr = fc.global_position + Vector3(0, float(a[6]) if a.size() > 6 else 1.15, 0)
 	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
 	cam.look_at(ctr, Vector3.UP)
 	cam.current = true

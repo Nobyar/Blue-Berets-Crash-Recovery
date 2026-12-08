@@ -9,6 +9,7 @@ extends RefCounted
 
 ## Bone lengths in metres for a 1.8 m operator (anthropometric averages, shoulder joint to wrist and hip to sole).
 const ARM := {"upper": 0.31, "fore": 0.263}
+const LEG := {"thigh": 0.43, "shin": 0.5}   # hip joint to knee, knee to the sole
 ## Mesh resolution (around, along): kept low enough for phones; smooth normals hide the facets.
 const SEG := 14
 
@@ -23,6 +24,12 @@ static func parts(role: String, baked: Dictionary) -> Dictionary:
 		var sd := -1.0 if i < 2 else 1.0   # limb0/1 left arm, limb2/3 right arm (+X is the operator's right)
 		out["limb%d" % i] = upper_arm(M, sd) if i % 2 == 0 else forearm(M, sd, i == 1)
 		out.len[i] = ARM.upper if i % 2 == 0 else ARM.fore
+	for i in range(4, 8):
+		var sd := -1.0 if i < 6 else 1.0     # limb4/5 left leg, limb6/7 right leg
+		out["limb%d" % i] = thigh(M, sd, i == 4) if i % 2 == 0 else shin(M, sd)
+		out.len[i] = LEG.thigh if i % 2 == 0 else LEG.shin
+	out["boot0"] = boot(M, -1.0)
+	out["boot1"] = boot(M, 1.0)
 	out["hand0"] = glove(M, 1.0)
 	out["hand1"] = glove(M, -1.0)
 	_cache[role] = out
@@ -38,6 +45,7 @@ static func _mats(b: Dictionary) -> Dictionary:
 		"shirt": g.call("limb0", 0, Color(0.34, 0.36, 0.39)), "nylon": g.call("limb0", 1, Color(0.23, 0.24, 0.26)),
 		"hard": g.call("limb1", 1, Color(0.11, 0.12, 0.13)), "pants": g.call("limb4", 0, Color(0.31, 0.32, 0.35)),
 		"strap": g.call("limb4", 1, Color(0.14, 0.15, 0.16)), "glove": g.call("hand0", 0, Color(0.23, 0.24, 0.25)),
+		"sole": g.call("boot0", 0, Color(0.04, 0.04, 0.04)), "leather": g.call("boot0", 1, Color(0.23, 0.2, 0.17)),
 	}
 
 # ---------------------------------------------------------------- geometry kernel
@@ -292,4 +300,112 @@ static func glove(M: Dictionary, sd: float) -> ArrayMesh:
 	block(mb, M.hard, Vector3(0.078, 0.022, 0.012), Vector3(0, 0.092, -0.014), Basis(Vector3(1, 0, 0), 0.15), 0.005, 10)
 	block(mb, M.hard, Vector3(0.05, 0.03, 0.008), Vector3(0, 0.055, -0.019), Basis.IDENTITY, 0.004, 8)
 	loft(mb, M.strap, [[-0.004, 0.034, 0.027, 0.027], [0.014, 0.036, 0.025, 0.025]], 14, false)
+	return mb.commit()
+
+# ---------------------------------------------------------------- legs
+## Thigh in combat trousers, hip to knee: full at the top where the quads, hamstrings and the seat meet, tapering to
+## the knee; cargo pocket on the outer side, and a drop-leg holster strap on the left thigh.
+static func thigh(M: Dictionary, sd: float, strap: bool) -> ArrayMesh:
+	var mb := Mb.new()
+	var L: float = LEG.thigh
+	var outer := 0.0 if sd > 0 else PI
+	var sculpt := func(y: float, a: float) -> float:
+		var t := y / L + 0.5
+		var k := 1.0
+		k += _bump(a, PI / 2, 0.8, 0.09) * exp(-pow((t - 0.45) / 0.28, 2))        # quadriceps
+		k += _bump(a, outer + sd * 0.0, 0.8, 0.05) * exp(-pow((t - 0.3) / 0.25, 2))  # outer thigh
+		k += _bump(a, -PI / 2, 0.9, 0.07) * exp(-pow((t - 0.25) / 0.25, 2))       # hamstrings
+		return k * folds(y, a, 0.03, [-L * 0.48, L * 0.42])
+	loft(mb, M.pants, [
+		[-L * 0.62, 0.05, 0.05, 0.05],
+		[-L * 0.56, 0.076, 0.074, 0.078],
+		[-L * 0.45, 0.083, 0.08, 0.084],
+		[-L * 0.25, 0.08, 0.078, 0.078],
+		[0.0, 0.072, 0.072, 0.068],
+		[L * 0.25, 0.063, 0.063, 0.06],
+		[L * 0.42, 0.057, 0.056, 0.056],
+		[L * 0.54, 0.055, 0.057, 0.054],
+		[L * 0.6, 0.035, 0.035, 0.035],
+	], SEG + 2, true, sculpt)
+	# bellows cargo pocket and its flap, on the outer side a little forward
+	var ob := Basis(Vector3(0, 1, 0), PI / 2 * sd + sd * -0.2)
+	var px := Vector3(sd * 0.074, L * 0.02, 0.014)
+	block(mb, M.pants, Vector3(0.13, 0.16, 0.026), px, ob, 0.008, 10)
+	block(mb, M.pants, Vector3(0.136, 0.04, 0.03), px + Vector3(sd * 0.003, -0.07, 0), ob, 0.008, 10)
+	if strap:
+		loft(mb, M.strap, [[-L * 0.12, 0.083, 0.081, 0.081], [-L * 0.06, 0.082, 0.08, 0.08]], SEG + 2, false)
+	return mb.commit()
+
+## Lower leg, knee to the sole: hard knee pad strapped over the knee, the calf full behind, the trouser leg bloused
+## over the top of the boot.
+static func shin(M: Dictionary, sd: float) -> ArrayMesh:
+	var mb := Mb.new()
+	var L: float = LEG.shin
+	var sculpt := func(y: float, a: float) -> float:
+		var t := y / L + 0.5
+		var k := 1.0 + _bump(a, -PI / 2 + sd * 0.25, 0.9, 0.14) * exp(-pow((t - 0.3) / 0.16, 2))   # calf
+		return k * folds(y, a, 0.045, [-L * 0.06, -L * 0.01])
+	loft(mb, M.pants, [
+		[-L * 0.56, 0.035, 0.035, 0.035],
+		[-L * 0.5, 0.055, 0.056, 0.056],
+		[-L * 0.38, 0.054, 0.052, 0.056],
+		[-L * 0.2, 0.052, 0.048, 0.058],
+		[-L * 0.12, 0.048, 0.045, 0.052],
+		[-L * 0.06, 0.053, 0.053, 0.058],   # bloused over the top of the boot
+		[-L * 0.01, 0.054, 0.055, 0.058],
+		[L * 0.03, 0.046, 0.048, 0.05],
+		[L * 0.5, 0.036, 0.04, 0.04],
+	], SEG + 2, true, sculpt)
+	# knee pad: shaped cap, thicker rim, two straps round the back
+	var kp := Vector3(0, -L * 0.47, 0.036)
+	ellipsoid(mb, M.hard, kp, Vector3(0.058, 0.078, 0.034), Basis(Vector3(1, 0, 0), 0.12), 14, 7, 0.0)
+	block(mb, M.hard, Vector3(0.07, 0.016, 0.012), kp + Vector3(0, -0.06, 0.012), Basis(Vector3(1, 0, 0), 0.4), 0.005, 8)
+	loft(mb, M.strap, [[-L * 0.42, 0.058, 0.055, 0.058], [-L * 0.38, 0.058, 0.055, 0.058]], SEG, false)
+	loft(mb, M.strap, [[-L * 0.6, 0.057, 0.058, 0.055], [-L * 0.57, 0.057, 0.058, 0.055]], SEG, false)
+	return mb.commit()
+
+## Boot (origin on the ground under the ankle, +Z the toe): lugged sole with a raised heel, leather foot shaped to the
+## toes, the shaft round the ankle with laces up the front and a padded collar.
+static func boot(M: Dictionary, sd: float) -> ArrayMesh:
+	var mb := Mb.new()
+	# sole: one rounded slab, the heel block a step under it, the toe lifting
+	var keep := mb.xf
+	mb.xf = Transform3D(Basis(Vector3(1, 0, 0), -PI / 2), Vector3.ZERO)
+	# along the foot: world z = -y here; rings [y, half width, top, bottom, x offset, z(world -y... up) offset]
+	loft(mb, M.sole, [
+		[0.088, 0.026, 0.006, 0.01, 0, 0.014, 2.2],
+		[0.078, 0.04, 0.011, 0.012, 0, 0.013, 2.6],
+		[0.055, 0.047, 0.012, 0.013, 0, 0.012, 3.6],
+		[-0.02, 0.05, 0.012, 0.014, sd * 0.002, 0.012, 5.0],
+		[-0.1, 0.053, 0.012, 0.014, sd * 0.006, 0.014, 5.0],
+		[-0.17, 0.05, 0.012, 0.012, sd * 0.008, 0.02, 4.0],
+		[-0.205, 0.038, 0.009, 0.01, sd * 0.007, 0.028, 3.0],
+		[-0.215, 0.02, 0.005, 0.005, sd * 0.006, 0.03, 2.5],
+	], 16)
+	# the leather foot over it, high at the instep and round at the toe
+	loft(mb, M.leather, [
+		[0.084, 0.022, 0.028, 0.01, 0, 0.05, 2.0],
+		[0.074, 0.038, 0.05, 0.01, 0, 0.05, 2.2],
+		[0.05, 0.045, 0.064, 0.01, 0, 0.048, 2.4],
+		[0.0, 0.047, 0.07, 0.01, sd * 0.001, 0.045, 2.6],
+		[-0.06, 0.049, 0.052, 0.01, sd * 0.004, 0.04, 2.6],
+		[-0.13, 0.048, 0.036, 0.01, sd * 0.007, 0.036, 2.6],
+		[-0.18, 0.042, 0.028, 0.01, sd * 0.008, 0.035, 2.4],
+		[-0.2, 0.025, 0.016, 0.006, sd * 0.008, 0.036, 2.2],
+	], 16)
+	mb.xf = keep
+	# shaft round the ankle and lower calf
+	loft(mb, M.leather, [
+		[0.06, 0.05, 0.06, 0.056, 0, -0.008],
+		[0.12, 0.047, 0.05, 0.052, 0, -0.016],
+		[0.19, 0.046, 0.047, 0.05, 0, -0.02],
+		[0.235, 0.049, 0.049, 0.052, 0, -0.022],
+	], 16, false)
+	loft(mb, M.strap, [[0.235, 0.051, 0.051, 0.054, 0, -0.022], [0.255, 0.05, 0.05, 0.053, 0, -0.022], [0.262, 0.042, 0.042, 0.045, 0, -0.022]], 16, false)
+	# laces: a tongue up the front and crossed laces over it
+	block(mb, M.strap, Vector3(0.036, 0.17, 0.01), Vector3(0, 0.15, 0.03), Basis(Vector3(1, 0, 0), -0.38), 0.004, 8)
+	for k in 6:
+		var y := 0.09 + k * 0.026
+		var z := 0.062 - k * 0.0095
+		block(mb, M.hard, Vector3(0.048, 0.006, 0.006), Vector3(0, y, z), Basis(Vector3(0, 0, 1), 0.3 * (1 if k % 2 else -1)).rotated(Vector3(1, 0, 0), -0.38), 0.002, 6)
 	return mb.commit()
