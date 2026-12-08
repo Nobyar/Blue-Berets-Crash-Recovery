@@ -65,6 +65,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
+	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -580,16 +581,17 @@ func _menu_test(a: Array) -> void:
 	print("MENU %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
 
-## DEW-7 look: --dew <outdir> [map]. The craft arrives, the player holds the emitter on it; stills from the player's
+## DEW-7 look: --dew <outdir> [map] [hour] [species]. The craft arrives, the player holds the emitter on it; stills from the player's
 ## view as it snaps on and a moment later, and from the side. Prints DEW PASS if it locked and drained the craft.
 func _dew_test(a: Array) -> void:
 	var out: String = a[1] if a.size() > 1 else "/tmp/dew"
 	map_sel = a[2] if a.size() > 2 else "desert"
+	if a.size() > 4: sp_sel = a[4]
 	DirAccess.make_dir_recursive_absolute(out)
 	await _start_game()
 	playing = false
 	G.god = true
-	world.tod = 19.2; world.update_time(0.0)
+	world.tod = float(a[3]) if a.size() > 3 else 19.2; world.update_time(0.0)
 	var P = G.player; var c = G.craft
 	P.spawn_at(G.mission.fob.dish_spot + G.mission.fob.fwd * 8.0, 0.0)
 	await _step(30)
@@ -598,13 +600,22 @@ func _dew_test(a: Array) -> void:
 	P.select(4)
 	await _step(12)
 	var dis0: float = c.dis
+	c._skin_tm = null
+	var us := Time.get_ticks_usec()
+	var probe: Dictionary = c.skin_ray(c.pos + Vector3(0, -c.R * 3.0, 0), Vector3.UP)
+	print("dew: skin built + first ray %.1f ms, from below hits %s" % [(Time.get_ticks_usec() - us) / 1000.0, "the hull %.1f m under the centre" % (c.pos.y - probe.p.y) if not probe.is_empty() else "nothing"])
 	for k in 40:
+		# the stills wait a few rendered frames, and the craft's own _process would carry it (and its spinning hull)
+		# away from a strike drawn on the last tick: hold it still while they are taken
+		c.set_process(k not in [2, 25, 30])
 		P._lmb = true
 		P.yaw = Core.yaw_to(c.pos.x - P.pos.x, c.pos.z - P.pos.z)
 		P.pitch = atan2(c.pos.y - P.pos.y - 1.6, Vector2(c.pos.x - P.pos.x, c.pos.z - P.pos.z).length())
 		await _step(1)
 		if k == 2: await _save(out + "/dew_snap.png")
-		if k == 25: await _save(out + "/dew_hold.png")
+		if k == 25:
+			print("dew hold: beam_on %s core %s lock %s swap %.2f" % [P.beam_on, P.beam.core.visible, P.on_target, P.swap_t])
+			await _save(out + "/dew_hold.png")
 		if k == 30:
 			var cc := Camera3D.new(); cc.far = 4000; cc.fov = 50; add_child(cc)
 			var mid: Vector3 = (P.cam.global_position + c.pos) * 0.5
@@ -612,7 +623,20 @@ func _dew_test(a: Array) -> void:
 			cc.look_at_from_position(P.cam.global_position + side * 30.0 + Vector3(0, 6, 0) - (c.pos - P.pos).normalized() * 10.0, mid, Vector3.UP)
 			cc.current = true
 			await _save(out + "/dew_side.png")
+			# and close in on the hull where it bites, from 70 m off to the side
+			var to_c: Vector3 = (c.pos - P.cam.global_position).normalized()
+			var hp: Vector3 = c.pos - to_c * c.R * 0.75
+			cc.look_at_from_position(hp - to_c * 40.0 + side * 55.0 + Vector3(0, 8, 0), hp, Vector3.UP)
+			await _save(out + "/dew_hit.png")
+			# and face-on to the burn on the skin, 30 m out along the hull's normal
+			var sp: Node3D = P.beam.hit_fx.spot
+			if sp.visible:
+				var nn: Vector3 = sp.global_basis.z.normalized()
+				var up0 := Vector3.UP if absf(nn.y) < 0.9 else Vector3.FORWARD
+				cc.look_at_from_position(sp.global_position + nn * 30.0 + up0.cross(nn).normalized() * 6.0, sp.global_position, up0)
+				await _save(out + "/dew_burn.png")
 			P.cam.current = true; cc.queue_free()
+	c.set_process(true)
 	var locked: bool = P.on_target
 	P._lmb = false
 	await _step(3)
@@ -1037,7 +1061,7 @@ func _soak(a: Array) -> void:
 	get_tree().quit(0 if ok else 1)
 
 ## Line-up of operators for looking at the character models: idle, walking, running, aiming, kneeling, down.
-## --ops <map> <out.png> [cam distance] [yaw offset deg]
+## --ops <map> <out.png> [cam distance] [yaw offset deg] [operator 0-5 to frame] [height to frame, m]
 func _ops(a: Array, aliens := false) -> void:
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
@@ -1063,6 +1087,17 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
+	for c in cs.slice(0, 1 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+		var tri := 0
+		var sf := 0
+		for mi in c.find_children("*", "MeshInstance3D", true, false):
+			var m: Mesh = (mi as MeshInstance3D).mesh
+			if m == null: continue
+			for si in m.get_surface_count():
+				var ar := m.surface_get_arrays(si)
+				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
+				sf += 1
+		print("figure %s: %d triangles, %d surfaces" % [roles[cs.find(c)], tri, sf])
 	for k in 30:
 		await get_tree().process_frame
 		cs[5].animate(1.0 / 30.0)
@@ -1070,6 +1105,9 @@ func _ops(a: Array, aliens := false) -> void:
 	var dist := float(a[3]) if a.size() > 3 else 9.0
 	var yo := deg_to_rad(float(a[4])) if a.size() > 4 else 0.0
 	var ctr := F + Vector3(0, Core.height_at(F.x, F.z) - F.y + 1.0, 0)
+	if a.size() > 5:
+		var fc: Char = cs[int(a[5])]
+		ctr = fc.global_position + Vector3(0, float(a[6]) if a.size() > 6 else 1.15, 0)
 	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
 	cam.look_at(ctr, Vector3.UP)
 	cam.current = true
@@ -1597,7 +1635,8 @@ func _crash_test(a: Array) -> void:
 	print("crash: impact at %.0f m, t=%.1f" % [d, G.t])
 	var max_rot := 0.0; var max_shake := 0.0; var max_ear := 0.0; var max_white := 0.0; var slow_steps := 0
 	var wave_t := -1.0; var push := 0.0
-	var shots := {3: "1_impact", 15: "2b_front", 20: "2_fireball"}
+	var trail: bool = a.size() > 4 and a[4] == "trail"   # only the brush fire / plume shots afterwards
+	var shots := {} if trail else {3: "1_impact", 15: "2b_front", 20: "2_fireball"}
 	var i := 0
 	while G.t - t0 < 9.0:
 		var was_ear: float = P.ear
@@ -1610,9 +1649,9 @@ func _crash_test(a: Array) -> void:
 		max_shake = maxf(max_shake, P.shake); max_ear = maxf(max_ear, P.ear); max_white = maxf(max_white, P.whiteout)
 		if wave_t < 0 and P.ear > was_ear + 0.05:
 			wave_t = G.t - t0; push = Vector2(P.vel.x, P.vel.z).length() - v0
-			await _save(out + "/3_wave.png")
+			if not trail: await _save(out + "/3_wave.png")
 		if shots.has(i): await _save(out + "/" + shots[i] + ".png")
-		if i in [4, 12, 30, 75]:
+		if i in [4, 12, 30, 75] and not trail:
 			# a close look from 120 m to the side, low down
 			var side := Vector3(-c.in_dir.z, 0, c.in_dir.x) if c.in_dir.length() > 0.1 else Vector3.RIGHT
 			var cp: Vector3 = c.pos + side * 120.0 - c.in_dir * 30.0
@@ -1622,11 +1661,55 @@ func _crash_test(a: Array) -> void:
 			cc.current = true
 			await _save(out + "/c%02d_close.png" % i)
 			P.cam.current = true; cc.queue_free()
-		if wave_t > 0 and G.t - t0 > wave_t + 2.0 and not FileAccess.file_exists(out + "/4_after.png"): await _save(out + "/4_after.png")
+		if wave_t > 0 and not trail and G.t - t0 > wave_t + 2.0 and not FileAccess.file_exists(out + "/4_after.png"): await _save(out + "/4_after.png")
 		if i <= 80 or i % 15 == 0: await get_tree().process_frame   # a drawn frame per step at first: with --fixed-fps 30 particles keep game time
 	print("crash: view kick max %.1f deg, shake max %.2f, white flash %.2f, slow-motion %d frames, pressure wave at +%.2f s (sound %.2f s), ears %.2f, shoved %.1f m/s" % [rad_to_deg(max_rot), max_shake, max_white, slow_steps, wave_t, d / 343.0, max_ear, push])
+	if trail: await _trail_shots(c, P, out)
 	print("CRASH DONE")
 	get_tree().quit()
+
+## --crash ... trail: after the impact, wait for the wreck to settle and the brush fires along its furrow to catch, then
+## shoot the trail low from the side, from the air, the plumes from where the player stood, and the trail at night.
+func _trail_shots(c, P, out: String) -> void:
+	var k := 0
+	while c.state != "wrecked" and k < 900:
+		_tick1(1.0 / 30.0); k += 1
+		if k % 3 == 0: await get_tree().process_frame
+	var bf: BrushFires = c.fires
+	if not bf:
+		print("trail: NO BRUSH FIRES"); return
+	for i in 300:   # 10 s of drawn frames: every patch has caught and the plumes have climbed
+		_tick1(1.0 / 30.0); await get_tree().process_frame
+	var far: Vector3 = c.pos
+	for p in bf.patches: if Vector2(p[0].x - c.pos.x, p[0].z - c.pos.z).length() > Vector2(far.x - c.pos.x, far.z - c.pos.z).length(): far = p[0]
+	var mid: Vector3 = (far + c.pos) * 0.5
+	var along := Vector3(c.pos.x - far.x, 0, c.pos.z - far.z).normalized()
+	var side := Vector3(-along.z, 0, along.x)
+	var nparts := 0
+	for ch in bf.get_children(): if ch is CPUParticles3D: nparts += ch.amount
+	print("trail: %d patches, %d burning at +10 s, %d plumes, %d lights, %d particles in %d emitters" % [bf.patches.size(), bf.burning(), bf.plumes.size(), bf.lights.size(), nparts, bf.get_child_count() - bf.lights.size()])
+	var cc := Camera3D.new(); cc.far = 4000; cc.fov = 60; add_child(cc)
+	var shoot := func(from: Vector3, to: Vector3, name: String) -> void:
+		cc.look_at_from_position(from, to, Vector3.UP); cc.current = true
+		await _save(out + "/" + name + ".png")
+	var lo: Vector3 = far - along * 25.0 + side * 22.0
+	lo.y = Core.height_at(lo.x, lo.z) + 3.0
+	await shoot.call(lo, c.pos + Vector3(0, 6, 0), "5_trail_low")
+	var hi: Vector3 = far - along * 140.0 + side * 60.0
+	hi.y = Core.height_at(mid.x, mid.z) + 110.0
+	await shoot.call(hi, mid, "6_trail_air")
+	var wide: Vector3 = mid + side * 420.0
+	wide.y = maxf(Core.height_at(wide.x, wide.z), Core.height_at(mid.x, mid.z)) + 60.0   # over the treetops
+	await shoot.call(wide, mid + Vector3(0, 60, 0), "7_plumes_wide")
+	for i in 600:   # 20 s more: the plumes at full height
+		_tick1(1.0 / 30.0); await get_tree().process_frame
+	await shoot.call(wide, mid + Vector3(0, 60, 0), "7b_plumes_wide_30s")
+	world.tod = 21.5; world.update_time(0.0)
+	bf._retint()
+	for i in 30: await get_tree().process_frame
+	await shoot.call(lo, c.pos + Vector3(0, 6, 0), "8_trail_night")
+	print("trail: %d burning at +30 s" % bf.burning())
+	P.cam.current = true; cc.queue_free()
 
 ## --lag <map> [species]: walks and turns the player on real frames out in the open and reports frame-time hitches
 ## per 360-degree lap (a hitch = a frame over twice the median), then checks the dynamic resolution steps and the
@@ -1703,6 +1786,37 @@ func _muzzle_test(a: Array) -> void:
 		playing = true
 		await _step(10)
 	print("MUZZLE DONE")
+	get_tree().quit()
+
+## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
+## STEP ticks, saved as knife_<attack>_<frame>.png for a contact sheet. ./run.sh -- --knife <out> [step] [tod]
+func _knife_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/knife"
+	var step := int(a[2]) if a.size() > 2 else 3
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[3]) if a.size() > 3 else 10.0
+	world.update_time(0.0)
+	hud.visible = false
+	P.select(3)
+	await _step(45)
+	playing = false
+	P.pitch = 0.08
+	for k in 3:
+		P._lmb_pressed = true
+		var n := 0
+		for f in 36:
+			if f % step == 0:
+				await _save(out + "/knife_%d_%02d.png" % [k, n]); n += 1
+			P.tick(1.0 / 60.0)
+		while P.fire_cd > 0: P.tick(1.0 / 60.0)
+	print("KNIFE DONE")
 	get_tree().quit()
 
 ## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a
