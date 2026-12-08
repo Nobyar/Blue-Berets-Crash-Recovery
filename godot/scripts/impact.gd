@@ -20,7 +20,13 @@ static func dust_col() -> Color:
 
 var t := 0.0
 var flash: OmniLight3D
+var glow: OmniLight3D      # the fireballs lighting their own smoke and the ground, dying over ~3 s
+var fires: OmniLight3D     # the burning wreckage scattered around the site, flickering for FIRE_T
 var column: CPUParticles3D
+var debris: Array = []     # [node, velocity, spin axis, trail, fire] per burning chunk in flight
+var _fire_emitters: Array[CPUParticles3D] = []
+var _later: Array = []      # [at t, emitter] fireballs that light a moment after the first
+const FIRE_T := 28.0
 
 ## p: impact point; hv: horizontal direction of travel; R: craft radius; pw: impact strength (0.2 to 1.5).
 static func spawn(parent: Node3D, p: Vector3, hv: Vector3, R: float, pw: float, species: String) -> CrashImpact:
@@ -64,6 +70,77 @@ func _build(hv: Vector3, R: float, pw: float, species: String) -> void:
 	column.scale_amount_curve = _grow(1.0, 3.0)
 	column.color_ramp = _ramp([Color(0.16, 0.13, 0.11, 0.0), Color(0.14, 0.13, 0.12, 0.7), Color(0.34, 0.33, 0.32, 0.0)], 0.12)
 	_soil(hv, R, pw)
+	glow = OmniLight3D.new(); glow.light_color = Color(1.0, 0.55, 0.22); glow.omni_range = 160.0; glow.light_energy = 14.0
+	glow.position = Vector3(0, 10, 0); add_child(glow)
+	_debris(hv, R, pw, fc)
+	_site_fires(hv, R, fc)
+
+## Burning chunks of hull thrown out of the fireball, each trailing smoke and flame, arcing down-range and landing in
+## puffs of dust up to ~150 m away.
+func _debris(hv: Vector3, R: float, pw: float, fc: Color) -> void:
+	var hot := StandardMaterial3D.new()
+	hot.albedo_color = Color(0.08, 0.07, 0.07); hot.emission_enabled = true
+	hot.emission = Color(minf(fc.r, 1.0), minf(fc.g, 1.0) * 0.6, minf(fc.b, 1.0) * 0.3).lerp(Color(1.0, 0.5, 0.15), 0.6); hot.emission_energy_multiplier = 3.0
+	var d := dust_col()
+	for i in int(8 + 6 * pw):
+		var b := MeshInstance3D.new(); var m := BoxMesh.new()
+		m.size = Vector3(randf_range(0.5, 1.6), randf_range(0.2, 0.6), randf_range(0.5, 1.4)); b.mesh = m
+		b.material_override = hot; add_child(b)
+		b.position = Vector3(randf_range(-1, 1) * R * 0.4, 2.0, randf_range(-1, 1) * R * 0.4)
+		var a := randf() * TAU
+		var out := (hv * 0.8 + Vector3(cos(a), 0, sin(a))).normalized()
+		var v := out * randf_range(14, 34) * (0.7 + pw * 0.4) + Vector3.UP * randf_range(16, 34)
+		var tr := _parts(36, 2.6, false, Vector3.ZERO, 0.0)
+		tr.one_shot = false; tr.explosiveness = 0.0; tr.emitting = true
+		tr.spread = 20; tr.initial_velocity_min = 0.5; tr.initial_velocity_max = 2.0; tr.gravity = Vector3(0, 1.2, 0)
+		tr.scale_amount_min = 1.0; tr.scale_amount_max = 1.8; tr.scale_amount_curve = _grow(1.0, 3.5)
+		tr.color_ramp = _ramp([Color(0.18, 0.15, 0.13, 0.0), Color(0.16, 0.14, 0.12, 0.55), Color(0.4, 0.38, 0.36, 0.0)], 0.1)
+		var fi := _parts(16, 0.35, true, Vector3.ZERO, 0.0)
+		fi.one_shot = false; fi.explosiveness = 0.0; fi.emitting = true
+		fi.spread = 30; fi.initial_velocity_min = 0.2; fi.initial_velocity_max = 1.0; fi.gravity = Vector3.ZERO
+		fi.scale_amount_min = 0.8; fi.scale_amount_max = 1.5
+		fi.color_ramp = _ramp([Color(1.6, 0.9, 0.35, 1.0), Color(1.0, 0.4, 0.1, 0.7), Color(0.2, 0.08, 0.02, 0.0)], 0.3)
+		debris.append([b, v, Vector3(randf(), randf(), randf()).normalized(), tr, fi, d])
+
+func _debris_tick(dt: float) -> void:
+	for k in range(debris.size() - 1, -1, -1):
+		var e: Array = debris[k]
+		var b: MeshInstance3D = e[0]
+		e[1] += Vector3(0, -9.8, 0) * dt
+		b.position += e[1] * dt
+		b.rotate(e[2], dt * 6.0)
+		(e[3] as CPUParticles3D).position = b.position
+		(e[4] as CPUParticles3D).position = b.position
+		var gp := b.global_position
+		var gy := Core.height_at(gp.x, gp.z)
+		if gp.y <= gy + 0.3 and e[1].y < 0:
+			b.global_position.y = gy + 0.2
+			(e[3] as CPUParticles3D).emitting = false
+			(e[4] as CPUParticles3D).emitting = false
+			dust_burst(self, b.position, 6, 1.5, 6.0, 3.0, 4.0)
+			debris.remove_at(k)
+
+## Wreckage burning around the crater for FIRE_T seconds: a few low fires and one flickering light for them all.
+func _site_fires(hv: Vector3, R: float, fc: Color) -> void:
+	for i in 5:
+		var a := randf() * TAU
+		var at := Vector3(cos(a), 0, sin(a)) * randf_range(R * 0.6, R * 1.5) + hv * randf_range(0.0, R)
+		at.y = Core.height_at(global_position.x + at.x, global_position.z + at.z) - global_position.y + 0.3
+		var f := _parts(36, 1.1, true, at, 0.0)
+		f.one_shot = false; f.explosiveness = 0.0; f.emitting = true
+		f.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; f.emission_sphere_radius = 1.2
+		f.direction = Vector3.UP; f.spread = 15; f.initial_velocity_min = 2.0; f.initial_velocity_max = 4.5; f.gravity = Vector3(0, 2.0, 0)
+		f.scale_amount_min = 1.2; f.scale_amount_max = 2.4; f.scale_amount_curve = _grow(1.0, 0.3)
+		f.color_ramp = _ramp([Color(1.7, 0.95, 0.4, 1.0), Color(1.1, 0.42, 0.1, 0.75), Color(0.15, 0.06, 0.02, 0.0)], 0.35)
+		_fire_emitters.append(f)
+		var sm := _parts(14, 6.0, false, at + Vector3(0, 2, 0), 0.0)
+		sm.one_shot = false; sm.explosiveness = 0.0; sm.emitting = true
+		sm.direction = Vector3.UP; sm.spread = 12; sm.initial_velocity_min = 1.5; sm.initial_velocity_max = 3.0; sm.gravity = Vector3(0, 0.6, 0)
+		sm.scale_amount_min = 2.0; sm.scale_amount_max = 3.5; sm.scale_amount_curve = _grow(1.0, 3.0)
+		sm.color_ramp = _ramp([Color(0.12, 0.1, 0.09, 0.0), Color(0.13, 0.12, 0.11, 0.5), Color(0.3, 0.29, 0.28, 0.0)], 0.12)
+		_fire_emitters.append(sm)
+	fires = OmniLight3D.new(); fires.light_color = Color(1.0, 0.5, 0.18); fires.omni_range = 45.0; fires.light_energy = 0.0
+	fires.position = hv * R * 0.5 + Vector3(0, 3, 0); add_child(fires)
 
 ## The ground opens (impactFx): 160 clods of soil thrown straight up and down-range, heavy, landing over the next
 ## 1.5-3 s; 40 stones; a ring of 48 dust puffs rolling outward at 60 m/s x strength and spreading to 30+ m; and a
@@ -127,7 +204,7 @@ func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	fl.scale_amount_curve = _grow(1.0, 3.2)
 	fl.color_ramp = _ramp([Color(col.r * 1.7 + 0.3, col.g * 1.5 + 0.15, col.b * 1.3 + 0.05, 1.0), Color(col.r * 1.1, col.g * 0.7, col.b * 0.45, 0.8), Color(0.2, 0.08, 0.03, 0.0)], 0.3)
 	fl.preprocess = 0.0
-	if delay > 0: fl.emitting = false; get_tree().create_timer(delay).timeout.connect(func(): if is_instance_valid(fl): fl.emitting = true)
+	if delay > 0: fl.emitting = false; _later.append([delay, fl])   # lit from _process (a timer's lambda outlived a freed impact)
 	# its smoke: 30 dark puffs rolling up out of it and spreading to 3x
 	var sm := _parts(30, 8.0, false, at + Vector3(0, size * 0.3, 0), 0.0)
 	sm.spread = 60; sm.direction = Vector3.UP; sm.initial_velocity_min = size * 0.3; sm.initial_velocity_max = size * 0.9
@@ -174,4 +251,16 @@ func _process(dt: float) -> void:
 		flash.light_energy = 40.0 * exp(-t / 0.12)
 		if t > 0.8: flash.queue_free(); flash = null
 	if column and column.emitting and t > 5.0: column.emitting = false
-	if t > LIFE: queue_free()
+	if glow:
+		glow.light_energy = 14.0 * exp(-t / 1.2) * randf_range(0.85, 1.15)
+		if t > 6.0: glow.queue_free(); glow = null
+	if fires:
+		fires.light_energy = (2.2 + sin(t * 13.0) * 0.4 + randf_range(-0.4, 0.4)) * clampf(t / 1.5, 0.0, 1.0) * clampf((FIRE_T - t) / 4.0, 0.0, 1.0)
+	if t > FIRE_T - 3.0:
+		for f in _fire_emitters: if is_instance_valid(f): f.emitting = false
+	_debris_tick(dt)
+	for k in range(_later.size() - 1, -1, -1):
+		if t >= _later[k][0]:
+			if is_instance_valid(_later[k][1]): _later[k][1].emitting = true
+			_later.remove_at(k)
+	if t > maxf(LIFE, FIRE_T + 6.0): queue_free()

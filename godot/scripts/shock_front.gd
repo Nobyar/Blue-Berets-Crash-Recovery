@@ -37,7 +37,7 @@ uniform float a = 1.0;
 uniform vec3 col = vec3(1.0);
 void fragment() {
 	float f = 1.0 - clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	ALBEDO = col * pow(f, 3.0) * a;
+	ALBEDO = col * pow(f, 2.0) * smoothstep(1.0, 0.85, f) * a;   // a soft rim, no hard silhouette
 }
 """
 
@@ -115,6 +115,6 @@ func _tick(dt: float) -> void:
 	# the condensation flash: out fast, gone in half a second
 	var dr := 30.0 + 260.0 * (1.0 - exp(-t / 0.18))
 	dome.scale = Vector3(dr, dr * 0.7, dr)
-	dome_m.set_shader_parameter("a", 0.8 * a0 * exp(-t / 0.16))
+	dome_m.set_shader_parameter("a", 0.6 * a0 * exp(-t / 0.16))
 	dome.visible = t < 0.9
 	if r > MAX_R: queue_free()
