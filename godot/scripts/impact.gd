@@ -222,12 +222,6 @@ func _parts(n: int, life: float, additive: bool, at: Vector3, _unused: float) ->
 	c.one_shot = true; c.explosiveness = 0.95; c.amount = maxi(1, n); c.lifetime = life
 	c.local_coords = false
 	var q := QuadMesh.new()
-	var m := StandardMaterial3D.new()
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	if additive: m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.disable_receive_shadows = true
 	q.material = PFX.puff(additive); c.mesh = q
 	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	c.emitting = true
