@@ -260,5 +260,21 @@ func _near_run(ns: Dictionary, t_end: int) -> void:
 	ns.job = null
 	ns.fc = jb.c   # where the ring now shown is centred
 
+var _gust := 0.0
+var _gust_dir := Vector2(0.8, 0.6)
+## A blast going past (mission._gust): every plant whipped hard along dir, dying away over a few seconds.
+func gust(dir: Vector2, pw: float) -> void:
+	_gust = maxf(_gust, clampf(pw, 0.2, 1.3) * 7.0)
+	_gust_dir = dir.normalized() if dir.length() > 0.01 else _gust_dir
+
 func tick(time_s: float) -> void:
+	var dt := clampf(time_s - _last_t, 0.0, 0.1); _last_t = time_s
+	if _gust > 0.0 or _gust_was:
+		_gust = maxf(0.0, _gust - dt * _gust * 0.9 - dt * 0.2)
+		for m in mats:
+			m.set_shader_parameter("sway", 1.0 + _gust)
+			m.set_shader_parameter("wind_dir", Vector2(0.8, 0.6).lerp(_gust_dir, clampf(_gust, 0.0, 1.0)))
+		_gust_was = _gust > 0.0
 	for m in mats: m.set_shader_parameter("time_s", time_s)
+var _last_t := 0.0
+var _gust_was := false
