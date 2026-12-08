@@ -326,19 +326,26 @@ func _shellshock(c: Node3D) -> void:
 		player.whiteout = maxf(player.whiteout, clampf(0.5 - d / 900.0, 0.0, 0.3))
 		if d < 1400.0: G.slow_t = 1.1
 	var bp := clampf(1.5 - d / 800.0, 0.0, 1.3)
-	if bp <= 0.05: return
 	var dir := Vector3(player.pos.x - c.pos.x, 0, player.pos.z - c.pos.z).normalized()
-	blast = {"t": G.t + d / 343.0, "pw": bp, "dir": dir}
+	# the boom travels at the speed of sound whatever the distance; the shove and the ringing only come close in
+	blast = {"t": G.t + d / 343.0, "pw": bp, "dir": dir, "d": d}
 
+## The boom as it reaches the player (crash_boom: a crack, a falling sub thump, a long rolling rumble), the same boom
+## coming back off the hills a second or two later (crash_echo), and, close enough, the pressure wave itself.
+const BOOM_FAR := 2600.0   # metres at which the boom has faded to its floor
 func _blast_tick() -> void:
 	if blast.is_empty() or G.t < blast.t: return
 	var b := blast
 	blast = {}
-	if player.dead: return
+	var d: float = b.get("d", 0.0)
+	var g := clampf(1.15 - d / BOOM_FAR, 0.25, 1.0)
+	if G.amb:
+		G.amb.play("crash_boom", g)
+		G.amb.play("crash_echo", g * 0.55, Vector3.INF, 1.0, 1.1 + d / 1800.0)
+	if player.dead or b.pw <= 0.05: return
 	player.shake = minf(2.5, player.shake + 1.6 * b.pw)
 	player.concussion(clampf(b.pw * 0.8, 0.0, 1.0))
 	if player.veh == null: player.vel += b.dir * 3.5 * b.pw
-	G.sfx("exp2", Vector3.INF, -3.0 + 4.0 * b.pw, 0.42, 0)
 	_gust(b.dir, b.pw)
 
 ## The pressure wave going past the player: a roaring rush of air, grit and dust streaming by along the blast, and every
