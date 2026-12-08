@@ -1,0 +1,295 @@
+class_name OpBody
+extends RefCounted
+## Sculpted operator body parts, built in code at real human proportions, that take the place of the browser game's
+## baked tube limbs (models/op_<role>.glb). Each part keeps the frame OpRig places it in:
+##   limbs: centred on the bone, -Y toward the body, +Y out along the bone, +Z the front (biceps, knee), +X the right.
+##   hands: origin at the wrist, +Y out along the forearm, the palm facing +Z.
+## Materials are the baked operator's own (uniform, gloves, pads), so every role keeps its look and colours.
+## Everything is cached per role, so a squad costs one build per role.
+
+## Bone lengths in metres for a 1.8 m operator (anthropometric averages, shoulder joint to wrist and hip to sole).
+const ARM := {"upper": 0.31, "fore": 0.263}
+## Mesh resolution (around, along): kept low enough for phones; smooth normals hide the facets.
+const SEG := 14
+
+static var _cache := {}
+
+## role -> {part name: ArrayMesh, "len": {limb index: bone length}}
+static func parts(role: String, baked: Dictionary) -> Dictionary:
+	if _cache.has(role): return _cache[role]
+	var M := _mats(baked)
+	var out := {"len": {}}
+	for i in 4:
+		var sd := -1.0 if i < 2 else 1.0   # limb0/1 left arm, limb2/3 right arm (+X is the operator's right)
+		out["limb%d" % i] = upper_arm(M, sd) if i % 2 == 0 else forearm(M, sd, i == 1)
+		out.len[i] = ARM.upper if i % 2 == 0 else ARM.fore
+	out["hand0"] = glove(M, 1.0)
+	out["hand1"] = glove(M, -1.0)
+	_cache[role] = out
+	return out
+
+## The baked operator's materials by job, read from the parts that carry them (see bake_chars.mjs for the build order).
+static func _mats(b: Dictionary) -> Dictionary:
+	var g := func(part: String, si: int, fb: Color) -> Material:
+		var m: ArrayMesh = b.get(part)
+		if m and si < m.get_surface_count() and m.surface_get_material(si): return m.surface_get_material(si)
+		return Mk.mat(fb, 0.9)
+	return {
+		"shirt": g.call("limb0", 0, Color(0.34, 0.36, 0.39)), "nylon": g.call("limb0", 1, Color(0.23, 0.24, 0.26)),
+		"hard": g.call("limb1", 1, Color(0.11, 0.12, 0.13)), "pants": g.call("limb4", 0, Color(0.31, 0.32, 0.35)),
+		"strap": g.call("limb4", 1, Color(0.14, 0.15, 0.16)), "glove": g.call("hand0", 0, Color(0.23, 0.24, 0.25)),
+	}
+
+# ---------------------------------------------------------------- geometry kernel
+## Collects triangles per material; commit() gives one ArrayMesh with a surface per material.
+class Mb:
+	var surf := {}   # Material -> [verts, normals, uvs, indices]
+	var xf := Transform3D.IDENTITY
+
+	func _s(m: Material) -> Array:
+		if not surf.has(m): surf[m] = [PackedVector3Array(), PackedVector3Array(), PackedVector2Array(), PackedInt32Array()]
+		return surf[m]
+
+	## A grid of points rows x cols (cols wrap round when `wrap`), smooth normals pointing away from each row's centre.
+	func grid(m: Material, P: Array, ctr: Array, wrap := true, cap0 := false, cap1 := false) -> void:
+		var S := _s(m)
+		var rows := P.size()
+		var cols: int = (P[0] as PackedVector3Array).size()
+		var base: int = (S[0] as PackedVector3Array).size()
+		var bs := xf.basis
+		for i in rows:
+			var row: PackedVector3Array = P[i]
+			var c: Vector3 = ctr[i]
+			for j in cols + (1 if wrap else 0):
+				var jj := j % cols
+				var jp := (jj + 1) % cols if wrap else mini(jj + 1, cols - 1)
+				var jm := (jj - 1 + cols) % cols if wrap else maxi(jj - 1, 0)
+				var du: Vector3 = row[jp] - row[jm]
+				var dv: Vector3 = (P[mini(i + 1, rows - 1)] as PackedVector3Array)[jj] - (P[maxi(i - 1, 0)] as PackedVector3Array)[jj]
+				var n := du.cross(dv)
+				if n.length_squared() < 1e-14: n = row[jj] - c
+				if n.dot(row[jj] - c) < 0: n = -n
+				S[0].append(xf * row[jj])
+				S[1].append((bs * n).normalized())
+				S[2].append(Vector2(float(j) / cols * 4.0, row[jj].y * 9.0))
+		var w := cols + (1 if wrap else 0)
+		for i in rows - 1:
+			for j in w - 1:
+				var a := base + i * w + j
+				_quad(S, a, a + 1, a + w + 1, a + w)
+		if cap0: _cap(m, P[0], ctr[0], -(ctr[mini(1, rows - 1)] - ctr[0]))
+		if cap1: _cap(m, P[rows - 1], ctr[rows - 1], ctr[rows - 1] - ctr[maxi(rows - 2, 0)])
+
+	func _cap(m: Material, row: PackedVector3Array, c: Vector3, out_dir: Vector3) -> void:
+		var S := _s(m)
+		var n := (xf.basis * out_dir).normalized()
+		var b0: int = (S[0] as PackedVector3Array).size()
+		S[0].append(xf * c); S[1].append(n); S[2].append(Vector2(0.5, 0.5))
+		for p in row:
+			S[0].append(xf * p); S[1].append(n); S[2].append(Vector2(p.x, p.z) * 4.0)
+		for j in row.size():
+			_tri(S, b0, b0 + 1 + j, b0 + 1 + (j + 1) % row.size())
+
+	## Front faces wind clockwise in Godot: order each triangle against its vertex normals.
+	func _tri(S: Array, a: int, b: int, c: int) -> void:
+		var V: PackedVector3Array = S[0]
+		var N: PackedVector3Array = S[1]
+		var fn := (V[b] - V[a]).cross(V[c] - V[a])
+		if fn.dot(N[a] + N[b] + N[c]) > 0: S[3].append_array([a, c, b])
+		else: S[3].append_array([a, b, c])
+
+	func _quad(S: Array, a: int, b: int, c: int, d: int) -> void:
+		_tri(S, a, b, c); _tri(S, a, c, d)
+
+	func commit() -> ArrayMesh:
+		var am := ArrayMesh.new()
+		for m in surf:
+			var S: Array = surf[m]
+			if (S[3] as PackedInt32Array).is_empty(): continue
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = S[0]; arr[Mesh.ARRAY_NORMAL] = S[1]; arr[Mesh.ARRAY_TEX_UV] = S[2]; arr[Mesh.ARRAY_INDEX] = S[3]
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			am.surface_set_material(am.get_surface_count() - 1, m)
+		return am
+
+## Loft along Y through sections [y, rx, rz_front, rz_back, ox, oz, squareness]: each ring a (super)ellipse whose front
+## half (+Z) and back half have their own depth. `mod(y, ang) -> radius factor` sculpts muscle and folds into it.
+## Angle 0 is +X, PI/2 the front (+Z).
+static func loft(mb: Mb, m: Material, secs: Array, n := SEG, caps := true, mod := Callable()) -> void:
+	var P := []
+	var C := []
+	for s in secs:
+		var y: float = s[0]
+		var rx: float = s[1]; var rf: float = s[2]; var rb: float = s[3] if s.size() > 3 else rf
+		var ox: float = s[4] if s.size() > 4 else 0.0
+		var oz: float = s[5] if s.size() > 5 else 0.0
+		var sq: float = s[6] if s.size() > 6 else 2.0
+		var row := PackedVector3Array()
+		for j in n:
+			var a := TAU * j / n
+			var ca := cos(a); var sa := sin(a)
+			var e := 2.0 / sq
+			var cx := signf(ca) * pow(absf(ca), e); var sz := signf(sa) * pow(absf(sa), e)
+			var k := 1.0 if not mod.is_valid() else float(mod.call(y, a))
+			row.append(Vector3(ox + rx * cx * k, y, oz + (rf if sa > 0 else rb) * sz * k))
+		P.append(row)
+		C.append(Vector3(ox, y, oz))
+	mb.grid(m, P, C, true, caps, caps)
+
+## A tube swept along a path of points with a radius (or [rx, rz] pair) at each; `up` keeps its cross-section's
+## orientation steady (the ellipse's z radius lies along it).
+static func tube(mb: Mb, m: Material, path: Array, radii: Array, n := 8, caps := true, up := Vector3(0, 0, 1)) -> void:
+	var P := []
+	var C := []
+	for i in path.size():
+		var p: Vector3 = path[i]
+		var t: Vector3 = (path[mini(i + 1, path.size() - 1)] - path[maxi(i - 1, 0)]).normalized()
+		var sx := up.cross(t)
+		if sx.length_squared() < 1e-6: sx = Vector3(1, 0, 0).cross(t)
+		sx = sx.normalized()
+		var sz := t.cross(sx).normalized()
+		var r = radii[i]
+		var rx: float = r[0] if r is Array else float(r)
+		var rz: float = r[1] if r is Array else float(r)
+		var row := PackedVector3Array()
+		for j in n:
+			var a := TAU * j / n
+			row.append(p + sx * cos(a) * rx + sz * sin(a) * rz)
+		P.append(row)
+		C.append(p)
+	mb.grid(m, P, C, true, caps, caps)
+
+## Ellipsoid (or the part of one above latitude `from`, 0 = whole) at c with radii r, turned by b.
+static func ellipsoid(mb: Mb, m: Material, c: Vector3, r: Vector3, b := Basis.IDENTITY, nu := 12, nv := 7, from := 0.0) -> void:
+	var P := []
+	var C := []
+	for i in nv + 1:
+		var v := lerpf(from * PI, PI, float(i) / nv)   # 0 = top
+		var row := PackedVector3Array()
+		var y := cos(v); var rr := maxf(sin(v), 0.002)
+		for j in nu:
+			var a := TAU * j / nu
+			row.append(c + b * Vector3(cos(a) * rr * r.x, y * r.y, sin(a) * rr * r.z))
+		P.append(row)
+		C.append(c)
+	mb.grid(m, P, C, true, from > 0.0, false)
+
+## Rounded block: size s, centre c, turned by b, corners rounded by r (a loft of squarish rings with bevelled ends).
+static func block(mb: Mb, m: Material, s: Vector3, c: Vector3, b := Basis.IDENTITY, r := 0.006, n := 12) -> void:
+	var h := s.y / 2
+	var hx := s.x / 2; var hz := s.z / 2
+	var sq := 2.0 + 10.0 * clampf(1.0 - r / minf(hx, hz), 0.0, 1.0)
+	var keep := mb.xf
+	mb.xf = keep * Transform3D(b, c)
+	loft(mb, m, [[-h, hx - r, hz - r, hz - r, 0, 0, sq], [-h + r * 0.6, hx, hz, hz, 0, 0, sq], [h - r * 0.6, hx, hz, hz, 0, 0, sq],
+		[h, hx - r, hz - r, hz - r, 0, 0, sq]], n)
+	mb.xf = keep
+
+## Fabric: shallow folds running round a sleeve or trouser leg, stronger near the joints where cloth bunches.
+static func folds(y: float, a: float, amp: float, bunch_at: Array) -> float:
+	var k := 0.35
+	for b in bunch_at: k += exp(-pow((y - float(b)) / 0.05, 2))
+	return 1.0 + amp * k * (sin(a * 3.0 + y * 41.0) * 0.6 + sin(a * 5.0 - y * 67.0 + 1.3) * 0.4)
+
+# ---------------------------------------------------------------- arms
+## Muscle on a round section: a bump of height h centred on angle a0 with width w (radians).
+static func _bump(a: float, a0: float, w: float, h: float) -> float:
+	var d := wrapf(a - a0, -PI, PI)
+	return h * exp(-d * d / (w * w))
+
+## Upper arm in a combat-shirt sleeve, shoulder to elbow: deltoid cap rounding over the shoulder joint, biceps in front,
+## triceps behind, tapering to the elbow. Side sd: -1 left, +1 right (the outer side carries the sleeve pocket).
+static func upper_arm(M: Dictionary, sd: float) -> ArrayMesh:
+	var mb := Mb.new()
+	var L: float = ARM.upper
+	var outer := 0.0 if sd > 0 else PI
+	var sculpt := func(y: float, a: float) -> float:
+		var t := y / L + 0.5   # 0 shoulder .. 1 elbow
+		var k := 1.0
+		k += _bump(a, outer, 0.9, 0.16) * exp(-pow((t - 0.12) / 0.16, 2))    # deltoid, out and over the joint
+		k += _bump(a, PI / 2, 0.75, 0.12) * exp(-pow((t - 0.52) / 0.2, 2))    # biceps
+		k += _bump(a, -PI / 2, 0.9, 0.1) * exp(-pow((t - 0.38) / 0.22, 2))    # triceps
+		return k * folds(y, a, 0.035, [L * 0.42])
+	loft(mb, M.shirt, [
+		[-L * 0.66, 0.018, 0.018, 0.018],
+		[-L * 0.62, 0.036, 0.034, 0.036],
+		[-L * 0.55, 0.049, 0.047, 0.049],
+		[-L * 0.45, 0.053, 0.051, 0.052],
+		[-L * 0.3, 0.051, 0.05, 0.05],
+		[-L * 0.1, 0.048, 0.049, 0.048],
+		[L * 0.1, 0.045, 0.046, 0.045],
+		[L * 0.3, 0.042, 0.041, 0.043],
+		[L * 0.44, 0.04, 0.037, 0.041],
+		[L * 0.53, 0.036, 0.032, 0.037],
+		[L * 0.58, 0.022, 0.02, 0.022],
+	], SEG + 2, true, sculpt)
+	# sleeve pocket with its flap on the outside of the arm, and a seam band round the top of the sleeve
+	var ob := Basis(Vector3(0, 1, 0), PI / 2 * sd)
+	block(mb, M.nylon, Vector3(0.075, 0.085, 0.012), Vector3(sd * 0.056, -L * 0.18, 0.004), ob, 0.004, 8)
+	block(mb, M.nylon, Vector3(0.079, 0.024, 0.016), Vector3(sd * 0.058, -L * 0.18 - 0.036, 0.004), ob, 0.004, 8)
+	return mb.commit()
+
+## Forearm, elbow to wrist: elbow pad cupped over the point of the elbow, the forearm muscles thick below the elbow and
+## thinning to a flat wrist, a cuff at the end of the sleeve; a watch on the left wrist.
+static func forearm(M: Dictionary, sd: float, watch: bool) -> ArrayMesh:
+	var mb := Mb.new()
+	var L: float = ARM.fore
+	var sculpt := func(y: float, a: float) -> float:
+		var t := y / L + 0.5
+		var k := 1.0 + _bump(a, PI * 0.25 * (1.0 if sd > 0 else 3.0), 0.9, 0.1) * exp(-pow((t - 0.22) / 0.2, 2))  # brachioradialis
+		return k * folds(y, a, 0.03, [-L * 0.42, L * 0.4])
+	loft(mb, M.shirt, [
+		[-L * 0.62, 0.02, 0.02, 0.02],
+		[-L * 0.57, 0.038, 0.036, 0.04],
+		[-L * 0.48, 0.045, 0.043, 0.047],
+		[-L * 0.3, 0.046, 0.045, 0.043],
+		[-L * 0.05, 0.042, 0.039, 0.038],
+		[L * 0.2, 0.037, 0.032, 0.032],
+		[L * 0.38, 0.034, 0.027, 0.028],
+		[L * 0.44, 0.038, 0.031, 0.032],
+		[L * 0.52, 0.038, 0.031, 0.032],
+		[L * 0.55, 0.03, 0.024, 0.025],
+	], SEG, true, sculpt)
+	# elbow pad: a hard cup over the back of the elbow on a strap
+	ellipsoid(mb, M.hard, Vector3(0, -L * 0.5, -0.03), Vector3(0.05, 0.062, 0.034), Basis(Vector3(1, 0, 0), -0.15), 12, 6, 0.0)
+	loft(mb, M.strap, [[-L * 0.31, 0.049, 0.047, 0.045], [-L * 0.25, 0.049, 0.047, 0.045]], SEG, false)
+	if watch:
+		loft(mb, M.strap, [[L * 0.3, 0.037, 0.031, 0.031], [L * 0.37, 0.037, 0.031, 0.031]], SEG, false)
+		block(mb, M.hard, Vector3(0.036, 0.034, 0.012), Vector3(-sd * 0.0, L * 0.335, 0.034), Basis.IDENTITY, 0.005, 10)
+	return mb.commit()
+
+## Glove (origin at the wrist, +Y toward the fingers, palm toward +Z), fingers curled as round a grip; side sd puts the
+## thumb on the right edge of the hand (+1 left hand, -1 right hand, as drawHuman has it). Knuckle armour on the back.
+static func glove(M: Dictionary, sd: float) -> ArrayMesh:
+	var mb := Mb.new()
+	# cuff and the back of the hand / palm as one rounded slab, wider at the knuckles
+	loft(mb, M.glove, [
+		[-0.012, 0.031, 0.024, 0.024, 0, 0, 2.2],
+		[0.012, 0.035, 0.02, 0.02, 0, 0, 2.6],
+		[0.045, 0.042, 0.019, 0.017, 0, 0.004, 3.2],
+		[0.08, 0.045, 0.018, 0.015, 0, 0.004, 3.4],
+		[0.098, 0.043, 0.015, 0.013, 0, 0.006, 3.0],
+		[0.106, 0.035, 0.01, 0.01, 0, 0.006, 2.4],
+	], 14)
+	# fingers: three segments each, curling forward and into the palm; index longest after middle
+	var lens := [0.95, 1.0, 0.96, 0.8]
+	for f in 4:
+		var x := (float(f) - 1.5) * 0.0205 * -sd
+		var k: float = lens[f]
+		var p0 := Vector3(x, 0.094, 0.006)
+		var p1 := p0 + Vector3(0, 0.04, 0.012) * k
+		var p2 := p1 + Vector3(0, 0.012, 0.026) * k
+		var p3 := p2 + Vector3(x * 0.04, -0.012, 0.018) * k
+		tube(mb, M.glove, [p0 - Vector3(0, 0.008, 0), p0, p1, p2, p3], [0.0085, 0.0095, 0.009, 0.0082, 0.0072], 7, true, Vector3(1, 0, 0))
+	# thumb: from the heel of the palm, across in front of the fingers
+	var t0 := Vector3(sd * 0.03, 0.03, 0.01)
+	var t1 := t0 + Vector3(sd * 0.022, 0.03, 0.018)
+	var t2 := t1 + Vector3(-sd * 0.004, 0.03, 0.016)
+	var t3 := t2 + Vector3(-sd * 0.012, 0.02, 0.012)
+	tube(mb, M.glove, [t0, t1, t2, t3], [0.013, 0.011, 0.0095, 0.0085], 7, true, Vector3(0, 0, 1))
+	# hard knuckle guard across the back of the hand and the velcro cuff tab
+	block(mb, M.hard, Vector3(0.078, 0.022, 0.012), Vector3(0, 0.092, -0.014), Basis(Vector3(1, 0, 0), 0.15), 0.005, 10)
+	block(mb, M.hard, Vector3(0.05, 0.03, 0.008), Vector3(0, 0.055, -0.019), Basis.IDENTITY, 0.004, 8)
+	loft(mb, M.strap, [[-0.004, 0.034, 0.027, 0.027], [0.014, 0.036, 0.025, 0.025]], 14, false)
+	return mb.commit()
