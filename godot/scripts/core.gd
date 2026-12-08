@@ -69,6 +69,7 @@ var PADS: Array = []
 var TRAIL_RAW: Array = []
 var TRAILS: Array = []
 var CLEARS: Array = []   # [x, z, r] circles kept free of ground plants (the crash furrow)
+var KEEP := PackedFloat32Array()   # per height-field vertex: 1 = open ground, 0 = under a structure (see _keep_structures)
 var AREA := Vector3.ZERO
 
 var H := PackedFloat32Array()
@@ -191,7 +192,56 @@ func load_terrain() -> void:
 	var tex: Texture2D = load("res://data/%s_col.png" % map_id)
 	COLMAP = tex.get_image()
 	if COLMAP.is_compressed(): COLMAP.decompress()
+	var cols: Array = read_json("res://data/world_%s.json" % map_id).get("cols", [])
+	_keep_mask(cols)
 	_undulate()
+	_seat_structures(cols)
+
+## Ground under the structures is left as the browser game built it. Every collider baked with the map (buildings,
+## walls, posts, pumps) protects the height-field vertices whose triangles could reach under its footprint (its radius
+## plus KEEP_IN cells), fading back to open ground over KEEP_FADE metres. The gentle hills, the crash crater and the
+## crash furrow all scale their change by this mask, so none of them can drop the ground out from under a building
+## (Raybon, Dec 8: a desert house left floating over the crash furrow, the wreck half under it).
+const KEEP_IN := 1.45     # cells: a vertex this close can tilt a triangle that lies under the footprint
+const KEEP_FADE := 14.0   # metres from protected to fully open ground
+func _keep_mask(cols: Array) -> void:
+	KEEP = PackedFloat32Array(); KEEP.resize(NV * NV); KEEP.fill(1.0)
+	for c in cols:
+		var r0: float = Vector2(c[2], c[3]).length() + KEEP_IN * CELL
+		var r1: float = r0 + KEEP_FADE
+		var i0 := maxi(0, floori((c[0] - r1 + HALF) / CELL)); var i1 := mini(N, ceili((c[0] + r1 + HALF) / CELL))
+		var j0 := maxi(0, floori((c[1] - r1 + HALF) / CELL)); var j1 := mini(N, ceili((c[1] + r1 + HALF) / CELL))
+		for j in range(j0, j1 + 1):
+			for i in range(i0, i1 + 1):
+				var g := gi(i, j)
+				KEEP[g] = minf(KEEP[g], sstep(r0, r1, Vector2(i * CELL - HALF - c[0], j * CELL - HALF - c[1]).length()))
+
+## A few structures were built on a slope in the browser game and stand clear of the ground on their low side (the
+## gas station shop by up to 2.6 m, a run of bunker-yard walls by about 1 m). Raise the ground under any footprint
+## whose base sits more than SEAT_GAP above it, never lowering anything and never past the base, so it stands on
+## the terrain. Colliders that start above the ground everywhere (a canopy roof, a raised deck) are left alone.
+const SEAT_GAP := 0.15
+func _seat_structures(cols: Array) -> void:
+	for c in cols:
+		var cs := cos(c[4]); var sn := sin(c[4])
+		var hw: float = c[2]; var hd: float = c[3]; var y0: float = c[5]
+		var lo := INF; var hi := -INF
+		for u in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+			for v in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+				var h := height_at(c[0] + u * hw * cs + v * hd * sn, c[1] - u * hw * sn + v * hd * cs)
+				lo = minf(lo, h); hi = maxf(hi, h)
+		if y0 - lo <= SEAT_GAP or hi < y0 - 0.3: continue
+		var ext := CELL * 1.05
+		var r: float = Vector2(hw, hd).length() + ext
+		var i0 := maxi(0, floori((c[0] - r + HALF) / CELL)); var i1 := mini(N, ceili((c[0] + r + HALF) / CELL))
+		var j0 := maxi(0, floori((c[1] - r + HALF) / CELL)); var j1 := mini(N, ceili((c[1] + r + HALF) / CELL))
+		for j in range(j0, j1 + 1):
+			for i in range(i0, i1 + 1):
+				var dx: float = i * CELL - HALF - c[0]; var dz: float = j * CELL - HALF - c[1]
+				var lx := dx * cs - dz * sn; var lz := dx * sn + dz * cs
+				if absf(lx) > hw + ext or absf(lz) > hd + ext: continue
+				var g := gi(i, j)
+				H[g] = maxf(H[g], y0 - 0.05)
 
 ## Gentle ups and downs over the open ground (Raybon, Dec 7: "slight ups and downs so the player gets a sense of a
 ## natural terrain", no extremes). Two soft noise layers on top of the baked height field, a broad swell and a
@@ -230,6 +280,8 @@ func _undulate() -> void:
 			for i in range(i0, i1 + 1):
 				var d := Vector2(i * CELL - HALF - p[0], j * CELL - HALF - p[1]).length()
 				m[gi(i, j)] *= sstep(p[2] * U.pad_in, r1, d)
+	if KEEP.size() == NV * NV:
+		for g in NV * NV: m[g] *= KEEP[g]
 	var F: Vector3 = LM.fob
 	var A := Vector2(SITES.area[0], SITES.area[1])
 	var ux := A.x - F.x; var uz := A.y - F.z; var ul := ux * ux + uz * uz
@@ -299,7 +351,9 @@ func deform(x: float, z: float, rad: float, depth: float, rim: float = 0.3) -> R
 		for i in range(i0, i1 + 1):
 			var k := sqrt((i * CELL - HALF - x) ** 2 + (j * CELL - HALF - z) ** 2) / rad
 			if k > 1.6: continue
-			H[gi(i, j)] += -depth * (1.0 - k * k) if k < 1.0 else depth * rim * sin((k - 1.0) / 0.6 * PI)
+			var g := gi(i, j)
+			var kp: float = KEEP[g] if KEEP.size() == NV * NV else 1.0
+			H[g] += (-depth * (1.0 - k * k) if k < 1.0 else depth * rim * sin((k - 1.0) / 0.6 * PI)) * kp
 	return Rect2i(i0, j0, i1 - i0, j1 - j0)
 
 # ---------------------------------------------------------------- headings (JS convention: yaw 0 looks to -Z)
