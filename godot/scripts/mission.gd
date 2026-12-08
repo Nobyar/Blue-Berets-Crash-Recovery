@@ -348,8 +348,8 @@ func _gust(dir: Vector3, pw: float) -> void:
 	if world.plants and world.plants.has_method("gust"): world.plants.gust(Vector2(dir.x, dir.z), pw)
 	var c := CPUParticles3D.new()
 	world.add_child(c)
-	c.global_position = player.pos - dir * 18.0 + Vector3(0, 1.5, 0)
-	c.one_shot = true; c.explosiveness = 0.7; c.amount = int(40 + 50 * pw); c.lifetime = 1.8
+	c.global_position = player.pos - dir * 26.0 + Vector3(0, 1.5, 0)
+	c.one_shot = true; c.explosiveness = 0.6; c.amount = int(60 + 70 * pw); c.lifetime = 2.4
 	c.local_coords = false
 	var q := QuadMesh.new(); q.material = PFX.puff(false); c.mesh = q
 	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

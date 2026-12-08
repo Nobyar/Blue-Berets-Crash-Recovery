@@ -48,6 +48,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
@@ -1061,6 +1062,31 @@ func _ops(a: Array, aliens := false) -> void:
 	get_tree().quit()
 
 ## One craft in daylight for a look at the model: --craft <species> <out.png> [wreck] [yaw deg]
+## Pressure-wave look: --shockfront <outdir>. A ShockFront set off 400 m from a camera in the open desert; stills as
+## it balloons, runs across the ground, and is about to arrive.
+func _shockfront_shot(a: Array) -> void:
+	var out: String = a[1]
+	DirAccess.make_dir_recursive_absolute(out)
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	world.tod = 15.0; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob + Vector3(150, 0, 380)
+	var p := Vector3(F.x, Core.height_at(F.x, F.z), F.z)
+	var cam := Camera3D.new(); cam.fov = 70; cam.far = 4000; add_child(cam)
+	var cp := p + Vector3(0, 0, 400); cp.y = Core.height_at(cp.x, cp.z) + 12.0   # a little above the dunes
+	cam.look_at_from_position(cp, p + Vector3(0, 15, 0), Vector3.UP); cam.current = true
+	for k in 5: await get_tree().process_frame
+	var s := ShockFront.spawn(world, p, 1.0, Color(0.85, 0.94, 1.0))
+	s.set_process(false)
+	var marks := {0.15: "sf1_flash", 0.5: "sf2_run", 0.95: "sf3_close"}
+	var tt := 0.0
+	for m in marks:
+		s.t = m - 1.0 / 30.0; s._tick(1.0 / 30.0)
+		await _save(out + "/" + marks[m] + ".png")
+	get_tree().quit()
+
 func _craft_shot(a: Array) -> void:
 	world = load("res://scripts/world.gd").new()
 	add_child(world)
