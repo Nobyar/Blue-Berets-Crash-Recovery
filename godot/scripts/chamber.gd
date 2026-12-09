@@ -37,6 +37,7 @@ const PALETTE := {   # interior wall, floor, trim light
 }
 
 var craft: Node3D
+var hatch: Node3D   # the species hatch on the hull (craft_hatch.gd) this room sits behind, if any
 var species := "grey"
 var ready_ := false        # prepare() finished
 var opened := false
@@ -70,11 +71,12 @@ var _shell_m: StandardMaterial3D
 # ---------------------------------------------------------------- set-up
 ## Fit the room into this wreck and build it, hidden. Heavy parts are spread over frames; open() finishes them at once
 ## if the breach comes first.
-func prepare(c: Node3D) -> void:
+func prepare(c: Node3D, hs: Node3D = null) -> void:
 	craft = c
 	species = c.species
 	var dd: Array = DOOR.get(species, [1.5, 2.1])
-	var hs = G.mission.get("hatch") if G.mission else null   # the species hatch (craft_hatch.gd), when there is one
+	if hs == null and G.mission: hs = G.mission.get("hatch")   # the species hatch (craft_hatch.gd), when there is one
+	hatch = hs
 	if hs and is_instance_valid(hs):
 		var op = hs.get_script().get_script_constant_map().get("OPEN", {}).get(species)
 		if op is Vector2: dd = [op.x, maxf(op.y, float(dd[1]))]
@@ -112,8 +114,9 @@ func open() -> void:
 	for k in craft.hull_meshes.size():
 		if _cut[k] != null: (craft.hull_meshes[k] as MeshInstance3D).mesh = _cut[k]
 	G.wreck["chamber"] = self
-	var hs = G.mission.get("hatch") if G.mission else null   # the hatch's dark stand-in opening: the room is the way in now
-	if hs and is_instance_valid(hs) and hs.get("void") and is_instance_valid(hs.void): hs.void.queue_free()
+	# the hatch's dark stand-in opening: the room is the way in now
+	var vm = hatch.get("void_mi") if hatch and is_instance_valid(hatch) else null
+	if vm and is_instance_valid(vm): vm.queue_free()
 
 # ---------------------------------------------------------------- frame helpers
 func to_w(x: float, y: float, z: float) -> Vector3:
@@ -680,7 +683,7 @@ func _build() -> void:
 		_floor_ceil(P)
 		if P.walls: _walls(P)
 	var pal: Array = PALETTE.get(species, PALETTE.grey)
-	_shell_m = two_sided(Mk.metal(Color(0.13, 0.13, 0.14), 0.8, 0.25))
+	_shell_m = _hull_skin_m()
 	var mesh := ArrayMesh.new()
 	var mats := [inside(Mk.metal(pal[1], 0.7, 0.3)), inside(Mk.metal(pal[0], 0.55, 0.4)), inside(Mk.metal(pal[0] * 0.8, 0.6, 0.35)), _shell_m]
 	var sts := [_st_floor, _st_wall, _st_ceil, _st_shell]
@@ -715,6 +718,23 @@ func _build() -> void:
 	var back := _back_z(_room_poly().pts)
 	tech_p = to_w(0, floor_y + 0.95, back - 0.55)
 	tech_yaw = atan2(-transform.basis.z.x, -transform.basis.z.z)
+
+## The outside of the passage and room, where a part of it stands out of a thin or rounded hull: the hull's own
+## plating (the material on the most of its surface), so it reads as part of the wreck instead of a dark box.
+func _hull_skin_m() -> BaseMaterial3D:
+	var best: Material = null; var most := -1
+	for mi in craft.hull_meshes:
+		var m: Mesh = (mi as MeshInstance3D).mesh
+		if m == null: continue
+		for i in m.get_surface_count():
+			var n: int = m.surface_get_array_len(i)
+			var mat: Material = (mi as MeshInstance3D).get_active_material(i)
+			if n > most and mat is BaseMaterial3D: most = n; best = mat
+	if best == null: return two_sided(Mk.metal(Color(0.13, 0.13, 0.14), 0.8, 0.25))
+	var d := (best as BaseMaterial3D).duplicate() as BaseMaterial3D
+	d.cull_mode = BaseMaterial3D.CULL_DISABLED
+	d.uv1_triplanar = true; d.uv1_world_triplanar = false; d.uv1_scale = Vector3.ONE * 0.25
+	return d
 
 ## The species' look (chamber_<species>.gd), or a plain plinth for the tech without one.
 func _dress() -> void:

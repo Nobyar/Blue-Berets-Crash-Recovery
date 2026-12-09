@@ -23,7 +23,8 @@ export default async function (p, errs) {
       if (o.isHemisphereLight) lights.push({ type: 'hemi', col: lin(o.color), ground: lin(o.groundColor), i: o.intensity });
     });
     const live = new Set(M3.tex.map(t => t.image));
-    const cut = [];
+    // the seated and standing operator figures stay out of the export (Raybon: no figures in the menu room)
+    const cut = M3.ops.map(o => o.hd.parent);
     let li = 0;
     S.traverse(o => {
       if (o.isPoints) { cut.push(o); return; }

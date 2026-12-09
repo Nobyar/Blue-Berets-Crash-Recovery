@@ -38,6 +38,8 @@ func build() -> void:
 		_vertex_colours(m)
 	windmill = scn.find_child("windmill", true, false) as Node3D
 	turbine = scn.find_child("turbine", true, false) as Node3D
+	var mg := Mk.merge_static(scn, [windmill, turbine])   # the camp's fixed kit, one mesh per material per block
+	print("fob merge: %d parts -> %d surfaces" % mg)
 	for c in W.cols:
 		G.world.colliders.append({"x": c[0], "z": c[1], "hw": c[2], "hd": c[3], "cs": cos(c[4]), "sn": sin(c[4]), "rad": Vector2(c[2], c[3]).length(), "y0": c[5], "y1": c[6]})
 	if W.dish:
@@ -74,6 +76,11 @@ static func _vertex_colours(m: MeshInstance3D) -> void:
 			var d := bm.duplicate() as BaseMaterial3D
 			d.vertex_color_use_as_albedo = true
 			m.set_surface_override_material(i, d)
+
+## Settings.QUALITY lshadow: the night spotlight's shadow map is redrawn every frame it is on; the lighter presets skip it.
+func set_light_shadows(on: bool) -> void:
+	for e in lights:
+		if e[0] is SpotLight3D: (e[0] as SpotLight3D).shadow_enabled = on
 
 func tick(dt: float, night: bool) -> void:
 	t += dt
