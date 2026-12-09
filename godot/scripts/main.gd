@@ -75,6 +75,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
+	if args.size() > 0 and args[0] == "--exit": await _exit_test(args); return
 	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
@@ -86,6 +87,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
 	if args.size() > 0 and args[0] == "--gunwalk": await _gunwalk_test(args); return
+	if args.size() > 0 and args[0] == "--gunextract": await _gunextract_test(args); return
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
@@ -2420,7 +2422,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: holding %.1f m off the hull (%.0f m from the centre), line to the hatch %s" % [off, dw.length(), los])
 	if v.run == null or v.run.state != "hold": fails.append("never reached the firing point")
 	if absf(off - GunRun.STANDOFF) > 5.0: fails.append("standoff %.1f m" % off)
-	if vmax > GunRun.RUN_V + 0.6: fails.append("too fast %.1f" % vmax)
+	if vmax > GunRun.RUN_V * GunRun.SPEED_K + 0.6: fails.append("too fast %.1f" % vmax)
 	if amax > 3.0: fails.append("jerky accel %.1f" % amax)
 	await _step(30)
 	await _save(out + "/3_hold_view.png")
@@ -2462,7 +2464,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: lap %s in %.0f s, %.1f-%.1f m off the hull, top speed %.1f m/s, accel max %.2f m/s2, turn max %.0f deg/s, turn change max %.0f deg/s2, then %s" % ["done" if v.run.laps == 1 else "NOT DONE", G.t - t1, lo, hi, vmax, amax, rad_to_deg(wmax), rad_to_deg(jmax), v.run.state])
 	if v.run.laps != 1: fails.append("lap not finished")
 	if lo < GunRun.LAP_GAP - 5.0 or hi > GunRun.LAP_GAP + 8.0: fails.append("lap off the hull %.1f-%.1f" % [lo, hi])
-	if vmax > GunRun.LAP_V + 0.4: fails.append("lap too fast")
+	if vmax > GunRun.LAP_V * GunRun.SPEED_K + 0.4: fails.append("lap too fast")
 	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(15)
 	print("gunner: back at a firing point: %s" % [v.run.state == "hold"])
 	# outside view of the truck and its gun
@@ -2624,7 +2626,7 @@ func _guncircle_test(a: Array) -> void:
 		if sp == "insectoid":
 			if rs.is_empty(): fails.append("round %d: no circle" % round_)
 		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > (11.0 if beh == "stalk" else 6.0): fails.append("round %d: circle radius" % round_)
-		if vmax > 5.3: fails.append("round %d: too fast" % round_)
+		if vmax > 5.0 * GunRun.SPEED_K + 0.3: fails.append("round %d: too fast" % round_)
 		if rad_to_deg(turned) < 180: fails.append("round %d: did not go round" % round_)
 		# the gunner can bring the .50 to bear on it from the moving truck
 		var hp0: float = al.hp
@@ -3161,4 +3163,141 @@ func _gunwalk_test(a: Array) -> void:
 			G.wreck = {}
 			for c in G.team: c.in_vehicle = null; c.visible = true
 	print("GUNWALK %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## Back on the .50 after the tech is tagged: a teammate takes the wheel and runs the gunner to the LZ. "late" = a
+## hostile is still up when the player mounts (the usual standoff run), and is killed 15 s in. Reports the time to the
+## LZ, top and mean speed, the hardest speed change, and whether the sortie ends there.
+## run.sh -- --gunextract <map> [late] [out]
+func _gunextract_test(a: Array) -> void:
+	map_sel = a[1]
+	var late: bool = a.size() > 2 and a[2] == "late"
+	var out: String = a[3] if a.size() > 3 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player
+	var v = M.trucks[0]
+	var c = G.craft
+	c.visible = false; c.set_process(false); c.crashed = true
+	var fwd: Vector3 = Core.fwd_of(v.yaw)
+	var W: Vector3 = v.pos + fwd * 300.0; W.y = Core.height_at(W.x, W.z)
+	# the truck where a gun run leaves it: out on the standoff ring
+	v.pos = W - fwd * 70.0; v.pos.y = Core.height_at(v.pos.x, v.pos.z); v._place(0.0)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	var F: Vector3 = Core.LM.fob
+	var dv := Vector2(F.x - W.x, F.z - W.z).normalized()
+	M.lz = Vector3(clampf(W.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(W.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
+	M.lz.y = Core.height_at(M.lz.x, M.lz.z)
+	M._build_lz()
+	G.phase = "extract"
+	for i in G.team.size():
+		var tm: Char = G.team[i]
+		tm.pos = v.pos + Core.right_of(v.yaw) * (4.0 + i); tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	var foe: Char = null
+	if late:
+		foe = Char.new(); world.add_child(foe)
+		foe.setup("grey", W + Vector3(30, 0, 0), {"beh": "plead", "hostile": true, "hidden": false, "inside": false, "hp": 1.0e9})
+		G.aliens.append(foe)
+	P.spawn_at(v.rear_step(), v.yaw)
+	M.gun_on(v)
+	print("gunextract: on the gun %s, truck %.0f m from the LZ, hostile up: %s" % [P.gun == v, Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length(), late])
+	var t0: float = G.t
+	var t_go := -1.0
+	var vmax := 0.0; var vsum := 0.0; var n := 0; var jerk := 0.0; var pv: float = v.speed
+	var shot := false
+	while G.t - t0 < 150.0 and G.phase != "done":
+		if late and foe and not foe.dead and G.t - t0 > 15.0: foe.dead = true; foe.visible = false; print("gunextract: hostile down at %.1f s, state %s" % [G.t - t0, v.run.state if v.run else "-"])
+		if foe: foe.hp = foe.hp if foe.dead else 1.0e9
+		_tick1(1.0 / 30.0)
+		if t_go < 0 and v.run and v.run.state == "extract": t_go = G.t - t0
+		if t_go >= 0:
+			vmax = maxf(vmax, v.speed); vsum += v.speed; n += 1
+			jerk = maxf(jerk, absf(v.speed - pv) * 30.0)
+			if OS.has_environment("BB_DBG") and n % 30 == 0: print("  t %.0f speed %.1f state %s d %.0f" % [G.t - t0, v.speed, v.run.state, Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length()])
+			if absf(v.speed - pv) * 30.0 > 20.0 and OS.has_environment("BB_DBG"): print("  bump at %.1f s: %.1f -> %.1f m/s at %s" % [G.t - t0, pv, v.speed, v.pos])
+			if out != "" and not shot and v.speed > 12.0: shot = true; await _save(out + "/1_extract_run.png")
+		pv = v.speed
+	var d: float = Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length()
+	print("gunextract: extract run started %s; after %.1f s: %.1f m from the LZ, sortie %s; top %.1f m/s, mean %.1f m/s, hardest speed change %.1f m/s2" % ["at %.1f s" % t_go if t_go >= 0 else "never", G.t - t0, d, "ended (debrief)" if G.phase == "done" else "still on", vmax, vsum / maxf(1, n), jerk])
+	var ok: bool = G.phase == "done" and t_go >= 0
+	print("GUNEXTRACT %s" % ["PASS" if ok else "FAIL"])
+	get_tree().quit()
+
+## Occupants leaving the blown hatch: brings the craft down at the crash site, blows the hatch and follows each
+## occupant that comes out for 8 s. Reports where it first appears (metres from the hatch), how far its feet ever sit
+## below or above the ground it stands on (terrain and crash-scar furrow), and whether it ever ends up inside the hull.
+## Run: ./run.sh -- --exit <map> <species> <outdir>
+func _exit_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var out: String = a[3]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(30)
+	c.disable()
+	var k := 0
+	while c.state != "wrecked" and k < 4000:
+		await _step(1); k += 1
+	await _step(30)
+	var hp: Vector3 = c.hatch_p
+	var hs: Vector3 = c.hatch_stand_p if c.hatch_stand_p != Vector3.ZERO else hp + c.hatch_n * 3.0
+	P.spawn_at(hs, Core.yaw_to(hp.x - hs.x, hp.z - hs.z))
+	M.interact()
+	var side := Vector3.UP.cross(c.hatch_n).normalized()
+	var back: Vector3 = hp + c.hatch_n * 16.0 + side * 7.0
+	P.spawn_at(back, Core.yaw_to(hp.x - back.x, hp.z - back.z))
+	P.pitch = -0.12
+	k = 0
+	while not M.hatch_open and k < 600:
+		await _step(1); k += 1
+	var t0: float = G.t
+	var seen := {}
+	var worst_sink := 0.0; var worst_float := 0.0; var inside := 0; var samples := 0
+	var shots := {6: "1_blown", 45: "2_early", 105: "3_mid", 180: "4_out", 239: "5_end"}
+	for f in 240:
+		await _step(1)
+		for al: Char in G.aliens:
+			if al.dead or al.hidden or not al.visible: continue
+			if not seen.has(al):
+				seen[al] = true
+				print("exit: %s visible at t+%.2f s, %.1f m from the hatch, pose %s" % [al.kind, G.t - t0, Vector2(al.pos.x - hp.x, al.pos.z - hp.z).length(), al.pose])
+			var g := Core.height_at(al.position.x, al.position.z)
+			var dy: float = al.position.y - g
+			worst_sink = minf(worst_sink, dy); worst_float = maxf(worst_float, dy)
+			if G.has_method("wreck_push"):
+				var q: Vector3 = G.wreck_push(al.pos, 0.0)
+				if Vector2(q.x - al.pos.x, q.z - al.pos.z).length() > 0.05: inside += 1
+			samples += 1
+		if shots.has(f):
+			await _save(out + "/exit_" + shots[f] + ".png")
+			# close, low look at the doorway: feet against the ground
+			var cc := Camera3D.new(); cc.fov = 50; cc.near = 0.05; add_child(cc)
+			var foot: Vector3 = hp + c.hatch_n * 2.0
+			foot.y = Core.height_at(foot.x, foot.z)
+			cc.position = foot + c.hatch_n * 6.0 + side * 2.5
+			cc.position.y = Core.height_at(cc.position.x, cc.position.z) + 1.2
+			cc.look_at(foot + Vector3(0, 0.8, 0), Vector3.UP)
+			cc.current = true
+			await _save(out + "/exit_" + shots[f] + "_close.png")
+			cc.queue_free(); P.cam.current = true
+	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
+	# a frag crater on the furrow next to the hatch: the strip has to follow the ground down
+	var fp: Vector3 = c.scar_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0] if c.get("scar_mesh") else hp
+	var best := INF
+	if c.get("scar_mesh"):
+		for v: Vector3 in c.scar_arr[Mesh.ARRAY_VERTEX]:
+			var dd := Vector2(v.x - hp.x, v.z - hp.z).length()
+			if dd < best: best = dd; fp = v
+	world.refresh_rect(Core.deform(fp.x, fp.z, 9.0, 0.5, 0.5), fp, 4.0)
+	var gap1: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
+	print("EXIT %s %s: %d out, feet vs ground %.2f .. %.2f m, %d/%d samples inside the hull footprint; drawn furrow off the ground by %.2f m, %.2f m after a frag crater on it" % [map_sel, sp_sel, seen.size(), worst_sink, worst_float, inside, samples, gap0, gap1])
 	get_tree().quit()
