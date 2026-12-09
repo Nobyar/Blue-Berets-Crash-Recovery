@@ -13,6 +13,9 @@ var steer := 0.0
 var driver := false     # player at the wheel
 var ai := false         # team truck
 var crumbs: Array = []
+var crumb_base := 0          # crumbs dropped off the front so far (so a follower's index into the track stays valid)
+const CRUMB := 6.0
+var trail_i := 0             # following: absolute index of the track segment it is on
 var passengers: Array = []
 var body: Node3D
 var wheels: Array = []
@@ -235,14 +238,15 @@ func tick(dt: float) -> void:
 			thr += G.controls.throttle - G.controls.move.y * (1.0 if G.controls.touch else 0.0)
 			st -= G.controls.move.x
 		brake = p.key(KEY_SPACE)
-		if crumbs.is_empty() or crumbs[-1].distance_to(pos) > 8.0:
-			crumbs.append(pos)
-			if crumbs.size() > 400: crumbs.pop_front()
 	elif ai:
 		var r: Vector2 = run.steer(dt) if run else _ai_drive(dt)
 		thr = r.x; st = r.y
 	_drive(dt, thr, st, brake)
 	_place(dt)
+	# the track it drives (whoever is at the wheel), for the team's truck to follow
+	if absf(speed) > 0.3 and (crumbs.is_empty() or crumbs[-1].distance_to(pos) > CRUMB):
+		crumbs.append(pos)
+		if crumbs.size() > 400: crumbs.pop_front(); crumb_base += 1
 	_lamps(dt, st)
 	if kind == "sled" and G.amb and (driver or G.amb.sled.get("v") == self): G.amb.sled_tick(self, driver, thr, dt)
 	if engine.playing:
@@ -313,25 +317,54 @@ func _place(dt: float) -> void:
 	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch_r) * Basis(Vector3.BACK, -roll_r)
 
 ## Team truck: keep 25 m behind the player's breadcrumb trail (or the player on foot).
+## The team's truck: follows the lead truck's own track (its crumbs) with pure pursuit, holding CONVOY_GAP metres
+## behind it along the track while the player rides (driving or on a gun); once the player is on foot, it closes up
+## and stops PARK_GAP along the track short of the parked lead (the mission then dismounts the team).
 func _ai_drive(_dt: float) -> Vector2:
-	var p = G.player
-	var lead: Vector3 = p.veh.pos if p.veh else p.pos
-	var goal := lead
-	var src: Array = p.veh.crumbs if p.veh else []
-	if src.size() > 4:
-		goal = src[maxi(0, src.size() - 4)]
-	var d := Vector2(goal.x - pos.x, goal.z - pos.z)
-	var dist_lead := Vector2(lead.x - pos.x, lead.z - pos.z).length()
-	var want_y := Core.yaw_to(d.x, d.y)
-	var err := Core.ang_diff(want_y, yaw)
-	var stop := 30.0 if p.veh else 22.0
+	var m = G.mission
+	var lead: Node3D = m.last_lead if m else null
+	if lead == null or lead == self: return Vector2(-1.0 if speed > 0.5 else 0.0, 0.0)
+	var riding: bool = m.lead_truck() != null
+	var gap: float = m.CONVOY_GAP if riding else m.PARK_GAP
+	var tr: Array = lead.crumbs.duplicate()
+	tr.append(lead.pos)
+	var p2 := Vector2(pos.x, pos.z)
+	var goal: Vector3 = lead.pos
+	var rem: float = p2.distance_to(Vector2(lead.pos.x, lead.pos.z))
+	var i0: int = clampi(trail_i - lead.crumb_base, 0, maxi(0, tr.size() - 2))
+	if tr.size() >= 2:
+		var best := i0
+		var bd := INF
+		for i in range(i0, mini(i0 + 6, tr.size() - 1)):
+			var q := Geometry2D.get_closest_point_to_segment(p2, Vector2(tr[i].x, tr[i].z), Vector2(tr[i + 1].x, tr[i + 1].z))
+			var d := q.distance_to(p2)
+			if d < bd: bd = d; best = i
+		trail_i = best + lead.crumb_base
+		var q0 := Geometry2D.get_closest_point_to_segment(p2, Vector2(tr[best].x, tr[best].z), Vector2(tr[best + 1].x, tr[best + 1].z))
+		# metres left along the track to the lead, and the aim point LOOK metres on along it
+		var along := 0.0
+		var cur := q0
+		var look := 12.0
+		var aim := Vector2.INF
+		for k in range(best + 1, tr.size()):
+			var nx := Vector2(tr[k].x, tr[k].z)
+			var L := cur.distance_to(nx)
+			if aim == Vector2.INF and along + L >= look: aim = cur + (nx - cur) / maxf(L, 0.01) * (look - along)
+			along += L; cur = nx
+		if aim == Vector2.INF: aim = cur
+		rem = along + bd
+		goal = Vector3(aim.x, 0, aim.y)
+		if bd > 25.0: goal = Vector3(q0.x, 0, q0.y)   # off the track: get back on it first
+	var err := Core.ang_diff(Core.yaw_to(goal.x - pos.x, goal.z - pos.z), yaw)
 	var thr := 0.0
-	if dist_lead > stop:
-		var target_speed := clampf((dist_lead - stop) * 0.6, 3.0, 24.0)
-		thr = 1.0 if speed < target_speed else -0.4
+	# match the lead's speed, plus or minus what it takes to close or open the gap to it
+	var want := clampf(maxf(lead.speed, 0.0) + (rem - gap) * 0.4, 0.0, 24.0)
+	if rem <= gap and lead.speed < 1.0: want = 0.0
+	if absf(err) > 0.8: want = minf(want, 5.0)   # round a bend at a sane speed
+	if want < 0.3:
+		thr = -0.8 if speed > 0.5 else 0.0
 	else:
-		thr = -1.0 if speed > 0.5 else 0.0
-	if absf(err) > 1.4 and speed > 6: thr = -0.5
+		thr = clampf((want - speed) * 0.5, -0.6, 1.0)
 	return Vector2(thr, clampf(err * 2.0, -1, 1))
 
 ## Chase camera with free look (mouse turns the view round the truck).
