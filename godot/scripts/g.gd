@@ -70,7 +70,7 @@ func wreck_push(p: Vector3, rad: float) -> Vector3:
 	# in the opened chamber (its ramp, passage and room) its walls hold a body, not the hull's footprint
 	var ch = wreck.get("chamber")
 	if ch and ch.claims(p): return ch.push(p, rad)
-	var foot := wreck_foot()
+	var foot: Array = wreck_foot() + wreck.get("escorts", [])   # the insectoid's burning escorts round it (escorts.gd)
 	for it in 3:
 		var deep := 0.0; var fi := -1
 		for i in foot.size():

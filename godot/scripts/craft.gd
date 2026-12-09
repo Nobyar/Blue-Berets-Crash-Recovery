@@ -49,9 +49,13 @@ var hull_meshes: Array = []   # the craft model's meshes, for seating the wreck 
 var glow: OmniLight3D
 var hull: Node3D
 var drones: Array = []
+var escorts: EscortWrecks   # the insectoid's escorts once they go down with it (escorts.gd)
 var hatch_p := Vector3.ZERO
 var hatch_stand_p := Vector3.ZERO   # where the player stands to work the hatch (hatch_stand)
 var hatch_n := Vector3.ZERO
+var hatch_sn := Vector3.ZERO   # the skin's own normal at the hatch (hatch_n is its level part): the hatch model sits on it
+var hatch_how := ""   # how the hatch spot was found: fit (whole door on skin), loose (skin at its centre), edge (fallback)
+var wreck_tm: TriangleMesh     # the wreck's skin as found by the hatch search, for bending the hatch model onto it
 var smoke: CPUParticles3D
 var fire: CPUParticles3D
 var trail: CPUParticles3D
@@ -265,6 +269,7 @@ func disable() -> void:
 	ang_vel = Vector3(randf_range(-0.6, 0.6), randf_range(-1, 1), randf_range(-0.6, 0.6))
 	trail = _emitter("smoke" if species == "reptilian" else "glow")
 	trail.emitting = true
+	if not dry: escorts = EscortWrecks.spawn(self)
 	if G.mission: G.mission.on_craft_disabled(self)
 
 ## A spot near p that keeps the hull and its slide off the buildings (BB_NOCLEAR=1 turns it off for --landing) (Raybon, Dec 8: a wreck came down half under a
@@ -415,7 +420,7 @@ func _crash_scar() -> void:
 			var o := (u - 0.5) * 2.0 * hw * (1.0 + 0.08 * sin(j * 0.7 + k))
 			var x: float = pts[j].x + sd.x * o
 			var z: float = pts[j].z + sd.y * o
-			verts.append(Vector3(x, Core.height_at(x, z) + 0.12, z))
+			verts.append(Vector3(x, Core.height_at(x, z) + SCAR_LIFT, z))
 			norms.append(Core.normal_at(x, z))
 			tans.append_array([1.0, 0.0, 0.0, 1.0])
 			var gi := clampi(roundi((x + Core.HALF) / Core.CELL), 0, Core.N)
@@ -440,11 +445,48 @@ func _crash_scar() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "CrashScar"
 	G.world.add_child(mi)
+	scar_mesh = mi; scar_arr = arr
+	scar_box = Rect2(verts[0].x, verts[0].z, 0, 0)
+	for v in verts: scar_box = scar_box.expand(Vector2(v.x, v.z))
 	scar_len = tot
 	if G.world.plants and G.world.plants.has_method("refill_near"): G.world.plants.refill_near()
 	# a real crash (not a wreck placed by a test): brush fires along the furrow and smoke plumes over the site
 	if hit_once and G.mission: fires = BrushFires.spawn(G.world, pts, hws, pos, R)
 	print("crash scar %.0f m, %d banks" % [tot, nb])
+
+## The furrow strip floats this far over the ground, so it never z-fights the terrain under it. Characters stand on
+## Core.height_at, so anything that lowers the ground under the strip must drape it again (drape_scar) or they look
+## sunk into it: the wreck's crater used to be dug after the strip was laid, leaving the strip up to 0.8 m over the
+## ground the occupants walked on at the hatch, and a frag on the furrow did the same.
+const SCAR_LIFT := 0.12
+var scar_mesh: MeshInstance3D
+var scar_arr := []
+var scar_box := Rect2()
+
+## Lays the furrow strip back onto the ground (heights and normals) after the ground under it changed.
+## World.refresh_rect calls it for any rect that overlaps the strip.
+func drape_scar(r: Rect2i = Rect2i()) -> void:
+	if scar_mesh == null or not is_instance_valid(scar_mesh): return
+	if r.size != Vector2i.ZERO:
+		var wr := Rect2(r.position.x * Core.CELL - Core.HALF, r.position.y * Core.CELL - Core.HALF, (r.size.x + 1) * Core.CELL, (r.size.y + 1) * Core.CELL)
+		if not wr.grow(1.0).intersects(scar_box): return
+	var verts: PackedVector3Array = scar_arr[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = scar_arr[Mesh.ARRAY_NORMAL]
+	for i in verts.size():
+		var v := verts[i]
+		verts[i] = Vector3(v.x, Core.height_at(v.x, v.z) + SCAR_LIFT, v.z)
+		norms[i] = Core.normal_at(v.x, v.z)
+	scar_arr[Mesh.ARRAY_VERTEX] = verts; scar_arr[Mesh.ARRAY_NORMAL] = norms
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, scar_arr)
+	scar_mesh.mesh = m
+
+## Worst gap between the drawn furrow and the ground characters stand on (test hook).
+func scar_gap() -> float:
+	if scar_mesh == null: return 0.0
+	var worst := 0.0
+	for v: Vector3 in scar_arr[Mesh.ARRAY_VERTEX]: worst = maxf(worst, absf(v.y - SCAR_LIFT - Core.height_at(v.x, v.z)))
+	return worst
 
 const WRECK_SINK := 0.4        # this share of the underside (by area) ends up below ground
 const WRECK_DIG := 0.3         # ...by this much, metres
@@ -462,9 +504,10 @@ func _settle() -> void:
 	var yaw := randf() * TAU
 	var b := Basis(Vector3.UP, yaw)
 	b = Basis(Quaternion(Vector3.UP, n)) * b
-	_crash_scar()
+	# dig the wreck's crater before the furrow is laid, so the strip drapes the finished ground
 	var rect := Core.deform(pos.x, pos.z, R * 1.3, 0.7, 0.5)
 	G.world.refresh_rect(rect, pos, R * 1.3)
+	_crash_scar()
 	basis = b
 	# seatWreck: rest the hull on the ground, then sink it until WRECK_SINK of its underside (by area, 1 m cells) is
 	# WRECK_DIG below ground, never more than WRECK_SINK_MAX * R. Measured on the hull's own vertices. Before, the
@@ -517,6 +560,7 @@ func _settle() -> void:
 	hatch_n = side
 	_hatch_on_skin(side)
 	hatch_stand_p = hatch_stand()
+	_route.clear()
 	if G.mission: G.mission.on_wreck_settled(self)
 
 ## WRECK_FOOT from src/05a_wreck.js: the hull's ground footprint as circles [x, z, r] in model units, so the player can
@@ -650,12 +694,20 @@ func _hatch_on_skin(side: Vector3) -> void:
 	tm.create_from_faces(faces)
 	# first pass wants an upright patch of side; the second takes the curve of a belly too (a long hull lying on the
 	# ground shows mostly underside at standing height)
-	for flat in [0.75, 0.92]:
-		if _hatch_rays(side, tm, flat): return
-	print("hatch: no reachable skin on the FOB side, footprint edge fallback (", species, ")")
+	# and first of all a patch big enough for the species' hatch (CraftHatch.SIZE): no door on a thin rim or a corner
+	wreck_tm = tm
+	# tiers: 2 = whole door on skin and in the open, 1 = in the open, 0 = any reachable skin (the old rule)
+	for tier in [2, 1, 0]:
+		for flat in [0.75, 0.92]:
+			if _hatch_rays(side, tm, flat, tier):
+				hatch_how = ["loose", "open", "fit"][tier]
+				return
+	print("hatch: no reachable skin, footprint edge fallback (", species, ")")
+	hatch_how = "edge"
 	var e := _foot_edge(side)
 	hatch_p = pos + side * maxf(1.0, e - 0.4)
-	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + 1.2
+	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + maxf(1.2, (CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) as Vector2).y + 0.1)
+	hatch_sn = side
 
 ## How far from the centre the wreck's footprint ends along horizontal unit dir (wreckEdge).
 func _foot_edge(dir: Vector3) -> float:
@@ -682,17 +734,114 @@ func _stand_for(hp: Vector3, hn: Vector3, foot: Array) -> Vector3:
 	p.y = Core.height_at(p.x, p.z)
 	return p
 
+## Where the compass points on the walk to the hatch (mission HATCH fix): the hatch itself when the straight walk to
+## its standing spot is clear of the hull, otherwise the next turn of the shortest walk round the wreck. The walk is
+## planned once over a ring of points ROUTE_CLEAR metres off the hull's edge plus a lane straight out from the
+## hatch (the nordic boomerang's hatch can sit in its crook), so following the compass leads round to the right spot.
+const ROUTE_CLEAR := 3.0
+const ROUTE_RING := 36
+var _route: Array = []   # [[point, metres from there to the hatch's standing spot], ...]; [0] is the standing spot
+
+func hatch_route(from: Vector3) -> Vector3:
+	return _route_step(from)[0]
+
+## [compass point, metres to walk to the hatch by way of it]
+func _route_step(from: Vector3) -> Array:
+	var foot := footprint()
+	var last := Vector2(hatch_stand_p.x - hatch_p.x, hatch_stand_p.z - hatch_p.z).length()
+	if not _seg_hits_foot(from, hatch_stand_p, foot):
+		return [hatch_p, Vector2(from.x - hatch_p.x, from.z - hatch_p.z).length()]
+	if _route.is_empty(): _plan_route(foot)
+	# standing on (within 1.5 m of) a turn point: look on from that point, so the next leg shows before you're exactly on it
+	var eye := from
+	for nd in _route:
+		if Vector2((nd[0] as Vector3).x - from.x, (nd[0] as Vector3).z - from.z).length() < 1.5: eye = nd[0]; break
+	var best := [Vector3.INF, INF]
+	for nd in _route:
+		var q: Vector3 = nd[0]
+		var d := Vector2(q.x - from.x, q.z - from.z).length()
+		if d < 1.5 or nd[1] == INF or (_seg_hits_foot(from, q, foot) and _seg_hits_foot(eye, q, foot)): continue
+		if d + nd[1] < best[1]: best = [q, d + nd[1]]
+	if best[0] == Vector3.INF:   # tucked in against the hull: step straight out first
+		var out := Vector3(from.x - pos.x, 0, from.z - pos.z).normalized()
+		var q := pos + out * (_foot_edge(out) + ROUTE_CLEAR)
+		q.y = Core.height_at(q.x, q.z)
+		return [q, Vector2(q.x - from.x, q.z - from.z).length() + R * 2.0]
+	best[1] += last
+	return best
+
+func _plan_route(foot: Array) -> void:
+	var pts: Array[Vector3] = [hatch_stand_p]
+	for k in [2.0, 4.0, 7.0, 11.0, 16.0, 24.0]: pts.append(hatch_stand_p + hatch_n * k)
+	for i in ROUTE_RING:
+		var a := TAU * i / ROUTE_RING
+		var dir := Vector3(cos(a), 0, sin(a))
+		pts.append(pos + dir * (_foot_edge(dir) + ROUTE_CLEAR))
+	var keep: Array[Vector3] = []
+	for q in pts:
+		var inside := false
+		for f: Vector3 in foot:
+			if Vector2(q.x - f.x, q.z - f.y).length() < f.z + 0.2: inside = true
+		if not inside or keep.is_empty(): keep.append(Vector3(q.x, Core.height_at(q.x, q.z), q.z))
+	# Dijkstra from the standing spot over straight walks that clear the hull
+	var n := keep.size()
+	var dist: Array[float] = []; dist.resize(n); dist.fill(INF); dist[0] = 0.0
+	var done: Array[bool] = []; done.resize(n); done.fill(false)
+	for it in n:
+		var u := -1
+		for i in n:
+			if not done[i] and dist[i] < INF and (u < 0 or dist[i] < dist[u]): u = i
+		if u < 0: break
+		done[u] = true
+		for v in n:
+			if done[v]: continue
+			var w := Vector2(keep[u].x - keep[v].x, keep[u].z - keep[v].z).length()
+			if dist[u] + w < dist[v] and not _seg_hits_foot(keep[u], keep[v], foot): dist[v] = dist[u] + w
+	_route.clear()
+	for i in n: _route.append([keep[i], dist[i]])
+
+func _seg_hits_foot(a: Vector3, b: Vector3, foot: Array) -> bool:
+	var A := Vector2(a.x, a.z); var B := Vector2(b.x, b.z)
+	for f: Vector3 in foot:
+		var c := Vector2(f.x, f.y)
+		if Geometry2D.get_closest_point_to_segment(c, A, B).distance_to(c) < f.z + 0.2: return true
+	return false
+
 ## Close enough to the hatch to place the breaching charge: 4.5 m from it, or right at its standing spot (under an
 ## overhanging hull the hatch itself can be a little further than 4.5 m from anywhere the player can stand).
 func near_hatch(p: Vector3) -> bool:
 	return p.distance_to(hatch_p) < 4.5 or Vector2(p.x - hatch_stand_p.x, p.z - hatch_stand_p.z).length() < 2.5
 
-func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float) -> bool:
+## Is there skin under the whole hatch fitting round hit (normal nrm)? Rays from just outside, parallel to nrm, at
+## the corners and edge middles of CraftHatch.SIZE must all meet skin within HATCH_FIT metres of the hatch plane.
+const HATCH_FIT := 0.6
+func _hatch_fits(tm: TriangleMesh, hit: Vector3, nrm: Vector3) -> bool:
+	var x := Vector3.UP.cross(nrm)
+	if x.length() < 0.1: return false
+	x = x.normalized()
+	var y := nrm.cross(x).normalized()
+	var sz: Vector2 = CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) * 0.9
+	for q in [Vector2(-1, -1), Vector2(0, -1), Vector2(1, -1), Vector2(-1, 0), Vector2(1, 0), Vector2(-1, 1), Vector2(0, 1), Vector2(1, 1)]:
+		var o: Vector3 = hit + x * q.x * sz.x + y * q.y * sz.y + nrm * 1.5
+		var r := tm.intersect_ray(o, -nrm)
+		if r.is_empty(): return false
+		if absf(1.5 - o.distance_to(r.position)) > HATCH_FIT: return false
+		if (r.position as Vector3).y < Core.height_at((r.position as Vector3).x, (r.position as Vector3).z) - 0.1: return false
+	return _hatch_open(tm, hit, nrm)
+
+## In the open: not tucked in under a saucer's rim, where it would sit in the dark out of sight.
+func _hatch_open(tm: TriangleMesh, hit: Vector3, nrm: Vector3) -> bool:
+	var hz := Vector3(nrm.x, 0, nrm.z).normalized()
+	var look := tm.intersect_ray(hit + nrm * 0.15, (hz * 0.6 + Vector3.UP).normalized())
+	return look.is_empty() or hit.distance_to(look.position) >= 3.0
+
+func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float, tier := 0) -> bool:
 	var foot := footprint()
-	for turn in [0.0, 0.35, -0.35, 0.7, -0.7]:
+	# the FOB side first; then anywhere round the hull (the compass leads the player round to it) before giving up
+	for turn in [0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.75, -1.75, 2.1, -2.1, 2.45, -2.45, 2.8, -2.8, PI]:
 		var dir := -side.rotated(Vector3.UP, turn)
 		var o := pos - dir * R * 2.5
-		for hh in [1.3, 1.7, 1.0, 2.2, 0.7]:
+		for hh in ([1.3, 1.7, 1.0, 2.2, 2.6, 3.0, 0.7] if tier > 0 else [1.3, 1.7, 1.0, 2.2, 0.7]):
 			var from := Vector3(o.x, Core.height_at(pos.x - dir.x * R, pos.z - dir.z * R) + hh, o.z)
 			var r := tm.intersect_ray(from, dir)
 			if not r.is_empty():
@@ -701,13 +850,21 @@ func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float) -> bool:
 				if nrm.dot(dir) > 0: nrm = -nrm
 				if absf(nrm.y) > flat: continue   # a near-flat patch of roof or belly: no door there
 				var ground := Core.height_at(hit.x, hit.z)
-				if hit.y - ground < 0.4 or hit.y - ground > 2.4: continue
+				if hit.y - ground < 0.4 or hit.y - ground > (2.8 if tier > 0 else 2.4): continue
 				# skin deep under a raised edge (a hull resting on a slope) can be out of the player's reach
 				var hn := Vector3(nrm.x, 0, nrm.z).normalized()
 				var st := _stand_for(hit, hn, foot)
 				if Vector2(st.x - hit.x, st.z - hit.z).length() > 3.0: continue
+				if tier == 2 and not _hatch_fits(tm, hit, nrm): continue
+				if tier == 1 and not _hatch_open(tm, hit, nrm): continue
+				# seen from where the player stands to work it (not on top of a rim, above eye level)
+				# tall doors need their whole height above the ground
+				if tier > 0 and hit.y - ground < (CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) as Vector2).y - 0.35: continue
+				var eye := st + Vector3(0, 1.7, 0)
+				if tier > 0 and (nrm.dot((eye - hit).normalized()) < 0.3 or not tm.intersect_segment(eye, hit + nrm * 0.25).is_empty()): continue
 				hatch_p = hit
 				hatch_n = hn
+				hatch_sn = nrm
 				return true
 	return false
 
