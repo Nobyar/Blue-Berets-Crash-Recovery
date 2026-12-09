@@ -2278,7 +2278,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: holding %.1f m off the hull (%.0f m from the centre), line to the hatch %s" % [off, dw.length(), los])
 	if v.run == null or v.run.state != "hold": fails.append("never reached the firing point")
 	if absf(off - GunRun.STANDOFF) > 5.0: fails.append("standoff %.1f m" % off)
-	if vmax > GunRun.RUN_V + 0.6: fails.append("too fast %.1f" % vmax)
+	if vmax > GunRun.RUN_V * GunRun.SPEED_K + 0.6: fails.append("too fast %.1f" % vmax)
 	if amax > 3.0: fails.append("jerky accel %.1f" % amax)
 	await _step(30)
 	await _save(out + "/3_hold_view.png")
@@ -2320,7 +2320,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: lap %s in %.0f s, %.1f-%.1f m off the hull, top speed %.1f m/s, accel max %.2f m/s2, turn max %.0f deg/s, turn change max %.0f deg/s2, then %s" % ["done" if v.run.laps == 1 else "NOT DONE", G.t - t1, lo, hi, vmax, amax, rad_to_deg(wmax), rad_to_deg(jmax), v.run.state])
 	if v.run.laps != 1: fails.append("lap not finished")
 	if lo < GunRun.LAP_GAP - 5.0 or hi > GunRun.LAP_GAP + 8.0: fails.append("lap off the hull %.1f-%.1f" % [lo, hi])
-	if vmax > GunRun.LAP_V + 0.4: fails.append("lap too fast")
+	if vmax > GunRun.LAP_V * GunRun.SPEED_K + 0.4: fails.append("lap too fast")
 	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(15)
 	print("gunner: back at a firing point: %s" % [v.run.state == "hold"])
 	# outside view of the truck and its gun
@@ -2482,7 +2482,7 @@ func _guncircle_test(a: Array) -> void:
 		if sp == "insectoid":
 			if rs.is_empty(): fails.append("round %d: no circle" % round_)
 		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > (11.0 if beh == "stalk" else 6.0): fails.append("round %d: circle radius" % round_)
-		if vmax > 5.3: fails.append("round %d: too fast" % round_)
+		if vmax > 5.0 * GunRun.SPEED_K + 0.3: fails.append("round %d: too fast" % round_)
 		if rad_to_deg(turned) < 180: fails.append("round %d: did not go round" % round_)
 		# the gunner can bring the .50 to bear on it from the moving truck
 		var hp0: float = al.hp
