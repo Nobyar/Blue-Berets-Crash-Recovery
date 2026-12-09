@@ -59,7 +59,14 @@ func setup(p: Vector3, y: float, col: Color, k: String = "ltv") -> void:
 	pos.y = Core.height_at(p.x, p.z)
 	_build(col)
 	_place(0.0)
-	if kind == "ltv": gun50 = Gun50.mount_on(self)
+	if kind == "ltv": gun50 = Gun50.mount_on(self)   # (measures the roof from the separate parts: before the merge)
+	# the model's fixed parts as one mesh per material: wheels, skis, the sled's leaning body and the lamp lenses move
+	# or glow on their own and stay separate
+	var skip: Array = wheels + skis + [sled_body]
+	for i in 3: skip.append(model.find_child("hl_%d" % i, true, false))
+	Mk.merge_static(model, skip)
+
+var model: Node3D   # the vehicle's own model (veh_<kind>.glb) under body
 
 func _build(_col: Color) -> void:
 	# the browser game's own model (tools/bake_vehicles.mjs), set down so its lowest point (tyres / skis) meets the ground
@@ -68,6 +75,7 @@ func _build(_col: Color) -> void:
 	if VEH.is_empty(): VEH = Core.read_json("res://models/veh.json")
 	var scn: Node3D = Core.scene("res://models/veh_%s.glb" % kind)
 	body.add_child(scn)
+	model = scn
 	var lo := 1e9
 	for mi in scn.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D

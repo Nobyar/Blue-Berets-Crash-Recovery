@@ -210,6 +210,7 @@ func tick(dt: float) -> void:
 	if world.bunker:
 		world.bunker.tick(dt)
 		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
+		if player.cam: world.bunker.show_rooms(player.cam.global_position)
 	world.under_k = lerpf(world.under_k, 1.0 if world.bunker and world.bunker.under else 0.0, minf(1.0, dt * 2.5))
 	if G.phase == "intercept" and objective == "INTERCEPT":
 		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
