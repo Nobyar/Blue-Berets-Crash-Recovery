@@ -3232,6 +3232,13 @@ func _perf_test(a: Array) -> void:
 	RenderingServer.viewport_set_measure_render_time(rid, true)
 	var F: Vector3 = M.fob.spawn
 	var views := [["camp", F, P.yaw, -0.05], ["open", F + M.fob.fwd * 140.0 + Vector3(60, 0, 0), P.yaw + 0.8, -0.08]]
+	if OS.get_environment("BB_SHOTS") != "":
+		var tv = M.trucks[0]
+		var tp: Vector3 = tv.pos + Core.right_of(tv.yaw) * 6.0 - Core.fwd_of(tv.yaw) * 3.0
+		views.append(["truck", tp, Core.yaw_to(tv.pos.x - tp.x, tv.pos.z - tp.z), -0.12])
+		var dp: Vector3 = world.bunker.door_pos
+		var dq: Vector3 = dp + Vector3(9, 0, 9)
+		views.append(["door", dq, Core.yaw_to(dp.x - dq.x, dp.z - dq.z), -0.15])
 	var measure := func() -> Dictionary:
 		for i in 2: await RenderingServer.frame_post_draw
 		var ms := 0.0; var gpu := 0.0
@@ -3273,6 +3280,7 @@ func _perf_test(a: Array) -> void:
 		for i in 20: _tick1(1.0 / 30.0)
 		playing = false
 		if OS.get_environment("BB_CENSUS") != "": _census(P.cam)
+		if OS.get_environment("BB_SHOTS") != "": await _save(OS.get_environment("BB_SHOTS") + "/%s.png" % v[0])
 		for c in cases:
 			c[1].call(true)
 			var r: Dictionary = await measure.call()

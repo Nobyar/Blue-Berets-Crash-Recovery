@@ -186,7 +186,30 @@ func _build() -> void:
 # ---------------------------------------------------------------- animation
 var rig = null   # OpRig (team) or AlienRig (occupants)
 
+## Past LOD_D metres from the camera a character casts no shadow (each part was drawn again for every shadow split)
+## and poses its limbs every other frame (with both frames' time); it still moves to its spot every frame.
+const LOD_D := 45.0
+var _lod_far := false
+var _lod_skip := false
+var _lod_dt := 0.0
 func animate(dt: float) -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var far := cam != null and cam.global_position.distance_squared_to(pos) > LOD_D * LOD_D
+	if far != _lod_far:
+		_lod_far = far
+		for n in find_children("*", "GeometryInstance3D", true, false):
+			var gi := n as GeometryInstance3D
+			if far and gi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				gi.set_meta("lod_cs", gi.cast_shadow); gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			elif not far and gi.has_meta("lod_cs"):
+				gi.cast_shadow = gi.get_meta("lod_cs"); gi.remove_meta("lod_cs")
+	_lod_dt += dt
+	if far:
+		_lod_skip = not _lod_skip
+		if _lod_skip:
+			position = pos; rotation = Vector3(0, yaw, 0)
+			return
+	dt = _lod_dt; _lod_dt = 0.0
 	_animate_joints(dt)
 	if rig: rig.draw(self, dt)
 

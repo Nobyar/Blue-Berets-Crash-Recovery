@@ -31,10 +31,15 @@ func build(map_id: String) -> void:
 		# rooms are lit by their baked lamps: no sun shadows cast from the underground shell onto the camp
 		if has_col: m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	door_piv = scn.find_child("door_piv", true, false) as Node3D
-	var mg := Mk.merge_static(scn, [door_piv])
-	# the rooms underground (lit by baked lamps, so they cast no sun shadow): drawn only when someone could see them
+	# a part whose top is under the ground round it is one of the rooms
+	var sx := scn.global_transform
+	var below := func(mi: MeshInstance3D, xf: Transform3D) -> String:
+		var ab: AABB = (sx * xf) * mi.mesh.get_aabb()
+		var c := ab.get_center()
+		return "room" if ab.end.y < Core.height_at(c.x, c.z) - 0.2 else ""
+	var mg := Mk.merge_static(scn, [door_piv], below)
 	for n in scn.get_children():
-		if n is MeshInstance3D and n.name.begins_with("merged") and (n as MeshInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: rooms.append(n)
+		if n is MeshInstance3D and n.get_meta("tag", "") == "room": rooms.append(n)
 	print("bunker merge: %d parts -> %d surfaces, %d room meshes" % [mg[0], mg[1], rooms.size()])
 	# the stairwell opening in the ground
 	var h: Array = BK.hole
