@@ -1,7 +1,7 @@
 // Web build + a stand-in Xbox controller through the browser's Gamepad API (navigator.getGamepads), with a
-// non-gamepad device listed ahead of it (index 0) as Windows browsers sometimes do. node pad_web.cjs <url> <outdir>
 // non-gamepad device listed ahead of it (index 0) as Windows browsers sometimes do. Serve an export_web.sh build, then:
 //   node godot/tools/pad_web.cjs http://localhost:8799/index.html /tmp/padweb   (prints PADWEB PASS / FAIL)
+const { chromium } = require('playwright');
 const url = process.argv[2], out = process.argv[3] || '/tmp/padweb';
 require('fs').mkdirSync(out, { recursive: true });
 (async () => {
