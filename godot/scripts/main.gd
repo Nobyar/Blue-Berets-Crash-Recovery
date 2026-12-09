@@ -1560,6 +1560,7 @@ func _ops(a: Array, aliens := false) -> void:
 		else: c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
 		c.yaw = 0.35
 		c.speed_now = setups[i][0]; c.aim = setups[i][1]; c.pose = setups[i][2]
+		if OS.get_environment("BB_FACE") != "": c.stun = 99.0   # BB_FACE=1: heads face straight ahead (face close-ups)
 		cs.append(c)
 	for k in 40:
 		G.t += 1.0 / 30.0
@@ -1590,7 +1591,7 @@ func _ops(a: Array, aliens := false) -> void:
 	if a.size() > 5:
 		var fc: Char = cs[int(a[5])]
 		ctr = fc.global_position + Vector3(0, float(a[6]) if a.size() > 6 else 1.15, 0)
-	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, 0.4, 0)
+	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, float(OS.get_environment("BB_CAMUP")) if OS.get_environment("BB_CAMUP") != "" else 0.4, 0)
 	cam.look_at(ctr, Vector3.UP)
 	cam.current = true
 	await _save(a[2])

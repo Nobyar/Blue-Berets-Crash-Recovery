@@ -59,11 +59,12 @@ static func _mats(b: Dictionary) -> Dictionary:
 # ---------------------------------------------------------------- geometry kernel
 ## Collects triangles per material; commit() gives one ArrayMesh with a surface per material.
 class Mb:
-	var surf := {}   # Material -> [verts, normals, uvs, indices]
+	var surf := {}   # Material -> [verts, normals, uvs, indices, colours]
 	var xf := Transform3D.IDENTITY
+	var col := Callable()   # optional (local point) -> vertex colour for what grid() builds; white without it
 
 	func _s(m: Material) -> Array:
-		if not surf.has(m): surf[m] = [PackedVector3Array(), PackedVector3Array(), PackedVector2Array(), PackedInt32Array()]
+		if not surf.has(m): surf[m] = [PackedVector3Array(), PackedVector3Array(), PackedVector2Array(), PackedInt32Array(), PackedColorArray()]
 		return surf[m]
 
 	## A grid of points rows x cols (cols wrap round when `wrap`), smooth normals pointing away from each row's centre.
@@ -88,6 +89,7 @@ class Mb:
 				S[0].append(xf * row[jj])
 				S[1].append((bs * n).normalized())
 				S[2].append(Vector2(float(j) / cols * 4.0, row[jj].y * 9.0))
+				S[4].append(col.call(row[jj]) if col.is_valid() else Color.WHITE)
 		var w := cols + (1 if wrap else 0)
 		for i in rows - 1:
 			for j in w - 1:
@@ -100,9 +102,9 @@ class Mb:
 		var S := _s(m)
 		var n := (xf.basis * out_dir).normalized()
 		var b0: int = (S[0] as PackedVector3Array).size()
-		S[0].append(xf * c); S[1].append(n); S[2].append(Vector2(0.5, 0.5))
+		S[0].append(xf * c); S[1].append(n); S[2].append(Vector2(0.5, 0.5)); S[4].append(col.call(c) if col.is_valid() else Color.WHITE)
 		for p in row:
-			S[0].append(xf * p); S[1].append(n); S[2].append(Vector2(p.x, p.z) * 4.0)
+			S[0].append(xf * p); S[1].append(n); S[2].append(Vector2(p.x, p.z) * 4.0); S[4].append(col.call(p) if col.is_valid() else Color.WHITE)
 		for j in row.size():
 			_tri(S, b0, b0 + 1 + j, b0 + 1 + (j + 1) % row.size())
 
@@ -128,11 +130,13 @@ class Mb:
 			var V: PackedVector3Array = ar[Mesh.ARRAY_VERTEX]
 			var N = ar[Mesh.ARRAY_NORMAL]
 			var U = ar[Mesh.ARRAY_TEX_UV]
+			var Q = ar[Mesh.ARRAY_COLOR]
 			var nb := t.basis.inverse().transposed()
 			for i in V.size():
 				S[0].append(xf * (t * V[i]))
 				S[1].append((xf.basis * (nb * (N[i] if N != null else Vector3.UP))).normalized())
 				S[2].append(U[i] if U != null else Vector2.ZERO)
+				S[4].append(Q[i] if Q != null else Color.WHITE)
 			var I = ar[Mesh.ARRAY_INDEX]
 			if I == null:
 				I = PackedInt32Array(range(V.size()))
@@ -146,6 +150,7 @@ class Mb:
 			var arr := []
 			arr.resize(Mesh.ARRAY_MAX)
 			arr[Mesh.ARRAY_VERTEX] = S[0]; arr[Mesh.ARRAY_NORMAL] = S[1]; arr[Mesh.ARRAY_TEX_UV] = S[2]; arr[Mesh.ARRAY_INDEX] = S[3]
+			arr[Mesh.ARRAY_COLOR] = S[4]
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			am.surface_set_material(am.get_surface_count() - 1, m)
 		return am
@@ -459,9 +464,9 @@ static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary, role := ""
 		k += (_bump(a, -0.35, 0.45, 0.05) + _bump(a, PI + 0.35, 0.45, 0.05)) * exp(-pow((y + 0.14) / 0.09, 2))           # lats
 		return k * folds(y, a, 0.02, [-0.02])
 	loft(mb, M.shirt, [
-		[0.045, 0.06, 0.05, 0.06, 0, -0.005],
-		[0.02, 0.1, 0.062, 0.072, 0, -0.008],
-		[-0.005, 0.15, 0.078, 0.088, 0, -0.01],
+		[0.05, 0.064, 0.053, 0.063, 0, -0.005],
+		[0.024, 0.11, 0.064, 0.075, 0, -0.008],
+		[-0.003, 0.158, 0.08, 0.09, 0, -0.01],
 		[-0.03, 0.185, 0.094, 0.1, 0, -0.008],
 		[-0.07, 0.196, 0.112, 0.106],
 		[-0.13, 0.19, 0.122, 0.106],
@@ -663,6 +668,174 @@ static func rifle(M: Dictionary) -> ArrayMesh:
 	bx.call(m, Vector3(0.014, 0.03, 0.012), Vector3(0.022, 0.31, 0.012), 0.002)
 	return mb.commit()
 
+# ---------------------------------------------------------------- head and face
+## Metres per head unit at operator scale 1. The skull below is built in these units (and the helmet kit round it):
+## crown to chin 2.26 units = 0.226 m, about 1/8 of a 1.8 m man, 0.15 m across the temples and 0.195 m front to back
+## (adult male averages); with the helmet on, the head is about 1/7.3 of his height. The browser game's head was
+## 0.1155 m a unit on a skull 1.62 units wide and 2.2 deep (0.19 x 0.25 m): about a quarter too big every way.
+const HEAD_UNIT := 0.1
+## Skull rings [y, half width, front z, back z] in head units: y = 0 level with the ear canals, +Z the face.
+const SKULL := [[-1.24, 0.05, 0.66, 0.5], [-1.18, 0.17, 0.77, 0.4], [-1.08, 0.31, 0.83, 0.22], [-0.95, 0.45, 0.85, 0.0],
+	[-0.8, 0.545, 0.86, -0.22], [-0.6, 0.605, 0.88, -0.46], [-0.4, 0.675, 0.89, -0.72], [-0.2, 0.72, 0.9, -0.9],
+	[0.0, 0.74, 0.9, -0.97], [0.2, 0.752, 0.92, -1.0], [0.35, 0.76, 0.9, -1.0]]
+const CROWN := 1.02
+## The smaller head sits this far (m) lower on the neck than the browser game's, so the chin keeps its height above
+## the collar instead of leaving a long bare neck; and the neck is this much thicker, as a fit man's is.
+const HEAD_DROP := 0.016
+const NECK_THICK := 1.08
+## The helmet's tip back (radians about the ear axis) from where the browser game wore it on its bigger head.
+const HELMET_TILT := -0.2
+## Per role: facial hair (0 clean-shaven .. 1 a short full beard) and eye colour.
+const FACE := {"lead": [0.9, Color(0.28, 0.19, 0.11)], "a1": [0.6, Color(0.14, 0.09, 0.05)], "a2": [0.06, Color(0.24, 0.36, 0.48)],
+	"a3": [0.4, Color(0.3, 0.32, 0.2)], "tech": [0.25, Color(0.22, 0.15, 0.09)], "viewer": [0.15, Color(0.3, 0.4, 0.48)],
+	"weapons": [0.75, Color(0.2, 0.14, 0.08)]}
+
+static func _cdist(a: Color, b: Color) -> float:
+	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+
+static func _g(x: float, y: float, cx: float, cy: float, sx: float, sy: float) -> float:
+	return exp(-pow((x - cx) / sx, 2) - pow((y - cy) / sy, 2))
+
+static func _ss(a: float, b: float, x: float) -> float:
+	return smoothstep(a, b, x) if a < b else 1.0 - smoothstep(b, a, x)
+
+## The skull's ring at height y: (half width, front z, back z), Catmull-Rom through SKULL, the crown rounded over.
+static func _ring(y: float) -> Vector3:
+	if y >= 0.35:
+		var t := clampf((y - 0.35) / (CROWN - 0.35), 0.0, 1.0)
+		var k := sqrt(maxf(1.0 - t * t, 0.0))
+		var zc := -0.05 - 0.05 * t   # the crown sits a little behind the ears
+		return Vector3(0.76 * k, zc + 0.95 * k, zc - 0.95 * k)
+	var i := 0
+	while i < SKULL.size() - 2 and y > SKULL[i + 1][0]: i += 1
+	var y0: float = SKULL[i][0]; var y1: float = SKULL[i + 1][0]
+	var t := clampf((y - y0) / (y1 - y0), 0.0, 1.0)
+	var out := Vector3.ZERO
+	for c in 3:
+		var p0: float = SKULL[maxi(i - 1, 0)][c + 1]; var p1: float = SKULL[i][c + 1]
+		var p2: float = SKULL[i + 1][c + 1]; var p3: float = SKULL[mini(i + 2, SKULL.size() - 1)][c + 1]
+		out[c] = 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
+	return out
+
+## Ring centre and front/back depths: widest a little behind the ear line up top, the jaw a U opening forward below.
+static func _rc(r: Vector3) -> Vector3:
+	var zc := minf((r.y + r.z) * 0.5, 0.05)
+	if zc < r.z + 0.3 * (r.y - r.z): zc = r.z + 0.3 * (r.y - r.z)
+	return Vector3(zc, r.y - zc, zc - r.z)
+
+## How far the face stands out of the plain skull at (x, y): brow ridge, eye sockets, nose, cheekbones, lips, chin.
+static func _feat(x: float, y: float) -> float:
+	var ax := absf(x)
+	var d := 0.0
+	d += 0.055 * _g(ax, y, 0.3, 0.28, 0.2, 0.07) + 0.03 * _g(x, y, 0.0, 0.22, 0.1, 0.08)      # brow ridge, glabella
+	d -= 0.13 * _g(ax, y, 0.3, 0.09, 0.13, 0.1)                                               # eye sockets
+	d -= 0.04 * _g(ax, y, 0.66, 0.38, 0.1, 0.16)                                              # temples
+	# nose: a narrow bridge between the eyes rising to the tip, then tucking under to the lip
+	var t := clampf((0.12 - y) / 0.36, 0.0, 1.0)
+	var h := 0.04 + 0.2 * pow(t, 1.3)
+	if y < -0.24: h *= exp(-pow((y + 0.24) / 0.075, 2))
+	if y > 0.12: h *= exp(-pow((y - 0.12) / 0.09, 2))
+	var sxn := 0.065 + 0.045 * t
+	d += h * exp(-pow(x / sxn, 2))
+	d += 0.07 * _g(ax, y, 0.115, -0.3, 0.05, 0.055)                                           # nostril wings
+	d += 0.055 * _g(ax, y, 0.47, -0.07, 0.15, 0.1)                                            # cheekbones
+	d -= 0.035 * _g(ax, y, 0.47, -0.47, 0.12, 0.13)                                           # hollow under them
+	d += 0.02 * _g(ax, y, 0.17, -0.42, 0.08, 0.1)                                             # nasolabial fold, either side of the lip
+	d += 0.06 * _g(x, y, 0.0, -0.53, 0.19, 0.055)                                             # upper lip
+	d -= 0.035 * _g(x, y, 0.0, -0.6, 0.18, 0.02)                                              # the line of the mouth
+	d += 0.05 * _g(x, y, 0.0, -0.665, 0.16, 0.045)                                            # lower lip
+	d -= 0.03 * _g(x, y, 0.0, -0.79, 0.15, 0.05)                                              # under the lip
+	d += 0.07 * _g(x, y, 0.0, -1.0, 0.21, 0.1)                                                # chin
+	return d
+
+## The face's surface z at (x, y) (front half), for placing the eyes, brows and straps on it.
+static func front_z(x: float, y: float) -> float:
+	var r := _ring(y)
+	var c := _rc(r)
+	var u := clampf(absf(x) / maxf(r.x, 1e-3), 0.0, 1.0)
+	return c.x + c.y * sqrt(1.0 - u * u) + _feat(x, y)
+
+## The head: skull and face in one skin-toned sheet coloured by vertex (buzz-cut hair under the helmet, stubble or a
+## short beard by role, lips, shading in the eye sockets and nostrils), eyes with lids, brows. Head units, +Z the face.
+static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: String) -> void:
+	var f: Array = FACE.get(role, [0.3, Color(0.22, 0.15, 0.09)])
+	var beard: float = f[0]
+	var hd := hair * 0.5   # a buzz cut reads darker than the hair's own colour
+	var hc := Color(clampf(hd.r / maxf(skin_col.r, 0.02), 0, 1), clampf(hd.g / maxf(skin_col.g, 0.02), 0, 1), clampf(hd.b / maxf(skin_col.b, 0.02), 0, 1))
+	var hr := Color(clampf(hair.r / maxf(skin_col.r, 0.02), 0, 1), clampf(hair.g / maxf(skin_col.g, 0.02), 0, 1), clampf(hair.b / maxf(skin_col.b, 0.02), 0, 1))
+	var ys := []
+	var y := -1.24
+	while y < -0.9: ys.append(y); y += 0.05
+	for k in 42: ys.append(-0.9 + 0.03 * k)          # fine rows across the face (one lands on the mouth at -0.6)
+	for k in 9: ys.append(0.36 + (CROWN - 0.005 - 0.36) * sin(PI / 2 * (k + 1) / 9.0))
+	var n := 48
+	var P := []
+	var C := []
+	for yy in ys:
+		var r := _ring(yy)
+		var c := _rc(r)
+		var row := PackedVector3Array()
+		for j in n:
+			var t := -1.0 + 2.0 * j / n
+			var a := PI / 2 + PI * signf(t) * pow(absf(t), 1.5)   # columns crowd onto the face
+			var ca := cos(a); var sa := sin(a)
+			var p := Vector3(r.x * ca, yy, c.x + (c.y if sa > 0 else c.z) * sa)
+			var w := _ss(-0.1, 0.35, sa)
+			if w > 0.0:
+				var nrm := Vector3(ca / maxf(r.x, 1e-3), 0, sa / maxf(c.y, 1e-3)).normalized()
+				p += nrm * _feat(p.x, yy) * w
+			row.append(p)
+		P.append(row)
+		C.append(Vector3(0, yy, c.x))
+	var lip_c := Color(0.93, 0.66, 0.64)
+	mb.col = func(p: Vector3) -> Color:
+		var ax := absf(p.x)
+		var front := _ss(0.35, 0.6, p.z)
+		var k := Color.WHITE
+		# buzz cut: scalp above the hairline, sides above the ears, back down to the nape; sideburns
+		var hm := maxf(_ss(0.58, 0.7, p.y), maxf(_ss(-0.5, -0.36, p.y) * _ss(-0.05, -0.3, p.z), _ss(-0.14, 0.0, p.y) * _ss(0.32, 0.18, p.z)))
+		hm = maxf(hm, _ss(-0.36, -0.22, p.y) * _ss(0.3, 0.16, p.z) * _ss(-0.1, 0.02, p.z) * _ss(0.55, 0.65, ax))
+		k = k.lerp(hc, clampf(hm, 0, 1) * 0.92)
+		# lips, and the line between them
+		var lip := (1.0 - _ss(0.75, 1.1, pow(p.x / 0.17, 2) + pow((p.y + 0.6) / 0.085, 2))) * front
+		# beard / stubble: cheeks below the cheekbones, jaw, chin and under it, the moustache over the lip
+		var yl := lerpf(-0.46, -0.27, clampf(ax / 0.6, 0, 1))
+		var bz := _ss(yl + 0.06, yl - 0.06, p.y) * _ss(-0.3, -0.12, p.z) * (1.0 - lip)
+		if beard > 0.0: k = k.lerp(hr, clampf(bz * (0.25 + 0.75 * beard), 0, 1) * (0.55 + 0.4 * beard))
+		k = k.lerp(lip_c, lip * (1.0 - 0.6 * beard * _ss(-0.62, -0.56, p.y)))
+		var line := exp(-pow((p.y + 0.6) / 0.022, 2)) * (1.0 - _ss(0.15, 0.2, ax)) * front
+		k = k.lerp(Color(0.42, 0.28, 0.27), line * 0.8)
+		# shading: eye sockets, nostrils, under the jaw; a little colour in the cheeks and on the nose
+		k = k.lerp(Color(0.78, 0.7, 0.68), 0.6 * _g(ax, p.y, 0.3, 0.1, 0.15, 0.11) * front)
+		k = k.lerp(Color(0.3, 0.2, 0.2), 0.9 * _g(ax, p.y, 0.075, -0.36, 0.035, 0.03) * front)
+		k = k.lerp(Color(1.0, 0.9, 0.87), 0.4 * (_g(ax, p.y, 0.45, -0.2, 0.14, 0.12) + _g(p.x, p.y, 0.0, -0.22, 0.06, 0.06)) * front)
+		k = k * (1.0 - 0.18 * _ss(-0.98, -1.18, p.y))
+		k.a = 1.0
+		return k
+	mb.grid(skin, P, C, true, true, true)
+	mb.col = Callable()
+	# eyes: whites, iris and pupil, looking ahead, under upper and lower lids of skin
+	var white := Mk.mat(Color(0.82, 0.8, 0.76), 0.3)
+	var iris := Mk.mat(f[1], 0.25)
+	var pupil := Mk.mat(Color(0.02, 0.02, 0.02), 0.1)
+	for sd in [-1.0, 1.0]:
+		var E := Vector3(sd * 0.3, 0.1, 0.0)
+		E.z = front_z(E.x, E.y) - 0.07
+		ellipsoid(mb, white, E, Vector3(0.115, 0.115, 0.115), Basis.IDENTITY, 12, 7)
+		ellipsoid(mb, iris, E + Vector3(0, 0, 0.1), Vector3(0.052, 0.052, 0.022), Basis.IDENTITY, 12, 5)
+		ellipsoid(mb, pupil, E + Vector3(0, 0, 0.114), Vector3(0.022, 0.022, 0.01), Basis.IDENTITY, 8, 4)
+		ellipsoid(mb, skin, E, Vector3(0.127, 0.127, 0.127), Basis(Vector3(0, 0, 1), PI).rotated(Vector3(1, 0, 0), 0.18), 14, 6, 0.6)   # upper lid
+		ellipsoid(mb, skin, E, Vector3(0.124, 0.124, 0.124), Basis(Vector3(1, 0, 0), -0.12), 14, 5, 0.64)                                # lower lid
+		# brow, following the ridge
+		var bp := []
+		var br := []
+		for k in 4:
+			var bx: float = sd * (0.13 + 0.11 * k)
+			var by: float = 0.245 + 0.035 * sin(PI * (k + 0.6) / 4.2)
+			bp.append(Vector3(bx, by, front_z(bx, by) + 0.012))
+			br.append([0.024 - 0.004 * k, 0.012])
+		tube(mb, Mk.mat(hair, 1.0), bp, br, 6, true, Vector3(0, 0, 1))
+
 ## Head gear, in the head's own units (1 = about the skull's radius; +Z the face): the browser game's face and hair kept,
 ## its helmet replaced by a high-cut ballistic shell (lower at the back, cut high over the ears) with a rubber edge trim,
 ## side rails, NVG shroud, velcro panels, counterweight pouch, electronic ear defenders on a headband, boom mic and
@@ -679,7 +852,26 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 		if lens == null and sm.roughness < 0.08: lens = sm
 	if shell == null: shell = M.hard
 	if lens == null: lens = Mk.mat(Color(0.03, 0.035, 0.04), 0.05, 0.3)
-	mb.add_mesh(baked, Transform3D.IDENTITY, [shell, lens, M.hard, M.strap, M.nylon])
+	# the browser game's face is replaced by a sculpted one; its skin tone and hair colour carry over
+	var skin_src: StandardMaterial3D = null
+	var hair := Color(0.2, 0.16, 0.12)
+	var strap_c: Color = (M.strap as StandardMaterial3D).albedo_color if M.strap is StandardMaterial3D else Color.BLACK
+	var hair_found := false
+	for si in baked.get_surface_count():
+		var sm := baked.surface_get_material(si) as StandardMaterial3D
+		if sm == null or sm.albedo_texture != null: continue
+		if skin_src == null and absf(sm.roughness - 0.65) < 0.02: skin_src = sm
+		if not hair_found and sm.roughness > 0.97 and _cdist(sm.albedo_color, strap_c) > 0.03 and sm != M.strap:
+			hair = sm.albedo_color; hair_found = true
+	if skin_src == null and M.skin is StandardMaterial3D: skin_src = M.skin
+	var skin: StandardMaterial3D = skin_src.duplicate() if skin_src else Mk.mat(Color(0.6, 0.45, 0.35), 0.65)
+	skin.vertex_color_use_as_albedo = true
+	skin.vertex_color_is_srgb = true
+	skin.roughness = 0.6
+	face(mb, skin, hair, skin.albedo_color, role)
+	# the helmet and everything on it sit tipped back on the smaller skull, the brim at the top of the forehead
+	var hx := Transform3D(Basis(Vector3(1, 0, 0), HELMET_TILT), Vector3(0, 0.03, 0))
+	mb.xf = hx
 	var c := Vector3(0, 0.2, -0.06)
 	var R := Vector3(0.98, 1.0, 1.14)
 	var nu := 24
@@ -717,6 +909,7 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 			pts.append(c + Vector3(sin(v) * cos(a) * R.x, cos(v) * R.y, sin(v) * sin(a) * R.z) * 1.02)
 			rad.append([0.05, 0.07])
 		tube(mb, M.hard, pts, rad, 6, true, Vector3(sd, 0, 0))
+		mb.xf = Transform3D.IDENTITY
 		# ear defender cup on a headband
 		var ec := Vector3(sd * 0.86, -0.28, -0.02)
 		ellipsoid(mb, M.hard, ec, Vector3(0.16, 0.34, 0.3), Basis.IDENTITY, 12, 7)
@@ -724,25 +917,30 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 		tube(mb, M.hard, [ec + Vector3(sd * 0.1, 0.12, -0.12), ec + Vector3(sd * 0.12, 0.17, -0.05)], [0.035, 0.035], 6, true, Vector3(0, 0, 1))   # volume knob
 		tube(mb, M.strap, [ec + Vector3(0, 0.3, 0), Vector3(sd * 0.92, 0.25, -0.05)], [[0.03, 0.1], [0.03, 0.1]], 6, false, Vector3(0, 0, 1))
 		# chin strap from the shell down round the jaw to the chin cup
-		tube(mb, M.strap, [Vector3(sd * 0.82, -0.1, 0.22), Vector3(sd * 0.72, -0.72, 0.28), Vector3(sd * 0.3, -1.18, 0.5), Vector3(0, -1.26, 0.55)],
+		tube(mb, M.strap, [Vector3(sd * 0.82, -0.1, 0.22), Vector3(sd * 0.63, -0.72, 0.3), Vector3(sd * 0.3, -1.18, 0.6), Vector3(0, -1.27, 0.62)],
 			[[0.012, 0.05], [0.012, 0.05], [0.012, 0.05], [0.012, 0.05]], 4, false, Vector3(sd, 0, 0))
 		# Y-harness straps over the ears to the back of the shell
 		tube(mb, M.strap, [Vector3(sd * 0.82, -0.1, 0.22), Vector3(sd * 0.8, -0.35, -0.45), Vector3(sd * 0.6, -0.15, -0.85)], [[0.012, 0.05], [0.012, 0.05], [0.012, 0.05]], 4, false, Vector3(sd, 0, 0))
-	block(mb, M.strap, Vector3(0.3, 0.08, 0.12), Vector3(0, -1.26, 0.55), Basis.IDENTITY, 0.03, 8)            # chin cup
+		mb.xf = hx
+	mb.xf = Transform3D.IDENTITY
+	block(mb, M.strap, Vector3(0.3, 0.08, 0.12), Vector3(0, -1.27, 0.62), Basis.IDENTITY, 0.03, 8)            # chin cup
+	mb.xf = hx
 	# NVG shroud, velcro, counterweight pouch
 	block(mb, M.hard, Vector3(0.3, 0.24, 0.08), Vector3(0, 0.44, 1.06), Basis(Vector3(1, 0, 0), -0.42), 0.03, 10)
 	block(mb, M.nylon, Vector3(0.5, 0.012, 0.36), Vector3(0, 1.2, 0.2), Basis(Vector3(1, 0, 0), 0.25), 0.004, 8)
 	block(mb, M.nylon, Vector3(0.6, 0.012, 0.3), Vector3(0, 1.08, -0.55), Basis(Vector3(1, 0, 0), -0.75), 0.004, 8)
 	_pouch(mb, M, Vector3(0.38, 0.36, 0.14), Vector3(0, 0.25, -1.2), Basis(Vector3(0, 1, 0), PI).rotated(Vector3(1, 0, 0), 0.32), true)
+	mb.xf = Transform3D.IDENTITY
 	# boom mic from the right cup
 	tube(mb, M.hard, [Vector3(0.88, -0.38, 0.2), Vector3(0.75, -0.6, 0.55), Vector3(0.42, -0.72, 0.82)], [0.022, 0.02, 0.02], 5, false)
 	ellipsoid(mb, M.strap, Vector3(0.4, -0.73, 0.84), Vector3(0.07, 0.06, 0.06), Basis.IDENTITY, 8, 5)
 	# eye protection: worn by a2 and a3, pushed up on the brim for the rest
 	if role == "a2" or role == "a3":
 		var gb := Basis.IDENTITY
-		loft_lens(mb, lens, Vector3(0, 0.12, 0.86), 0.32, 0.09, 0.4, gb)
-		for sd in [-1.0, 1.0]: block(mb, M.hard, Vector3(0.02, 0.03, 0.6), Vector3(sd * 0.56, 0.14, 0.55), Basis(Vector3(0, 1, 0), sd * 0.42), 0.008, 6)
-	else:
+		loft_lens(mb, lens, Vector3(0, 0.1, 1.0), 0.45, 0.1, 0.24, gb)
+		for sd in [-1.0, 1.0]: block(mb, M.hard, Vector3(0.02, 0.03, 0.8), Vector3(sd * 0.63, 0.12, 0.4), Basis(Vector3(0, 1, 0), -sd * 0.4), 0.008, 6)
+	mb.xf = hx
+	if not (role == "a2" or role == "a3"):
 		loft_lens(mb, lens, Vector3(0, 0.58, 1.05), 0.6, 0.16, 0.5, Basis(Vector3(1, 0, 0), -0.5))
 	# NVG: mount arm off the shroud, binocular tubes flipped up
 	if role == "lead" or role == "a1":
@@ -759,6 +957,7 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 	if role == "a3":
 		block(mb, M.hard, Vector3(0.16, 0.16, 0.36), Vector3(0.98, 0.42, 0.3), Basis.IDENTITY, 0.03, 10)
 		tube(mb, lens, [Vector3(0.98, 0.42, 0.48), Vector3(0.98, 0.42, 0.52)], [0.06, 0.06], 10, true, Vector3(0, 1, 0))
+	mb.xf = Transform3D.IDENTITY
 	return mb.commit()
 
 ## Curved wrap-around lens band (ballistic glasses or goggles) centred at c, half width w, half height h, wrap depth d.
