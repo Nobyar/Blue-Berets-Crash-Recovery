@@ -27,10 +27,14 @@ const CIRCLE_R := 22.0      # metres round an alien that attacked the gunner
 const CIRCLE_V := 3.0       # m/s on that circle
 const CIRCLE_EASE := 0.6    # how fast the circle's centre follows the alien (1/s)
 const HULL_KEEP := 8.0      # the circle keeps this far off the hull
+const EXTRACT_V := 16.0     # m/s for the LZ once the tech is in hand and the hostiles are down: a fast run, not a crawl
+const EXTRACT_ACC := 3.0    # m/s per second the target speed builds by on that run
+const EXTRACT_THR := 0.4    # throttle cap on that run (about 2.8 m/s2)
+const EXTRACT_STOP := 4.0   # metres from the LZ beacon: there
 
 var v: Node3D               # the truck
 var driver: Char
-var state := "board"        # board | approach | hold | stop
+var state := "board"        # board | approach | hold | lap | circle | extract | stop
 var spot := Vector3.INF
 var tv := 0.0               # eased target speed
 var t_state := 0.0
@@ -88,6 +92,13 @@ func go() -> void:
 	spot = pick_spot()
 	path = plan(v.pos, spot)
 	set_state("approach")
+
+## The tech is in hand and nothing hostile is left: drive the gunner to the LZ, fast, round the camp and the wreck.
+func go_extract(to: Vector3) -> void:
+	foe = null
+	spot = Vector3(to.x, Core.height_at(to.x, to.z), to.z)
+	path = plan(v.pos, spot)
+	set_state("extract")
 
 ## A route from a to b round the camp's buildings, sandbags and walls and the wreck: A* over a CELL-metre grid on the
 ## box spanning both ends (plus a margin), with every cell within INFLATE of a collider (or 6 m of the hull) costly
@@ -247,6 +258,12 @@ func steer(dt: float) -> Vector2:
 				aim = _around(_follow())
 		"hold":
 			if t_state > HOLD_T and G.wreck.has("pos"): start_lap()
+		"extract":
+			var d := Vector2(spot.x - v.pos.x, spot.z - v.pos.z).length()
+			if d > EXTRACT_STOP:
+				# flat out on the open stretch, easing down over the last 60 m to stop on the beacon
+				want_v = clampf(d * 0.25, 1.0, EXTRACT_V) if d > 12.0 else clampf(d * 0.3, 0.6, NEAR_V)
+				aim = _around(_follow())
 		"circle":
 			if not foe_alive():
 				_end_circle()
@@ -276,7 +293,7 @@ func steer(dt: float) -> Vector2:
 			else:
 				want_v = LAP_V
 				aim = _around(_follow())
-	tv = move_toward(tv, want_v, ACCEL * dt)
+	tv = move_toward(tv, want_v, (EXTRACT_ACC if state == "extract" else ACCEL) * dt)
 	return _drive_to(aim, tv)
 
 ## In alongside the hull and once round it: the route is a ring LAP_GAP off the skin (hull_edge per bearing, smoothed
@@ -318,7 +335,7 @@ func foe_alive() -> bool:
 ## An occupant went for the gunner: circle it, unless the truck is already circling a live one.
 func attacked_by(a: Char) -> void:
 	if a == null or a.dead or not a.hostile: return
-	if state in ["board", "stop"] or not G.wreck.has("pos"): return
+	if state in ["board", "stop", "extract"] or not G.wreck.has("pos"): return   # on the way out, keep going
 	if state == "circle" and foe_alive(): return
 	if state != "circle": resume = "lap" if state == "lap" else "hold"
 	foe = a
@@ -407,13 +424,16 @@ func _drive_to(aim: Vector3, want_v: float) -> Vector2:
 	if want_v < 0.05:
 		thr = -0.25 if v.speed > 0.3 else 0.0   # a firm stop, about 3 m/s2, not a slam
 	else:
-		thr = clampf((want_v - v.speed) * 0.6, -THR_DN, THR_UP)
+		var ex := state == "extract"
+		thr = clampf((want_v - v.speed) * 0.6, -(0.25 if ex else THR_DN), EXTRACT_THR if ex else THR_UP)
 	var st := 0.0
 	if aim != Vector3.INF:
 		var err := Core.ang_diff(Core.yaw_to(aim.x - v.pos.x, aim.z - v.pos.z), v.yaw)
 		st = clampf(err * 1.6, -1, 1)
 		# a tight turn: slow down for it so it stays a smooth arc
-		if absf(err) > 0.9: thr = minf(thr, clampf((1.6 - v.speed) * 0.6, -THR_DN, THR_UP))
+		# (on the run to the LZ it swings round at a brisker 4.5 m/s, so a U-turn takes seconds, not a crawl)
+		var tv_turn := 4.5 if state == "extract" else 1.6
+		if absf(err) > 0.9: thr = minf(thr, clampf((tv_turn - v.speed) * 0.6, -THR_DN, THR_UP))
 	st_k = move_toward(st_k, st, STEER_RATE * _dt)
 	return Vector2(thr, st_k)
 
@@ -424,5 +444,8 @@ func label() -> String:
 		"hold": return "HOLDING %d M OFF THE WRECK · LAP IN %d S" % [roundi(STANDOFF), maxi(0, ceili(HOLD_T - t_state))]
 		"circle": return "CIRCLING THE CONTACT · %d M" % roundi(Vector2(foe.pos.x - v.pos.x, foe.pos.z - v.pos.z).length()) if foe_alive() else "CIRCLING THE CONTACT"
 		"lap": return "LAP OF THE WRECK · %d%%" % clampi(roundi(lap_ang / TAU * 100.0), 0, 100)
+		"extract":
+			var dl := roundi(Vector2(spot.x - v.pos.x, spot.z - v.pos.z).length())
+			return "EXTRACT · LZ %d M" % dl if dl > EXTRACT_STOP else "AT THE LZ"
 		"stop": return "STOPPING"
 	return ""
