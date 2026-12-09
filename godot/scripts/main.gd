@@ -1305,7 +1305,7 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
-	for c in cs.slice(0, 1 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+	for c in cs.slice(0, 4 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
 		var tri := 0
 		var sf := 0
 		for mi in c.find_children("*", "MeshInstance3D", true, false):
@@ -1315,7 +1315,11 @@ func _ops(a: Array, aliens := false) -> void:
 				var ar := m.surface_get_arrays(si)
 				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
 				sf += 1
-		print("figure %s: %d triangles, %d surfaces" % [roles[cs.find(c)], tri, sf])
+		var top := -INF
+		for mi in c.find_children("*", "MeshInstance3D", true, false):
+			var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+			top = maxf(top, bb.end.y)
+		print("figure %s: %d triangles, %d surfaces, stands %.2f m (%.1f ft)" % [roles[cs.find(c)], tri, sf, top - c.global_position.y, (top - c.global_position.y) / 0.3048])
 	for k in 30:
 		await get_tree().process_frame
 		cs[5].animate(1.0 / 30.0)
