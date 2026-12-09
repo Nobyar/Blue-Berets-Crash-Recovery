@@ -408,7 +408,7 @@ func _gust(dir: Vector3, pw: float) -> void:
 	c.emitting = true
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
-func on_wreck_settled(c: Node3D) -> void:
+func on_wreck_settled(c: Node3D, staged := false) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
@@ -425,7 +425,17 @@ func on_wreck_settled(c: Node3D) -> void:
 	# the species' hatch on the hull (craft_hatch.gd), and the team's marking on it: a thin paint line and a
 	# chemlight, only noticeable up close (hatch_mark.gd)
 	if hatch: hatch.queue_free()
+	if staged: _hatch_staged(c); return
 	hatch = CraftHatch.build(world, c)
+	hatch_mark = HatchMark.build(world, c, hatch)
+
+## The hatch model a step a frame (CraftHatch.build_staged); until it is up, the charge goes on craft.hatch_p.
+func _hatch_staged(c: Node3D) -> void:
+	hatch = null
+	var h: CraftHatch = await CraftHatch.build_staged(world, c)
+	if not is_instance_valid(h): return
+	if c != craft or not is_inside_tree(): h.queue_free(); return
+	hatch = h
 	hatch_mark = HatchMark.build(world, c, hatch)
 
 func _flares() -> void:

@@ -82,6 +82,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--escorts": await _escort_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
+	if args.size() > 0 and args[0] == "--crashcost": await _crashcost_test(args); return
 	if args.size() > 0 and args[0] == "--compass": await _compass_test(args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
 	if args.size() > 0 and args[0] == "--stalls": await _stalls_test(args); return
@@ -4090,4 +4091,56 @@ func _killshare_test(a: Array) -> void:
 	var left := 0
 	for al in M.live_aliens(): if al.hostile: left += 1
 	print("KILLSHARE %s %s %s seed %d: player %d team %d other %d left %d share %.0f%% team rounds %d player rounds %d hits %d first team shot after %s s" % [map_sel, sp_sel, mode, sd, kp, kt, G.stats.get("kills_other", 0), left, 100.0 * kp / maxf(1, kp + kt), G.stats.get("team_shots", 0), G.stats.get("shots", 0), G.stats.get("hits", 0), delays.map(func(x): return "%.1f" % x)])
+	get_tree().quit()
+
+## --crashcost <map> <species>: the craft brought down with the player 350 m off; times every game tick from the shot
+## that downs it until 5 s after the wreck settles, and prints the slowest ticks with what took the time (G.pstart /
+## pmark sections, ms on this machine; a phone is several times slower, and over ~16 ms is a visible freeze).
+func _crashcost_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = a[2] if a.size() > 2 else "grey"
+	await _start_game()
+	playing = false
+	G.god = true; G.prof_on = true
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(30)
+	c.disable()
+	var g: Vector3 = c.fall_goal
+	var back := Vector2(Core.LM.fob.x - g.x, Core.LM.fob.z - g.z).normalized()
+	var stand := Vector3(g.x + back.y * 350.0, 0, g.z - back.x * 350.0)
+	stand.y = Core.height_at(stand.x, stand.z)
+	P.spawn_at(stand, Core.yaw_to(g.x - stand.x, g.z - stand.z))
+	var ticks: Array = []
+	var settled_at := -1
+	var i := 0
+	get_viewport().disable_3d = true; hud.visible = false
+	c.set_process(false)   # the craft's own frame (fall, impact, settle) is timed here too, as section "craft"
+	while i < 4000:
+		var t0 := Time.get_ticks_usec()
+		_tick1(1.0 / 30.0)
+		var pr: Dictionary = G.prof.duplicate()
+		var t1 := Time.get_ticks_usec()
+		c._process(1.0 / 30.0)
+		pr["craft"] = Time.get_ticks_usec() - t1
+		# then a real frame with nothing drawn (3D off), so work spread over the next frames (awaits) is timed too
+		var t2 := Time.get_ticks_usec()
+		await get_tree().process_frame
+		pr["frame"] = Time.get_ticks_usec() - t2
+		var us := Time.get_ticks_usec() - t0
+		ticks.append([us, G.phase, pr, c.state])
+		if settled_at < 0 and c.state == "wrecked": settled_at = i
+		if settled_at >= 0 and i > settled_at + 150: break
+		i += 1
+	var slow := ticks.duplicate()
+	slow.sort_custom(func(x, y): return x[0] > y[0])
+	var over := 0.0
+	for t in ticks: if t[0] > 8000: over += t[0] / 1000.0
+	for t in slow.slice(0, 6):
+		var parts: Array = []
+		for k in t[2]: if t[2][k] > 1000: parts.append("%s %.1f" % [k, t[2][k] / 1000.0])
+		print("crashcost tick %.1f ms (%s, craft %s): %s" % [t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
+	print("crashcost %s %s: %d ticks, wreck settled at tick %d, worst %.1f ms, time in ticks over 8 ms %.0f ms" % [map_sel, sp_sel, ticks.size(), settled_at, slow[0][0] / 1000.0, over])
+	print("CRASHCOST DONE")
 	get_tree().quit()
