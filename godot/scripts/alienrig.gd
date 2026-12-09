@@ -10,11 +10,17 @@ static var _merged := {}
 static func meta() -> Dictionary:
 	if _meta.is_empty():
 		_meta = Core.read_json("res://models/alien.json")
-		if _meta.has("reptilian"): ReptBody.tune(_meta.reptilian)   # the rebuilt reptilian's leaner frame
+		if _meta.has("reptilian"):
+			ReptBody.tune(_meta.reptilian)   # the rebuilt reptilian's leaner frame
+			_meta["reptilian_brute"] = ReptBody.brute_meta(_meta.reptilian)
 	return _meta
 
+## A variant ("reptilian_brute") is its species' glb built to its own alien.json entry.
+static func species_of(key: String) -> String:
+	return key.get_slice("_", 0)
+
 static func has(kind: String) -> bool:
-	return meta().has(kind) and ResourceLoader.exists("res://models/alien_%s.glb" % kind)
+	return meta().has(kind) and ResourceLoader.exists("res://models/alien_%s.glb" % species_of(kind))
 
 var M: Dictionary
 var kind := ""
@@ -28,7 +34,7 @@ var hair: Node3D
 var jaw_k := 0.0
 
 func build(c: Node3D, k: String) -> void:
-	kind = k
+	kind = species_of(k)
 	M = meta()[k]
 	# the glb is read and its parts merged once per species (tens of milliseconds, a visible hitch when the occupants
 	# came out at the crash, more on a phone); every alien after that shares the merged meshes
@@ -63,7 +69,8 @@ static func _template(k: String) -> Dictionary:
 	for i in 8: names.append("limb%d" % i)
 	for i in int(Mk_.ntail): names.append("tail%d" % i)
 	for i in int(Mk_.nxl): names.append("xleg%d" % i)
-	var scn := Core.scene("res://models/alien_%s.glb" % k)
+	var sp := species_of(k)
+	var scn := Core.scene("res://models/alien_%s.glb" % sp)
 	# the head keeps its moving bits (jaw, mandibles, hair) and the torso its wings as live nodes; the rest is merged
 	var live := {"head": ["jaw", "mand0", "mand1", "hair"], "torso": ["wing0", "wing1"]}
 	for nm in names:
@@ -80,7 +87,7 @@ static func _template(k: String) -> Dictionary:
 				x.transform = xf
 				for sub in x.find_children("*", "MeshInstance3D", true, false) + ([x] if x is MeshInstance3D else []):
 					(sub as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-					if k == "reptilian": (sub as MeshInstance3D).mesh = ReptBody.reskin((sub as MeshInstance3D).mesh, float(Mk_.head))
+					if sp == "reptilian": (sub as MeshInstance3D).mesh = ReptBody.reskin((sub as MeshInstance3D).mesh, float(Mk_.head))
 				for sub in x.find_children("*", "", true, false): sub.owner = x
 				var ps := PackedScene.new()
 				ps.pack(x)
@@ -88,7 +95,7 @@ static func _template(k: String) -> Dictionary:
 				keep.append(ps)
 		out[nm] = {"mesh": OpRig._merge(n), "keep": keep}
 	scn.free()
-	if k == "reptilian": ReptBody.rebuild(out, Mk_)
+	if sp == "reptilian": ReptBody.rebuild(out, Mk_)
 	return out
 
 ## Build every species' parts ahead (during loading), so no alien is the first of its kind mid-mission.
@@ -123,17 +130,19 @@ func pose(c: Char) -> void:
 	var sway := (-sinP * 0.016 * mv + sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh
 	var bob := (0.5 + 0.5 * cos(2 * p)) * (0.014 + 0.02 * run) * Hh * mv
 	var br := sin(G.t * 1.3 + c.seed) * 0.004
-	var kneel := c.pose == "kneel" or c.pose == "plead"
+	var crouch := c.pose == "crouch"   # bent double to get through a door too low for it (the reptilian brute)
+	var kneel := c.pose == "kneel" or c.pose == "plead" or crouch
 	var pelY := Hh * (0.525 - hunch * 0.3) - bob
 	var lean := (0.025 + amp * 0.035 + run * 0.09 + hunch) * Hh
 	var pz := 0.0
-	if kneel: pelY = Hh * 0.3
+	if kneel: pelY = Hh * (0.24 if crouch else 0.3)
 	var tw := cosP * 0.032 * Hh * mv * (0.3 if c.aim > 0.5 else 1.0)
 	setp.call(2, sway, pelY, pz)
-	setp.call(1, sway * 0.6, pelY + 0.31 * Hh + br, pz + lean)
-	setp.call(0, sway * 0.4, pelY + 0.42 * Hh + br, pz + lean * 1.2 + 0.01)
-	var ny := pelY + 0.29 * Hh + br
-	var nz := pz + lean
+	var cy := 0.24 if crouch else 0.31   # crouched: chest folded forward over the knees, head low
+	setp.call(1, sway * 0.6, pelY + cy * Hh + br, pz + lean + (0.14 * Hh if crouch else 0.0))
+	setp.call(0, sway * 0.4, pelY + (0.31 if crouch else 0.42) * Hh + br, pz + lean * 1.2 + 0.01 + (0.24 * Hh if crouch else 0.0))
+	var ny := pelY + (0.22 if crouch else 0.29) * Hh + br
+	var nz := pz + lean + (0.14 * Hh if crouch else 0.0)
 	var sx := 0.105 * Hh * w
 	var hx := 0.055 * Hh * w
 	setp.call(3, -sx + sway * 0.6, ny, nz - tw)
@@ -161,14 +170,16 @@ func pose(c: Char) -> void:
 		var off := sqrt(maxf(L * L - d * d / 4, 0))
 		out[e[2]] = (out[e[1]] + out[e[0]]) * 0.5 + f * (off * (-1.0 if kind == "insectoid" else 1.0)) + r * (e[3] * off * 0.12)
 	# hands: the base pose (hands up when pleading, else hanging and swinging), then each species' own
-	if kneel:
+	if crouch:
+		setp.call(7, -sx * 1.3, pelY + 0.02 * Hh, nz + 0.1 * Hh); setp.call(8, sx * 1.3, pelY + 0.02 * Hh, nz + 0.1 * Hh)
+	elif kneel:
 		setp.call(7, -sx * 1.5, ny + 0.12 * Hh, nz - 0.04 * Hh); setp.call(8, sx * 1.5, ny + 0.12 * Hh, nz - 0.04 * Hh)
 	else:
 		var sw2 := 0.15 * Hh * mv * (1 + run * 0.4)
 		var up := run * 0.13 * Hh
 		setp.call(7, -sx * 1.22, pelY + 0.03 * Hh + up + maxf(0, -cosP) * up, nz * 0.5 - cosP * sw2 + up * 0.6)
 		setp.call(8, sx * 1.22, pelY + 0.03 * Hh + up + maxf(0, cosP) * up, nz * 0.5 + cosP * sw2 + up * 0.6)
-	_arms(c, kneel, sx, mv)
+	_arms(c, kneel and not crouch, sx, mv)
 
 ## alienArms(): species arm poses, then elbows by two-bone IK at each species' arm length.
 func _arms(c: Char, hy: bool, sx: float, mv: float) -> void:
@@ -262,11 +273,11 @@ func draw(c: Char, dt: float) -> void:
 		var ap: Vector3 = p[2] - fw * 0.05 * h - up * 0.03 * h
 		for i in nt:
 			var t := float(i) / (nt - 1)
-			var pitch := -0.62 + 0.95 * t
+			var pitch := lerpf(ReptBody.TAIL.pitch0, ReptBody.TAIL.pitch1, t) if kind == "reptilian" else -0.62 + 0.95 * t
 			var sw := sin(G.t * 1.5 - i * 0.5 + c.seed) * (0.05 + minf(c.speed_now, 5) * 0.02) * i
 			var aq := ap + (fw * -cos(pitch) + Vector3.UP * sin(pitch) + lf * sw).normalized() * 0.1 * h * (1 - t * 0.2)
 			var y3 := aq - ap
 			var ln3 := maxf(y3.length(), 1e-4)
-			var rad := h * lerpf(0.048 if kind == "reptilian" else 0.064, 0.011, pow(t, 0.8))
+			var rad := h * (lerpf(ReptBody.TAIL.r0, ReptBody.TAIL.r1, pow(t, ReptBody.TAIL.curve)) if kind == "reptilian" else lerpf(0.064, 0.011, pow(t, 0.8)))
 			_place("tail%d" % i, ap + y3 * 0.5, OpRig.basis_y(y3 / ln3, Vector3.UP), Vector3(rad, ln3, rad))
 			ap = aq
