@@ -342,15 +342,56 @@ func _build_menu() -> void:
 	var c4 := _col(flow, 200)
 	var go := _btn(c4, "DEPLOY", _deploy)
 	go.custom_minimum_size = Vector2(200, 60); go.add_theme_font_size_override("font_size", 24)
+	var acts := HFlowContainer.new(); acts.add_theme_constant_override("h_separation", 6); acts.add_theme_constant_override("v_separation", 6)
+	c4.add_child(acts)
 	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
 	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
 	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
-	_btn(c4, "PLAY BRIEFING ›", _brief_open)
-	rec_btn = _btn(c4, "", _record_open)
-	_btn(c4, "README · CONTROLS", _help_open)
+	var bb := _btn(acts, "PLAY BRIEFING ›", _brief_open)
+	rec_btn = _btn(acts, "", _record_open)
+	var hb := _btn(acts, "README · CONTROLS", _help_open)
+	for b in [bb, rec_btn, hb]: b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_ui = {"pc": pc, "flow": flow, "c1": c1, "c2": c2, "c3": c3, "c4": c4, "go": go, "acts": acts, "brief": bb, "help": hb}
+	menu.resized.connect(_menu_layout)
+	_menu_layout()
 	_mark_sel()
 	_record_badge()
 	_site_card()
+
+## The bottom console's two layouts. On a short screen (a phone in landscape: the touch UI is 560 rows tall, PR 101)
+## the full console covered everything below the big screen, the watch desk with its red folders included. There it
+## goes compact: the site card drops its weather and blurb lines, the hotspot and contact pickers sit on one row
+## each, and DEPLOY has the briefing / record / controls buttons in a short row under it, so the console ends below the
+## watch desk (MENU_COMPACT_H rows or less; --menu checks it).
+var menu_ui := {}
+var menu_compact := false
+const MENU_COMPACT_BELOW := 640.0
+func _menu_layout() -> void:
+	if menu_ui.is_empty() or not is_instance_valid(menu): return
+	var c := menu.size.y < MENU_COMPACT_BELOW
+	menu_compact = c
+	var sb: StyleBoxFlat = (menu_ui.pc as PanelContainer).get_theme_stylebox("panel")
+	sb.content_margin_top = 10.0 if c else 16.0; sb.content_margin_bottom = 10.0 if c else 16.0
+	(menu_ui.flow as HFlowContainer).add_theme_constant_override("h_separation", 18 if c else 28)
+	site_lbls[1].add_theme_font_size_override("font_size", 22 if c else 28)
+	site_lbls[2].visible = not c; site_lbls[3].visible = not c
+	(menu_ui.c1 as Control).custom_minimum_size.x = 250.0 if c else 360.0
+	site_lbls[3].custom_minimum_size.x = 250.0 if c else 360.0
+	(menu_ui.c2 as Control).custom_minimum_size.x = 400.0 if c else 300.0
+	(menu_ui.c4 as Control).custom_minimum_size.x = 250.0 if c else 200.0
+	(menu_ui.go as Control).custom_minimum_size = Vector2(250, 44) if c else Vector2(200, 60)
+	for b in [menu_ui.brief, rec_btn, menu_ui.help]: (b as Button).add_theme_font_size_override("font_size", 13 if c else 15)
+	(menu_ui.brief as Button).text = "BRIEFING ›" if c else "PLAY BRIEFING ›"
+	(menu_ui.help as Button).text = "CONTROLS" if c else "README · CONTROLS"
+	_record_badge()
+	for col in [menu_ui.c1, menu_ui.c2, menu_ui.c3, menu_ui.c4]: (col as VBoxContainer).add_theme_constant_override("separation", 3 if c else 6)
+	# let the console shrink back to its content (a PanelContainer keeps its old size otherwise)
+	# (it grows upward from the bottom edge, so pin its top to its content height rather than setting its size)
+	(func():
+		if not is_instance_valid(menu_ui.pc): return
+		var pc: Control = menu_ui.pc
+		pc.offset_top = -pc.get_combined_minimum_size().y; pc.offset_bottom = 0.0
+		pc.resized.emit()).call_deferred()
 
 func _pick_site(id: String) -> void:
 	map_sel = id
@@ -383,7 +424,7 @@ var rec_box: Control
 
 func _record_badge() -> void:
 	var u = Profile.user()
-	rec_btn.text = "SERVICE RECORD · " + (u.name if u != null else "guest")
+	rec_btn.text = ("RECORD" if menu_compact else "SERVICE RECORD · " + (u.name if u != null else "guest"))
 
 ## The opening briefing, on demand from the menu (Briefing overlay; Raybon took it out of the DEPLOY path on Dec 7).
 var brief: Briefing
@@ -610,6 +651,14 @@ func _menu_test(a: Array) -> void:
 	var fails: Array = []
 	for i in 90: await get_tree().process_frame
 	await _save(out + "/menu_desert.png")
+	# the red folders on the watch desk: four of them, in view above the console panel
+	var fp: Vector2 = room.cam.unproject_position(room.folders.global_position)
+	var vr: Vector2 = get_viewport().get_visible_rect().size
+	print("folders: %d on the watch desk, on screen at %s of %s" % [room.folders.get_child_count(), fp, vr])
+	var pc_top: float = (menu_ui.pc as Control).global_position.y
+	for k in ["c1", "c2", "c3", "c4"]: print("  %s at %s size %s" % [k, (menu_ui[k] as Control).position, (menu_ui[k] as Control).size])
+	print("console %s: top at %.0f of %.0f rows, tasked line at %.0f" % ["compact" if menu_compact else "full", pc_top, vr.y, tasked.position.y])
+	if room.folders.get_child_count() != 4 or fp.x < 0 or fp.x > vr.x or fp.y < 0 or fp.y + 12.0 > pc_top: fails.append("folders not in view")
 	map_btns[1].emit_signal("pressed")
 	for i in 150: await get_tree().process_frame
 	await _save(out + "/menu_antarctic.png")
