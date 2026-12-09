@@ -11,7 +11,8 @@ extends RefCounted
 ## The head (with its jaw), hands, feet and tail keep their baked shapes and get the new skin.
 ## Everything is built once per session and shared by every reptilian.
 
-## Shoulder/hip spread factor (alien.json had 1.55: shoulders 0.38 m out, a hulking box). Leaner frame.
+## Shoulder/hip spread the body geometry is drawn for (alien.json had 1.55: shoulders 0.38 m out, a hulking box);
+## a wider build (BUILD.w, BRUTE.w) pushes the shoulders out from here.
 const W := 1.3
 ## Metres of skin one tile of the scale texture covers (14 scales across, so a scale is about 2.5 cm).
 const TILE := 0.34
@@ -30,7 +31,7 @@ const REF_H := 2.35
 ## The brute (Raybon, Dec 9): one 12 ft reptilian per reptilian craft, heavier built, climbs out last after the
 ## breach. Height (m), shoulder spread (alien.json w), girth of torso and legs, extra on the arms, and hit points
 ## times a reptilian's: 160 -> 1680, so carbine body hits (34) to put him down go 5 -> 50, head hits 3 -> 23.
-const BRUTE := {"h": 3.66, "w": 1.62, "bulk": 1.45, "arm": 1.22, "hp_x": 10.5}
+const BRUTE := {"h": 3.66, "w": 1.75, "bulk": 1.6, "arm": 1.22, "hp_x": 10.5}
 
 ## alien.json entry for the brute, from the (tuned) reptilian one.
 static func brute_meta(R: Dictionary) -> Dictionary:
@@ -39,6 +40,7 @@ static func brute_meta(R: Dictionary) -> Dictionary:
 	M.h = BRUTE.h
 	M.w = BRUTE.w
 	M.bulk = BRUTE.bulk
+	M.arm_x = BRUTE.arm
 	M.scale.torso = [BRUTE.h, BRUTE.h, BRUTE.h]
 	for nm in ["head", "foot0", "foot1"]:
 		var a: Array = R.scale[nm]
@@ -49,8 +51,14 @@ static func brute_meta(R: Dictionary) -> Dictionary:
 	return M
 
 ## The leaner frame in alien.json terms: narrower shoulders and hips, slimmer hands and feet (baked for the bulky body).
+## Build of the regular reptilian (Raybon, Dec 9 afternoon: thicker and more muscular than PR 156's lean frame, still
+## well short of the brute): shoulder spread, girth of torso and legs, extra on the arms. 1.3 / 1.0 / 1.0 was the lean one.
+const BUILD := {"w": 1.5, "bulk": 1.38, "arm": 1.15}
+
 static func tune(M: Dictionary) -> void:
-	M.w = W
+	M.w = BUILD.w
+	M.bulk = BUILD.bulk
+	M.arm_x = BUILD.arm
 	for nm in ["hand0", "hand1"]: M.scale[nm] = [0.88, 0.92, 0.88]
 	for nm in ["foot0", "foot1"]: M.scale[nm] = [1.2, 1.2, 1.2]   # raptor_foot is drawn for a 2 m animal; this one is 2.38 m
 
@@ -121,7 +129,7 @@ static func rebuild(parts: Dictionary, M: Dictionary) -> void:
 		var Lm: float = float(L[i]) * h
 		var arm := i < 4
 		var upper := i % 2 == 0
-		var ab := bulk * (BRUTE.arm if bulk > 1.0 else 1.0)
+		var ab := bulk * float(M.get("arm_x", 1.0))
 		if arm and upper: parts[nm].mesh = upper_arm(S, Lm, h, ab)
 		elif arm: parts[nm].mesh = forearm(S, bone, gear, glow, Lm, h, i == 3, ab)
 		elif upper: parts[nm].mesh = thigh(S, Lm, h, bulk)
