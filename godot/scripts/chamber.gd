@@ -113,7 +113,8 @@ func open() -> void:
 		if _cut[k] != null: (craft.hull_meshes[k] as MeshInstance3D).mesh = _cut[k]
 	G.wreck["chamber"] = self
 	var hs = G.mission.get("hatch") if G.mission else null   # the hatch's dark stand-in opening: the room is the way in now
-	if hs and is_instance_valid(hs) and hs.get("void") and is_instance_valid(hs.void): hs.void.queue_free()
+	var vm = hs.get("void_mi") if hs and is_instance_valid(hs) else null
+	if vm and is_instance_valid(vm): vm.queue_free()
 
 # ---------------------------------------------------------------- frame helpers
 func to_w(x: float, y: float, z: float) -> Vector3:

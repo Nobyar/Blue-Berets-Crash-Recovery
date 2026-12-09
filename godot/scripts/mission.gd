@@ -26,6 +26,20 @@ const WRECK_HOLD := 33.0
 const CONVOY_GAP := 70.0   # metres the team's 4x4 keeps behind the player's truck along its track
 const PARK_GAP := 28.0     # once the player is out: stop this far short along the track (within ~33 m of the truck)
 const PARK_R := 34.0       # and dismount once stopped within this of it
+## The team opens up the moment a fight starts and keeps it loud, but leaves the kills to the player (Raybon, Dec 9:
+## the player should land 80-85% of them). Most rounds crack past a metre or two wide or kick dirt at the feet; the
+## few that land wound but stop short of killing, except on the odd alien the team is allowed to finish (TEAM_KILL_P)
+## or one the player has left alone for a long while (a safety net so the team can't be overrun by a sleeping player).
+const TEAM_RANGE := 150.0                 # m: teammates open fire on any hostile in sight this close (was 90)
+const TEAM_HIT := 0.12                    # share of rifle rounds put on the body
+const TEAM_HIT_OWN := 0.35                # on an alien the team may finish (TEAM_KILL_P): the old, true rate
+const TEAM_MISS := Vector2(0.8, 2.2)      # m: how wide of the target a near miss passes
+const TEAM_KILL_P := 0.18                 # share of hostiles the team may finish off themselves (dealt out evenly, not by dice)
+const TEAM_WOUND := 0.35                  # otherwise team hits leave at least this share of its health
+const TEAM_TAKEOVER := 25.0               # s an alien has been in the fight with the player not firing (TEAM_IDLE) before the team finishes it
+const TEAM_IDLE := 8.0
+const TEAM_TAKEOVER_DRIVE := 8.0          # s, instead, while the player is at the wheel (a teammate on the .50 can't wait on him)
+var team_quota := randf()                 # running tally for TEAM_KILL_P: each hostile adds it, a whole one is the team's
 
 var world: Node3D
 var fob: Node3D
@@ -43,12 +57,16 @@ var objective := ""
 var objsub := ""
 var fix := Vector3.INF      # compass fix from the psionic assets / spotters
 var fix_label := ""
+var hatch_dist := -1.0    # metres to the hatch by way of the compass point (HATCH fix), for the compass label
+var hatch_round := false   # the HATCH fix is leading round the hull, not straight at the hatch
+var hatch_reach := false   # close enough to place the charge
 var ping_cd := 0.0
 var lz := Vector3.INF
 var lz_node: Node3D
 var item: Node3D
 var chamber: Chamber   # the room behind the hatch (chamber.gd): built while the team drives in, opened by the breach
 var hatch_mark: Node3D
+var hatch: CraftHatch     # the species' hatch model on the wreck (craft_hatch.gd)
 var charge_t := -1.0
 var timers: Array = []
 var team_mounted := false
@@ -197,6 +215,7 @@ func tick(dt: float) -> void:
 	if world.bunker:
 		world.bunker.tick(dt)
 		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
+		if player.cam: world.bunker.show_rooms(player.cam.global_position)
 	world.under_k = lerpf(world.under_k, 1.0 if world.bunker and world.bunker.under else 0.0, minf(1.0, dt * 2.5))
 	if G.phase == "intercept" and objective == "INTERCEPT":
 		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
@@ -274,9 +293,17 @@ func _phase(dt: float) -> void:
 			G.radio("a1", "Popping flares. Marking the perimeter.")
 			G.radio("viewer", "I can feel the heat from here. It is not all fire.")
 			_flares()
+		if arrived and not hatch_open:
+			var rs: Array = c._route_step(player.pos)
+			fix = rs[0]; fix_label = "HATCH"
+			hatch_round = fix != c.hatch_p
+			hatch_dist = rs[1]
+			hatch_reach = c.near_hatch(player.pos)
+		elif hatch_open and fix_label == "HATCH":
+			fix = c.hatch_p; hatch_round = false; hatch_reach = false
 		var live := live_aliens()
 		if not visited: objsub = "Wreck %d m" % d
-		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Find the hatch on the hull and place a breaching charge (F)"
+		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Follow HATCH on the compass to the breach point, then place a charge (F)"
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
@@ -390,26 +417,21 @@ func on_wreck_settled(c: Node3D) -> void:
 	G.radio("lead", G.pick(["Impact. All elements, sound off, then move to the site.", "Quiet on the net. All elements, converge on the crash. Slow."]))
 	later(9.0, func(): G.radio("a2", G.pick(["No wind. No insects. Nothing.", "Nobody trained us for what is in there."])))
 	_spawn_occupants(c)
-	chamber = Chamber.new()
-	world.add_child(chamber)
-	chamber.prepare(c)
 	if horror: horror.on_secure()
 	# LZ 230 m from the wreck toward the FOB
 	var F: Vector3 = Core.LM.fob
 	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
 	lz = Vector3(clampf(c.pos.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(c.pos.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
 	lz.y = Core.height_at(lz.x, lz.z)
-	# breach point marking: paint ring and a chemlight
-	hatch_mark = Node3D.new()
-	world.add_child(hatch_mark)
-	hatch_mark.global_position = c.hatch_p
-	var tor := TorusMesh.new(); tor.inner_radius = 0.7; tor.outer_radius = 0.82
-	var ring := Mk.inst(hatch_mark, tor, Mk.emissive(Color(1.0, 0.85, 0.2), 1.5), Vector3.ZERO, Vector3(PI / 2, 0, 0))
-	ring.look_at_from_position(c.hatch_p, c.hatch_p + c.hatch_n, Vector3.UP)
-	ring.rotate_object_local(Vector3.RIGHT, PI / 2)
-	var cl := OmniLight3D.new(); cl.light_color = Color(0.3, 1.0, 0.4); cl.omni_range = 6; cl.light_energy = 1.5
-	hatch_mark.add_child(cl)
-	cl.position = c.hatch_n * 0.6
+	# the species' hatch on the hull (craft_hatch.gd), and the team's marking on it: a thin paint line and a
+	# chemlight, only noticeable up close (hatch_mark.gd)
+	if hatch: hatch.queue_free()
+	hatch = CraftHatch.build(world, c)
+	hatch_mark = HatchMark.build(world, c, hatch)
+	# the room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd)
+	chamber = Chamber.new()
+	world.add_child(chamber)
+	chamber.prepare(c)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos
@@ -428,6 +450,11 @@ func _flares() -> void:
 			fx.append({"kind": "flare", "light": fl, "t": 0.0}))
 
 # ---------------------------------------------------------------- occupants
+## Occupants per craft (Raybon, Dec 9): greys 4, insectoids 7, reptilians 5, Nordics 3. INSIDE of them stay in the
+## hull and come out after the breach; the rest are already out round the wreck when the team arrives.
+const OCCUPANTS := {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}
+const INSIDE := {"grey": 1, "insectoid": 3, "reptilian": 2, "nordic": 1}
+
 func _spawn_occupants(c: Node3D) -> void:
 	var sp: String = c.species
 	var wp: Vector3 = c.pos
@@ -454,19 +481,24 @@ func _spawn_occupants(c: Node3D) -> void:
 		a.yaw = Core.yaw_to(player.pos.x - a.pos.x, player.pos.z - a.pos.z)
 		a.visible = true
 		return a
+	# OCCUPANTS aboard in all; INSIDE of them stay in the hull until the breach, the rest are out round the wreck
+	var n_out: int = OCCUPANTS[sp] - INSIDE[sp]
 	match sp:
 		"grey":
-			out.call("stare", {"hostile": true}); mk.call("stare", {"hostile": true, "delay": 1.5}); mk.call("flee", {})
+			# two starers and one playing dead outside; the runner bolts from the hatch
+			for i in n_out - 1: out.call("stare", {"hostile": true})
+			mk.call("flee", {})
 			var d: Char = out.call("playdead", {}); d.pose = "down"; d.fall_over(Vector3.RIGHT)
 		"insectoid":
-			for i in 2: out.call("swarm", {"hostile": true, "life": randf_range(20, 34)})
-			for i in 4: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
+			for i in n_out: out.call("swarm", {"hostile": true, "life": randf_range(20, 34)})
+			for i in INSIDE[sp]: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
 		"reptilian":
-			out.call("stalk", {"hostile": true}); mk.call("stalk", {"hostile": true, "delay": 1.0})
+			for i in n_out - 1: out.call("stalk", {"hostile": true})
+			for i in INSIDE[sp]: mk.call("stalk", {"hostile": true, "delay": 1.0 + i * randf_range(1.6, 2.6)})
 			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
 		"nordic":
-			out.call("plead", {})
-			for i in 2: mk.call("plead", {"delay": i * 1.5})
+			for i in n_out: out.call("plead", {})
+			for i in INSIDE[sp]: mk.call("plead", {"delay": i * 1.5})
 
 func _release_occupants() -> void:
 	var i := 0
@@ -643,19 +675,35 @@ func _hurt_human(h: Variant, dmg: float) -> void:
 
 func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 	if a.dead: return
+	if _src == "team" and not team_may_kill(a): dmg = minf(dmg, maxf(0.0, a.hp - a.hp_max * TEAM_WOUND))
 	a.hp -= dmg
 	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
 	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
 	if a.beh == "playdead": a.hp = 0
 	if a.hp <= 0:
-		_kill(a, dir, "shot")
+		_kill(a, dir, "shot", _src)
 		if _src == "player" and killcam: killcam.maybe(a, dir)
 
-func _kill(a: Char, dir: Vector3, _how: String) -> void:
+func _kill(a: Char, dir: Vector3, _how: String, by := "") -> void:
 	a.fall_over(dir)
 	a.hostile = false
 	if horror: horror.on_kill(a)
 	G.stats.killed += 1
+	var k: String = by if by in ["player", "team"] else "other"
+	G.stats["kills_" + k] = G.stats.get("kills_" + k, 0) + 1
+
+## May a teammate's round (rifle or .50) finish this hostile? See TEAM_*. The first ask (a teammate opening up on it)
+## deals it its share of the quota and starts its TEAM_TAKEOVER clock.
+func team_may_kill(a: Char) -> bool:
+	if not a.has_meta("team_kill"):
+		team_quota += TEAM_KILL_P
+		a.set_meta("team_kill", team_quota >= 1.0)
+		if team_quota >= 1.0: team_quota -= 1.0
+		a.set_meta("fight_t", G.t)
+	if a.get_meta("team_kill"): return true
+	if player.dead: return true
+	var wait: float = TEAM_TAKEOVER_DRIVE if player.veh else TEAM_TAKEOVER
+	return G.t - float(a.get_meta("fight_t")) > wait and G.t - player.last_shot > TEAM_IDLE
 
 func _aliens(dt: float) -> void:
 	for a in G.aliens:
@@ -733,7 +781,7 @@ func _team(dt: float) -> void:
 		var sp := 1.4 if dist < 4 else (4.4 if dist < 15 else 6.8)
 		# engage
 		var tgt: Char = null
-		var bd := 90.0
+		var bd := TEAM_RANGE
 		for a in hostiles:
 			var d = c.pos.distance_to(a.pos)
 			if d < bd and Core.terrain_los(c.center(), a.center()): bd = d; tgt = a
@@ -746,13 +794,35 @@ func _team(dt: float) -> void:
 				c.fire_cd = randf_range(0.15, 0.25)
 				if randf() < 0.18: c.fire_cd = randf_range(0.8, 1.6)
 				var from = c.center() + Vector3(0, 0.3, 0)
-				var to = tgt.center() + Vector3(randf_range(-0.5, 0.5), randf_range(-0.4, 0.4), randf_range(-0.5, 0.5))
+				G.stats.team_shots = G.stats.get("team_shots", 0) + 1
+				var hit := randf() < (TEAM_HIT_OWN if team_may_kill(tgt) else TEAM_HIT)
+				var to: Vector3 = tgt.center() + Vector3(randf_range(-0.3, 0.3), randf_range(-0.3, 0.3), randf_range(-0.3, 0.3))
+				if not hit: to = near_miss(from, tgt)
 				tracer(from + Core.fwd_of(c.yaw) * 0.7, to, Color(1.0, 0.75, 0.4))
 				G.sfx("car" + str(1 + randi() % 3), from, -8, randf_range(0.95, 1.05), 600)
-				if randf() < 0.35: damage_char(tgt, 20.0, (to - from).normalized(), "team")
+				if hit: damage_char(tgt, 20.0, (to - from).normalized(), "team")
 		else:
 			c.move_toward(goal, sp, dt, 1.2)
 		c.animate(dt)
+
+## Where a teammate's near miss ends: a metre or two to the side of / over the target, or in the dirt at its feet,
+## carried on past it, with a puff where it lands in the ground.
+func near_miss(from: Vector3, a: Char) -> Vector3:
+	var c: Vector3 = a.center()
+	var d: Vector3 = (c - from).normalized()
+	var side: Vector3 = d.cross(Vector3.UP).normalized()
+	if side == Vector3.ZERO: side = Vector3.RIGHT
+	var w: float = randf_range(TEAM_MISS.x, TEAM_MISS.y) * (1.0 if randf() < 0.5 else -1.0)
+	var p: Vector3 = c + side * w + Vector3(0, randf_range(-1.4, 1.0), 0)
+	var e: Vector3 = p + (p - from).normalized() * randf_range(2.0, 14.0)
+	var gy: float = Core.height_at(e.x, e.z)
+	if p.y < Core.height_at(p.x, p.z) + 0.05:
+		p.y = Core.height_at(p.x, p.z) + 0.02; e = p
+		impact_fx(p, Vector3.UP)
+	elif e.y < gy + 0.05:
+		e.y = gy + 0.02
+		impact_fx(e, Vector3.UP)
+	return e
 
 ## The truck the player is driving or riding the gun of, if any.
 func lead_truck() -> Node3D:
@@ -941,7 +1011,8 @@ func interact() -> void:
 			var pack := BreachCharge.new()
 			pack.name = "charge"
 			world.add_child(pack)
-			pack.mount(craft.hatch_p, craft.hatch_n)
+			var ca: Array = hatch.charge_at() if hatch else [craft.hatch_p, craft.hatch_n]
+			pack.mount(ca[0], ca[1])
 			pack.tick(charge_t)
 			fx.append({"kind": "charge", "node": pack, "t": 0.0})
 			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
@@ -976,8 +1047,10 @@ func _breach() -> void:
 	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
 	for f in fx:
 		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
-	var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
-	hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
+	if hatch: hatch.blow(craft.hatch_stand_p)   # the door is thrown off; the dark behind it shows in the frame
+	else:
+		var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
+		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
 	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
 	world.add_child(ember); ember.global_position = p + craft.hatch_n
 	if chamber: chamber.open()
