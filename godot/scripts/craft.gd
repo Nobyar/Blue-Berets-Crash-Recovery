@@ -335,7 +335,7 @@ func _fall(dt: float) -> void:
 		settle_t += dt
 		if vel.length() < 2.0 or settle_t > 6.0:
 			if dry: state = "wrecked"   # the landing test only wants where it stops
-			else: _settle()
+			else: _settle(true)
 
 ## crashScar() in 05a_wreck.js: the long furrow the craft ploughed coming in. The recorded slide, stretched back along
 ## the line it came in on to 5.5-7 hulls long, gouged into the ground with spoil banks shoved up either side (kept off
@@ -493,7 +493,10 @@ const WRECK_DIG := 0.3         # ...by this much, metres
 const WRECK_SINK_MAX := 0.16   # never sunk deeper than this fraction of R below where it came to rest
 const WRECK_TILT := {"grey": 0.14, "insectoid": 0.14, "reptilian": 0.12, "nordic": 0.06}   # random lean off the slope, radians
 
-func _settle() -> void:
+## staged (the game's own crash): the hatch search and the site's story run on the next frame, and the hatch model is
+## built over the frames after (CraftHatch.build_staged): done all at once, the impact froze the game for 70-130 ms
+## here, most of a second on a phone. Direct calls (tests) settle whole, at once.
+func _settle(staged := false) -> void:
 	state = "wrecked"
 	vel = Vector3.ZERO
 	if trail: trail.emitting = false
@@ -516,17 +519,13 @@ func _settle() -> void:
 	# the hatch search found only underside, leaving the hatch inside the hull out of reach.
 	var g0 := Core.height_at(pos.x, pos.z)
 	var under := {}
-	for mi in hull_meshes:
-		var m3 := mi as MeshInstance3D
+	prep_wreck()   # the skin's vertices, gathered once at load (glow shells left out)
+	for k in hull_meshes.size():
+		var m3 := hull_meshes[k] as MeshInstance3D
 		var xf: Transform3D = Transform3D(b, Vector3.ZERO) * hull.transform * (global_transform.affine_inverse() * m3.global_transform)
-		for si in m3.mesh.get_surface_count():
-			var mat := m3.get_surface_override_material(si)
-			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD: continue   # glow shells
-			var vs: PackedVector3Array = m3.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
-			for v0 in vs:
-				var v := xf * v0
-				var cell := Vector2i(floori(v.x), floori(v.z))
-				if not under.has(cell) or v.y < under[cell]: under[cell] = v.y
+		for v in xf * (_wreck_prep[k][3] as PackedVector3Array):
+			var cell := Vector2i(floori(v.x), floori(v.z))
+			if not under.has(cell) or v.y < under[cell]: under[cell] = v.y
 	var cl: Array = []
 	for cell: Vector2i in under:
 		cl.append(under[cell] - (Core.height_at(pos.x + cell.x + 0.5, pos.z + cell.y + 0.5) - g0))
@@ -550,6 +549,9 @@ func _settle() -> void:
 	smoke.emitting = true
 	if species == "reptilian":
 		fire = _emitter("fire"); fire.emitting = true
+	if staged:
+		await get_tree().process_frame
+		if not is_inside_tree(): return
 	# hatch: on the side facing the FOB, on the hull's rim
 	var F: Vector3 = Core.LM.fob
 	var to := Vector3(F.x - pos.x, 0, F.z - pos.z).normalized()
@@ -561,7 +563,10 @@ func _settle() -> void:
 	_hatch_on_skin(side)
 	hatch_stand_p = hatch_stand()
 	_route.clear()
-	if G.mission: G.mission.on_wreck_settled(self)
+	if staged:
+		await get_tree().process_frame   # the site's story (occupants, radio, LZ) on a frame of its own
+		if not is_inside_tree(): return
+	if G.mission: G.mission.on_wreck_settled(self, staged)
 
 ## WRECK_FOOT from src/05a_wreck.js: the hull's ground footprint as circles [x, z, r] in model units, so the player can
 ## walk right up to a long hull (one circle around the reptilian tic-tac kept everyone 21.6 m off its 8.4 m wide body).
@@ -608,12 +613,14 @@ func prep_wreck() -> void:
 		var out := ArrayMesh.new()
 		var mats: Array = []
 		var faces := PackedVector3Array()
+		var seat_set := {}   # the skin's own vertices, each once (meshes repeat a vertex per face), for seating the wreck
 		for si in src.get_surface_count():
 			var mat := m3.get_surface_override_material(si)
 			if mat is BaseMaterial3D and (mat as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
 				out.add_surface_from_arrays(src.surface_get_primitive_type(si), src.surface_get_arrays(si)); mats.append(mat); continue
 			var arr := src.surface_get_arrays(si)
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			for v0 in vs: seat_set[v0] = true
 			for i in vs.size():
 				var v := to_m * vs[i]
 				var k := 1.0 - 0.16 * Core.vnoise(v.x * 0.9 + 3.0, v.z * 0.9 + v.y)
@@ -632,7 +639,7 @@ func prep_wreck() -> void:
 			var base := faces.size()
 			faces.resize(base + ix.size() - ix.size() % 3)
 			for i in faces.size() - base: faces[base + i] = vs[ix[i]]
-		_wreck_prep.append([out, mats, faces])
+		_wreck_prep.append([out, mats, faces, PackedVector3Array(seat_set.keys())])
 
 ## Where a ray from outside first meets the flying craft's skin: {"p": point, "n": outward normal}, or {} on a miss.
 ## The skin (glow shells left out) is gathered once into a TriangleMesh in the hull's own frame, which spins and

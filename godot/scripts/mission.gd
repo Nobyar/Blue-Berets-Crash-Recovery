@@ -155,7 +155,7 @@ func start(w: Node3D, sp: String) -> void:
 	G.craft = craft
 	# build now, under the loading cover, what would otherwise be built mid-mission: the occupants' rigs (they come out
 	# at the crash), the horror ghost's, and the second craft of the "second" ending
-	AlienRig.warm([sp, "grey"] if sp == "nordic" else [sp])
+	AlienRig.warm([sp, "grey"] if sp == "nordic" else ([sp, "reptilian_brute"] if sp == "reptilian" else [sp]))
 	horror.prepare(sp)
 	craft.prep_wreck()   # the dented hull for after the crash, built now under the loading cover
 	craft.skin_ray(Vector3.ZERO, Vector3.UP)   # and the skin the DEW strike sits on, so the first hit doesn't hitch
@@ -409,7 +409,7 @@ func _gust(dir: Vector3, pw: float) -> void:
 	c.emitting = true
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
-func on_wreck_settled(c: Node3D) -> void:
+func on_wreck_settled(c: Node3D, staged := false) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
@@ -426,12 +426,29 @@ func on_wreck_settled(c: Node3D) -> void:
 	# the species' hatch on the hull (craft_hatch.gd), and the team's marking on it: a thin paint line and a
 	# chemlight, only noticeable up close (hatch_mark.gd)
 	if hatch: hatch.queue_free()
+	if chamber and is_instance_valid(chamber): chamber.queue_free()
+	chamber = null
+	if staged: _hatch_staged(c); return
 	hatch = CraftHatch.build(world, c)
 	hatch_mark = HatchMark.build(world, c, hatch)
-	# the room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd)
+	_prepare_chamber(c)
+
+## The room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd).
+func _prepare_chamber(c: Node3D) -> void:
+	if chamber and is_instance_valid(chamber): chamber.queue_free()
 	chamber = Chamber.new()
 	world.add_child(chamber)
 	chamber.prepare(c, hatch)
+
+## The hatch model a step a frame (CraftHatch.build_staged); until it is up, the charge goes on craft.hatch_p.
+func _hatch_staged(c: Node3D) -> void:
+	hatch = null
+	var h: CraftHatch = await CraftHatch.build_staged(world, c)
+	if not is_instance_valid(h): return
+	if c != craft or not is_inside_tree(): h.queue_free(); return
+	hatch = h
+	hatch_mark = HatchMark.build(world, c, hatch)
+	_prepare_chamber(c)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos
@@ -454,6 +471,11 @@ func _flares() -> void:
 ## hull and come out after the breach; the rest are already out round the wreck when the team arrives.
 const OCCUPANTS := {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}
 const INSIDE := {"grey": 1, "insectoid": 3, "reptilian": 2, "nordic": 1}
+## Reptilian craft also carry one brute (ReptBody.BRUTE), on top of OCCUPANTS: he comes out of the hatch this many
+## seconds after the last of the others, bent double under the 2.7 m door frame, and straightens up BRUTE_RISE seconds
+## later as he steps clear of the hull.
+const BRUTE_AFTER := 3.5
+const BRUTE_RISE := 1.6
 
 func _spawn_occupants(c: Node3D) -> void:
 	var sp: String = c.species
@@ -494,7 +516,12 @@ func _spawn_occupants(c: Node3D) -> void:
 			for i in INSIDE[sp]: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
 		"reptilian":
 			for i in n_out - 1: out.call("stalk", {"hostile": true})
-			for i in INSIDE[sp]: mk.call("stalk", {"hostile": true, "delay": 1.0 + i * randf_range(1.6, 2.6)})
+			var last := 0.0
+			for i in INSIDE[sp]:
+				last = 1.0 + i * randf_range(1.6, 2.6)
+				mk.call("stalk", {"hostile": true, "delay": last})
+			# and the brute: 12 ft, ten times the rounds to put down, the last one out of the hatch
+			mk.call("stalk", {"hostile": true, "brute": true, "delay": last + BRUTE_AFTER})
 			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
 		"nordic":
 			for i in n_out: out.call("plead", {})
@@ -507,7 +534,8 @@ func _release_occupants() -> void:
 			a.inside = false
 			a.delay = maxf(0.05, a.delay)
 			# each waits at its own spot in the dark of the chamber, then walks out (_alien_ai)
-			if chamber and chamber.spots.size() > 0:
+			# (not the brute: too tall for the room, he waits out of sight and comes out crouched)
+			if chamber and chamber.spots.size() > 0 and not a.brute:
 				a.pos = chamber.spots[i % chamber.spots.size()]
 				a.yaw = Core.yaw_to(-chamber.transform.basis.z.x, -chamber.transform.basis.z.z)
 				a.visible = true
@@ -541,14 +569,32 @@ func _alien_ai(a: Char, dt: float) -> void:
 		a.delay -= dt
 		if a.delay <= 0:
 			a.hidden = false; a.visible = true
-			if chamber and chamber.opened: a.exit_path = chamber.exit_path(a.pos, a.exit_lane)
+			var hp_: Vector3 = craft.hatch_p
+			if a.brute:
+				# too tall for the door: he comes out crouched, right at the opening
+				a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 0.8
+				a.pose = "crouch"
+				a.yaw = Core.yaw_to(craft.hatch_n.x, craft.hatch_n.z)
+				a.set_meta("rise", BRUTE_RISE)
+				G.radio("a1", "Hatch! Something big coming out. Big! Twelve feet!")
+				a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+			elif chamber and chamber.opened: a.exit_path = chamber.exit_path(a.pos, a.exit_lane)
 			else:
-				var hp_: Vector3 = craft.hatch_p
 				a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
 				a.pos.y = Core.height_at(a.pos.x, a.pos.z)
 		return
 	if not a.exit_path.is_empty():
 		_walk_out(a, dt)
+		return
+	if a.has_meta("rise"):
+		# stepping out of the hull, then standing up to his full height
+		var r: float = a.get_meta("rise") - dt
+		var out := Vector3(craft.hatch_n.x, 0, craft.hatch_n.z).normalized()
+		a.pos += out * 1.2 * dt
+		a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		if r <= BRUTE_RISE * 0.45: a.pose = "stand"
+		if r <= 0: a.remove_meta("rise")
+		else: a.set_meta("rise", r)
 		return
 	if a.stun > 0:  # flashbanged: stands dazed, no moving or shooting
 		a.stun -= dt
