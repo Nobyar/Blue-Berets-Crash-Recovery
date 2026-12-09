@@ -65,6 +65,7 @@ var lz := Vector3.INF
 var lz_node: Node3D
 var item: Node3D
 var hatch_mark: Node3D
+var hatch: CraftHatch     # the species' hatch model on the wreck (craft_hatch.gd)
 var charge_t := -1.0
 var timers: Array = []
 var team_mounted := false
@@ -421,8 +422,11 @@ func on_wreck_settled(c: Node3D) -> void:
 	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
 	lz = Vector3(clampf(c.pos.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(c.pos.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
 	lz.y = Core.height_at(lz.x, lz.z)
-	# breach point marking: a thin paint ring and a chemlight, only noticeable up close (hatch_mark.gd)
-	hatch_mark = HatchMark.build(world, c)
+	# the species' hatch on the hull (craft_hatch.gd), and the team's marking on it: a thin paint line and a
+	# chemlight, only noticeable up close (hatch_mark.gd)
+	if hatch: hatch.queue_free()
+	hatch = CraftHatch.build(world, c)
+	hatch_mark = HatchMark.build(world, c, hatch)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos
@@ -969,7 +973,8 @@ func interact() -> void:
 			var pack := BreachCharge.new()
 			pack.name = "charge"
 			world.add_child(pack)
-			pack.mount(craft.hatch_p, craft.hatch_n)
+			var ca: Array = hatch.charge_at() if hatch else [craft.hatch_p, craft.hatch_n]
+			pack.mount(ca[0], ca[1])
 			pack.tick(charge_t)
 			fx.append({"kind": "charge", "node": pack, "t": 0.0})
 			G.radio("lead", "Charge is on the hatch. Everybody back.", {"pri": 3})
@@ -1004,8 +1009,10 @@ func _breach() -> void:
 	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
 	for f in fx:
 		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
-	var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
-	hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
+	if hatch: hatch.blow(craft.hatch_stand_p)   # the door is thrown off; the dark behind it shows in the frame
+	else:
+		var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
+		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
 	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
 	world.add_child(ember); ember.global_position = p + craft.hatch_n
 	_release_occupants()
