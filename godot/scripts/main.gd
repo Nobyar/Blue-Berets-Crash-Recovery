@@ -78,6 +78,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
+	if args.size() > 0 and args[0] == "--compass": await _compass_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
 	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
@@ -1676,6 +1677,20 @@ func _scene(a: Array) -> void:
 		print("scare eyes ", hz.run_scare("eyes")); await _step(10); await _save(out + "/06f_scare_eyes.png"); await _step(40)
 		hz.say_head("it remembers you", 2.5); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
 		print("horror fired ", hz.fired, " dread %.2f" % hz.v)
+	# the compass leading to the breach point: from the far side of the wreck, then standing at the hatch
+	var far_: Vector3 = c.pos - c.hatch_n * (c.R * 1.6); far_.y = Core.height_at(far_.x, far_.z)
+	P.spawn_at(far_, 0.0)
+	await _step(2)
+	var cf: Vector3 = M.fix
+	P.yaw = Core.yaw_to(cf.x - P.pos.x, cf.z - P.pos.z); P.pitch = -0.05
+	await _step(3)
+	print("compass far side: fix=%s round=%s dist=%.0f" % [M.fix_label, M.hatch_round, M.hatch_dist])
+	await _save(out + "/07a_compass_round.png")
+	var hs0: Vector3 = c.hatch_stand_p
+	P.spawn_at(hs0, Core.yaw_to(c.hatch_p.x - hs0.x, c.hatch_p.z - hs0.z))
+	await _step(3)
+	print("compass at the hatch: reach=%s dist=%.1f" % [M.hatch_reach, M.hatch_dist])
+	await _save(out + "/07a_compass_reach.png")
 	# breach
 	var hp: Vector3 = c.hatch_p
 	var hs: Vector3 = hp + c.hatch_n * 3.0
@@ -2250,6 +2265,72 @@ func _reach_test(a: Array) -> void:
 		if wrecks_ok < seeds: bad += 1
 	print("REACH DONE ", "PASS" if bad == 0 else "FAIL")
 	get_tree().quit(bad)
+
+## Does the compass lead the player to the breach point? For each species and seed, a player starts 40 m from the
+## wreck at eight bearings round it (the far side included) and each step walks toward the compass, through the real
+## Player._collide: "straight" = the old fix (the hatch itself), "route" = craft.hatch_route. A walk succeeds when
+## near_hatch says the charge can go on, within 250 m of walking. Reports success and mean metres walked.
+## Run: ./run.sh -- --compass [seeds] [species,...]   Ends COMPASS DONE PASS when every routed walk gets there.
+func _compass_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	var seeds := int(a[1]) if a.size() > 1 else 4
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	var all_ok := true
+	var SPS := ["grey", "insectoid", "reptilian", "nordic"]
+	for sp in (a[2].split(",") if a.size() > 2 else SPS):
+		var res := {"straight": [0, 0, 0.0], "route": [0, 0, 0.0]}
+		for s in seeds:
+			seed(2000 + s)
+			var c = load("res://scripts/craft.gd").new()
+			world.add_child(c)
+			c.setup(sp)
+			var at: Vector3 = F + Vector3(150.0 * s, 0, 150.0 * SPS.find(sp))
+			for tries in 40:
+				var clear := absf(at.x) < Core.EDGE - 80 and absf(at.z) < Core.EDGE - 80
+				for col in world.colliders:
+					if Vector2(col.x - at.x, col.z - at.z).length() < 60.0: clear = false; break
+				if clear: break
+				at += Vector3(37, 0, -53)
+			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
+			c.position = c.pos; c.visible = true
+			c._settle()
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint()}
+			var pl = load("res://scripts/player.gd").new()
+			for mode in ["straight", "route"]:
+				for k in 8:
+					var b := TAU * k / 8.0
+					pl.pos = c.pos + Vector3(cos(b), 0, sin(b)) * 40.0
+					pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+					var walked := 0.0; var got := false
+					while walked < 250.0:
+						if c.near_hatch(pl.pos): got = true; break
+						var tgt: Vector3 = c.hatch_p if mode == "straight" else c.hatch_route(pl.pos)
+						var to := Vector3(tgt.x - pl.pos.x, 0, tgt.z - pl.pos.z)
+						if to.length() < 0.05: break
+						var p0: Vector3 = pl.pos
+						pl.pos += to.normalized() * minf(0.15, to.length())
+						pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+						pl._collide()
+						pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+						var moved := Vector2(pl.pos.x - p0.x, pl.pos.z - p0.z).length()
+						walked += maxf(moved, 0.15)   # time spent pushing on the hull counts as walking
+					res[mode][1] += 1
+					if got: res[mode][0] += 1; res[mode][2] += walked
+					elif mode == "route":
+						print("  miss ", sp, " seed ", s, " from bearing ", k * 45, " stuck at ", snappedf(pl.pos.distance_to(c.hatch_p), 0.1), " m from the hatch")
+						if OS.has_environment("BB_DBG"): print("    at ", pl.pos, " fix ", c.hatch_route(pl.pos), " stand ", c.hatch_stand_p, " ctr ", c.pos, " foot ", c.footprint())
+			pl.free()
+			c.queue_free()
+			await get_tree().process_frame
+		for mode in ["straight", "route"]:
+			var r: Array = res[mode]
+			print("COMPASS %-10s %-8s reached the breach point %d/%d  mean walk %.0f m" % [sp, mode, r[0], r[1], r[2] / maxf(1, r[0])])
+		if res.route[0] < res.route[1]: all_ok = false
+	print("COMPASS DONE ", "PASS" if all_ok else "FAIL")
+	get_tree().quit(0 if all_ok else 1)
 
 ## --gunner <map> <species> <out>: brings the craft down, puts the player on the .50 of a 4x4 at the FOB and lets the
 ## teammate drive. Reports the drive (top speed, acceleration, turn rate and how fast it changes), where it holds

@@ -517,6 +517,7 @@ func _settle() -> void:
 	hatch_n = side
 	_hatch_on_skin(side)
 	hatch_stand_p = hatch_stand()
+	_route.clear()
 	if G.mission: G.mission.on_wreck_settled(self)
 
 ## WRECK_FOOT from src/05a_wreck.js: the hull's ground footprint as circles [x, z, r] in model units, so the player can
@@ -681,6 +682,79 @@ func _stand_for(hp: Vector3, hn: Vector3, foot: Array) -> Vector3:
 				p.x = f.x + n.x * (f.z + 0.45); p.z = f.y + n.y * (f.z + 0.45)
 	p.y = Core.height_at(p.x, p.z)
 	return p
+
+## Where the compass points on the walk to the hatch (mission HATCH fix): the hatch itself when the straight walk to
+## its standing spot is clear of the hull, otherwise the next turn of the shortest walk round the wreck. The walk is
+## planned once over a ring of points ROUTE_CLEAR metres off the hull's edge plus a lane straight out from the
+## hatch (the nordic boomerang's hatch can sit in its crook), so following the compass leads round to the right spot.
+const ROUTE_CLEAR := 3.0
+const ROUTE_RING := 36
+var _route: Array = []   # [[point, metres from there to the hatch's standing spot], ...]; [0] is the standing spot
+
+func hatch_route(from: Vector3) -> Vector3:
+	return _route_step(from)[0]
+
+## [compass point, metres to walk to the hatch by way of it]
+func _route_step(from: Vector3) -> Array:
+	var foot := footprint()
+	var last := Vector2(hatch_stand_p.x - hatch_p.x, hatch_stand_p.z - hatch_p.z).length()
+	if not _seg_hits_foot(from, hatch_stand_p, foot):
+		return [hatch_p, Vector2(from.x - hatch_p.x, from.z - hatch_p.z).length()]
+	if _route.is_empty(): _plan_route(foot)
+	# standing on (within 1.5 m of) a turn point: look on from that point, so the next leg shows before you're exactly on it
+	var eye := from
+	for nd in _route:
+		if Vector2((nd[0] as Vector3).x - from.x, (nd[0] as Vector3).z - from.z).length() < 1.5: eye = nd[0]; break
+	var best := [Vector3.INF, INF]
+	for nd in _route:
+		var q: Vector3 = nd[0]
+		var d := Vector2(q.x - from.x, q.z - from.z).length()
+		if d < 1.5 or nd[1] == INF or (_seg_hits_foot(from, q, foot) and _seg_hits_foot(eye, q, foot)): continue
+		if d + nd[1] < best[1]: best = [q, d + nd[1]]
+	if best[0] == Vector3.INF:   # tucked in against the hull: step straight out first
+		var out := Vector3(from.x - pos.x, 0, from.z - pos.z).normalized()
+		var q := pos + out * (_foot_edge(out) + ROUTE_CLEAR)
+		q.y = Core.height_at(q.x, q.z)
+		return [q, Vector2(q.x - from.x, q.z - from.z).length() + R * 2.0]
+	best[1] += last
+	return best
+
+func _plan_route(foot: Array) -> void:
+	var pts: Array[Vector3] = [hatch_stand_p]
+	for k in [2.0, 4.0, 7.0, 11.0, 16.0, 24.0]: pts.append(hatch_stand_p + hatch_n * k)
+	for i in ROUTE_RING:
+		var a := TAU * i / ROUTE_RING
+		var dir := Vector3(cos(a), 0, sin(a))
+		pts.append(pos + dir * (_foot_edge(dir) + ROUTE_CLEAR))
+	var keep: Array[Vector3] = []
+	for q in pts:
+		var inside := false
+		for f: Vector3 in foot:
+			if Vector2(q.x - f.x, q.z - f.y).length() < f.z + 0.2: inside = true
+		if not inside or keep.is_empty(): keep.append(Vector3(q.x, Core.height_at(q.x, q.z), q.z))
+	# Dijkstra from the standing spot over straight walks that clear the hull
+	var n := keep.size()
+	var dist: Array[float] = []; dist.resize(n); dist.fill(INF); dist[0] = 0.0
+	var done: Array[bool] = []; done.resize(n); done.fill(false)
+	for it in n:
+		var u := -1
+		for i in n:
+			if not done[i] and dist[i] < INF and (u < 0 or dist[i] < dist[u]): u = i
+		if u < 0: break
+		done[u] = true
+		for v in n:
+			if done[v]: continue
+			var w := Vector2(keep[u].x - keep[v].x, keep[u].z - keep[v].z).length()
+			if dist[u] + w < dist[v] and not _seg_hits_foot(keep[u], keep[v], foot): dist[v] = dist[u] + w
+	_route.clear()
+	for i in n: _route.append([keep[i], dist[i]])
+
+func _seg_hits_foot(a: Vector3, b: Vector3, foot: Array) -> bool:
+	var A := Vector2(a.x, a.z); var B := Vector2(b.x, b.z)
+	for f: Vector3 in foot:
+		var c := Vector2(f.x, f.y)
+		if Geometry2D.get_closest_point_to_segment(c, A, B).distance_to(c) < f.z + 0.2: return true
+	return false
 
 ## Close enough to the hatch to place the breaching charge: 4.5 m from it, or right at its standing spot (under an
 ## overhanging hull the hatch itself can be a little further than 4.5 m from anywhere the player can stand).

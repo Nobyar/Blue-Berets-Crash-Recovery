@@ -40,6 +40,9 @@ var objective := ""
 var objsub := ""
 var fix := Vector3.INF      # compass fix from the psionic assets / spotters
 var fix_label := ""
+var hatch_dist := -1.0    # metres to the hatch by way of the compass point (HATCH fix), for the compass label
+var hatch_round := false   # the HATCH fix is leading round the hull, not straight at the hatch
+var hatch_reach := false   # close enough to place the charge
 var ping_cd := 0.0
 var lz := Vector3.INF
 var lz_node: Node3D
@@ -268,9 +271,17 @@ func _phase(dt: float) -> void:
 			G.radio("a1", "Popping flares. Marking the perimeter.")
 			G.radio("viewer", "I can feel the heat from here. It is not all fire.")
 			_flares()
+		if arrived and not hatch_open:
+			var rs: Array = c._route_step(player.pos)
+			fix = rs[0]; fix_label = "HATCH"
+			hatch_round = fix != c.hatch_p
+			hatch_dist = rs[1]
+			hatch_reach = c.near_hatch(player.pos)
+		elif hatch_open and fix_label == "HATCH":
+			fix = c.hatch_p; hatch_round = false; hatch_reach = false
 		var live := live_aliens()
 		if not visited: objsub = "Wreck %d m" % d
-		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Find the hatch on the hull and place a breaching charge (F)"
+		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Follow HATCH on the compass to the breach point, then place a charge (F)"
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
