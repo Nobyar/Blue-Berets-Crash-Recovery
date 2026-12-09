@@ -54,6 +54,34 @@ static func build(parent: Node3D, c) -> CraftHatch:
 	h._make()
 	return h
 
+## build() a step per frame (each sampling pass, the shapes and the meshes are 5-25 ms each here): the crash frame did them all.
+static func build_staged(parent: Node3D, c) -> CraftHatch:
+	var h := CraftHatch.new()
+	h.name = "hatch"
+	h.visible = false
+	parent.add_child(h)
+	h.species = c.species
+	var z: Vector3 = c.hatch_sn if c.hatch_sn != Vector3.ZERO else c.hatch_n
+	if z.y < -0.25:
+		var hz: Vector3 = Vector3(z.x, 0, z.z).normalized() if Vector2(z.x, z.z).length() > 0.05 else c.hatch_n
+		z = (hz * sqrt(1.0 - 0.25 * 0.25) + Vector3(0, -0.25, 0)).normalized()
+	var x := Vector3.UP.cross(z)
+	if x.length() < 0.1: x = Vector3.RIGHT.cross(z)
+	x = x.normalized()
+	var y := z.cross(x).normalized()
+	h.global_transform = Transform3D(Basis(x, y, z), c.hatch_p)
+	var tree := parent.get_tree()
+	for step in 4:
+		await tree.process_frame
+		if not is_instance_valid(h) or not is_instance_valid(c): return h
+		match step:
+			0: h._sample(c)
+			1: h._fit_plane(); h._sample(c)
+			2: h._make_shapes()
+			3: h._make_nodes()
+	h.visible = true
+	return h
+
 ## Turn the hatch to the skin's average plane under it (a least-squares fit of the depth samples), so a door on a
 ## sloping or curved patch lies along it instead of standing proud of it at one edge.
 func _fit_plane() -> void:
@@ -327,6 +355,10 @@ static func vesica(w: float, h: float, n: int) -> PackedVector2Array:
 # ---------------------------------------------------------------- build
 
 func _make() -> void:
+	_make_shapes()
+	_make_nodes()
+
+func _make_shapes() -> void:
 	var outline: PackedVector2Array
 	match species:
 		"insectoid": outline = _insectoid()
@@ -337,6 +369,9 @@ func _make() -> void:
 		_: outline = _grey()
 	# the team's paint line, a hand's width outside the frame
 	_ring("mark", "paint", _shrink(outline, -0.2), _shrink(outline, -0.14), 0.0, 0.03)
+
+## The shapes built by _make_shapes() turned into meshes and nodes.
+func _make_nodes() -> void:
 	frame_mi = _commit("frame")
 	frame_mi.name = "frame"
 	add_child(frame_mi)
