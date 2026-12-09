@@ -27,7 +27,6 @@ const CIRCLE_R := 22.0      # metres round an alien that attacked the gunner
 const CIRCLE_V := 3.0       # m/s on that circle
 const CIRCLE_EASE := 0.6    # how fast the circle's centre follows the alien (1/s)
 const HULL_KEEP := 8.0      # the circle keeps this far off the hull
-const SPEED_K := 1.08       # every target speed above, taken 8% faster with the player on the gun (Raybon, Dec 9)
 const EXTRACT_V := 16.0     # m/s for the LZ once the tech is in hand and the hostiles are down: a fast run, not a crawl
 const EXTRACT_ACC := 3.0    # m/s per second the target speed builds by on that run
 const EXTRACT_THR := 0.4    # throttle cap on that run (about 2.8 m/s2)
@@ -294,7 +293,7 @@ func steer(dt: float) -> Vector2:
 			else:
 				want_v = LAP_V
 				aim = _around(_follow())
-	tv = move_toward(tv, want_v * SPEED_K, (EXTRACT_ACC if state == "extract" else ACCEL) * SPEED_K * dt)
+	tv = move_toward(tv, want_v, (EXTRACT_ACC if state == "extract" else ACCEL) * dt)
 	return _drive_to(aim, tv)
 
 ## In alongside the hull and once round it: the route is a ring LAP_GAP off the skin (hull_edge per bearing, smoothed

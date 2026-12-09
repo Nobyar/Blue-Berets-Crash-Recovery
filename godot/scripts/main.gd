@@ -84,6 +84,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
 	if args.size() > 0 and args[0] == "--gunwalk": await _gunwalk_test(args); return
+	if args.size() > 0 and args[0] == "--convoy": await _convoy_test(args); return
 	if args.size() > 0 and args[0] == "--gunextract": await _gunextract_test(args); return
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
@@ -2278,7 +2279,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: holding %.1f m off the hull (%.0f m from the centre), line to the hatch %s" % [off, dw.length(), los])
 	if v.run == null or v.run.state != "hold": fails.append("never reached the firing point")
 	if absf(off - GunRun.STANDOFF) > 5.0: fails.append("standoff %.1f m" % off)
-	if vmax > GunRun.RUN_V * GunRun.SPEED_K + 0.6: fails.append("too fast %.1f" % vmax)
+	if vmax > GunRun.RUN_V + 0.6: fails.append("too fast %.1f" % vmax)
 	if amax > 3.0: fails.append("jerky accel %.1f" % amax)
 	await _step(30)
 	await _save(out + "/3_hold_view.png")
@@ -2320,7 +2321,7 @@ func _gunner_test(a: Array) -> void:
 	print("gunner: lap %s in %.0f s, %.1f-%.1f m off the hull, top speed %.1f m/s, accel max %.2f m/s2, turn max %.0f deg/s, turn change max %.0f deg/s2, then %s" % ["done" if v.run.laps == 1 else "NOT DONE", G.t - t1, lo, hi, vmax, amax, rad_to_deg(wmax), rad_to_deg(jmax), v.run.state])
 	if v.run.laps != 1: fails.append("lap not finished")
 	if lo < GunRun.LAP_GAP - 5.0 or hi > GunRun.LAP_GAP + 8.0: fails.append("lap off the hull %.1f-%.1f" % [lo, hi])
-	if vmax > GunRun.LAP_V * GunRun.SPEED_K + 0.4: fails.append("lap too fast")
+	if vmax > GunRun.LAP_V + 0.4: fails.append("lap too fast")
 	while v.run.state == "approach" and G.t - t1 < 400.0: await _step(15)
 	print("gunner: back at a firing point: %s" % [v.run.state == "hold"])
 	# outside view of the truck and its gun
@@ -2482,7 +2483,7 @@ func _guncircle_test(a: Array) -> void:
 		if sp == "insectoid":
 			if rs.is_empty(): fails.append("round %d: no circle" % round_)
 		elif rs.is_empty() or absf(rsum / rs.size() - GunRun.CIRCLE_R) > (11.0 if beh == "stalk" else 6.0): fails.append("round %d: circle radius" % round_)
-		if vmax > 5.0 * GunRun.SPEED_K + 0.3: fails.append("round %d: too fast" % round_)
+		if vmax > 5.3: fails.append("round %d: too fast" % round_)
 		if rad_to_deg(turned) < 180: fails.append("round %d: did not go round" % round_)
 		# the gunner can bring the .50 to bear on it from the moving truck
 		var hp0: float = al.hp
@@ -3080,4 +3081,102 @@ func _gunextract_test(a: Array) -> void:
 	print("gunextract: extract run started %s; after %.1f s: %.1f m from the LZ, sortie %s; top %.1f m/s, mean %.1f m/s, hardest speed change %.1f m/s2" % ["at %.1f s" % t_go if t_go >= 0 else "never", G.t - t0, d, "ended (debrief)" if G.phase == "done" else "still on", vmax, vsum / maxf(1, n), jerk])
 	var ok: bool = G.phase == "done" and t_go >= 0
 	print("GUNEXTRACT %s" % ["PASS" if ok else "FAIL"])
+	get_tree().quit()
+
+## The team's 4x4 behind the player: boarding, the gap while both trucks move, and parking + dismounting once the
+## player is on foot. "drive" = the player drives truck 1 (one teammate on its .50); "gun" = the player on truck 1's
+## .50 with a teammate driving a gun run. run.sh -- --convoy <map> [drive|gun] [out]
+func _convoy_test(a: Array) -> void:
+	map_sel = a[1]
+	var mode: String = a[2] if a.size() > 2 else "drive"
+	var out: String = a[3] if a.size() > 3 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player
+	var c = G.craft
+	c.visible = false; c.set_process(false)
+	var L = M.trucks[1]; var C = M.trucks[0]
+	var fwd: Vector3 = Core.fwd_of(L.yaw)
+	var fails := []
+	var t0: float = G.t
+	if mode == "gun":
+		c.crashed = true
+		var W: Vector3 = L.pos + fwd * 330.0; W.y = Core.height_at(W.x, W.z)
+		G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+		P.spawn_at(L.rear_step(), L.yaw)
+		M.gun_on(L)
+	else:
+		P.spawn_at(L.driver_door(), L.yaw)
+		M.interact()
+	if P.veh != L and P.gun != L: fails.append("player not in/on truck 1")
+	while not M.team_mounted and G.t - t0 < 40.0: _tick1(1.0 / 30.0)
+	var aboard: int = G.team.filter(func(ch): return ch.in_vehicle == C).size()
+	print("convoy %s: team mounted %s after %.1f s, %d aboard the other 4x4" % [mode, M.team_mounted, G.t - t0, aboard])
+	if aboard < 4: fails.append("only %d aboard" % aboard)
+	# the ride
+	var route: Array = []
+	if mode == "drive":
+		var rt: Vector3 = Core.right_of(L.yaw)
+		route = [L.pos + fwd * 200.0, L.pos + fwd * 320.0 + rt * 90.0, L.pos + fwd * 380.0 + rt * 260.0]
+	var gaps := []
+	var t1: float = G.t
+	var wi := 0
+	var shot := false
+	while G.t - t1 < 150.0:
+		if mode == "drive":
+			if wi >= route.size(): break
+			var w: Vector3 = route[wi]
+			var dv: Vector3 = w - L.pos
+			if Vector2(dv.x, dv.z).length() < 12.0: wi += 1; continue
+			var err := Core.ang_diff(Core.yaw_to(dv.x, dv.z), L.yaw)
+			P.held[KEY_A] = err > 0.08; P.held[KEY_D] = err < -0.08
+			P.held[KEY_W] = L.speed < 13.0
+		else:
+			if L.run and L.run.state == "hold" and L.run.t_state > 8.0: break
+		_tick1(1.0 / 30.0)
+		if L.speed > 3.0 and G.t - t1 > 25.0: gaps.append(Vector2(C.pos.x - L.pos.x, C.pos.z - L.pos.z).length())
+		if out != "" and not shot and G.t - t1 > 30.0 and L.speed > 3.0:
+			shot = true
+			var sc := Camera3D.new(); sc.far = 4000; sc.fov = 55; add_child(sc)
+			var mid: Vector3 = (L.pos + C.pos) * 0.5
+			sc.look_at_from_position(mid - Core.right_of(L.yaw) * 70.0 + Vector3(0, 40, 0), mid, Vector3.UP)
+			sc.current = true
+			await _save(out + "/convoy_%s.png" % mode)
+			P.cam.current = true; sc.queue_free()
+	P.held[KEY_W] = false; P.held[KEY_A] = false; P.held[KEY_D] = false
+	gaps.sort()
+	if gaps.size() > 0:
+		var mean: float = gaps.reduce(func(s_, g): return s_ + g, 0.0) / gaps.size()
+		print("convoy %s: gap while moving (%.0f s): mean %.0f m, 10%% %.0f m, 90%% %.0f m, min %.0f m" % [mode, gaps.size() / 30.0, mean, gaps[gaps.size() / 10], gaps[gaps.size() * 9 / 10], gaps[0]])
+	else:
+		print("convoy %s: the trucks never moved together" % mode)
+		fails.append("no convoy")
+	# the player gets out
+	if mode == "drive":
+		P.held[KEY_SPACE] = true
+		while absf(L.speed) > 0.2: _tick1(1.0 / 30.0)
+		P.held[KEY_SPACE] = false
+		L.exit_vehicle()
+	else:
+		M.gun_off()
+	var t2: float = G.t
+	var d_out: float = Vector2(C.pos.x - L.pos.x, C.pos.z - L.pos.z).length()
+	while G.team.any(func(ch): return ch.in_vehicle == C) and G.t - t2 < 60.0: _tick1(1.0 / 30.0)
+	var d_park: float = Vector2(C.pos.x - L.pos.x, C.pos.z - L.pos.z).length()
+	var still: int = G.team.filter(func(ch): return ch.in_vehicle == C).size()
+	print("convoy %s: player out with the team's truck %.0f m back; %s after %.1f s, parked %.0f m from the player's truck" % [mode, d_out, "all dismounted" if still == 0 else "%d still aboard" % still, G.t - t2, d_park])
+	if still > 0: fails.append("not dismounted")
+	if d_park > 36.0: fails.append("parked %.0f m off" % d_park)
+	var t3: float = G.t
+	while G.t - t3 < 25.0: _tick1(1.0 / 30.0)
+	var dm := 0.0; var n := 0
+	for ch in G.team:
+		if ch.dead or ch.in_vehicle: continue
+		dm += ch.pos.distance_to(P.pos); n += 1
+	print("convoy %s: 25 s later, %d on foot, mean %.0f m from the player" % [mode, n, dm / maxf(1, n)])
+	if n > 0 and dm / n > 20.0: fails.append("team not with the player")
+	print("CONVOY %s %s %s" % [mode, "PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
