@@ -65,6 +65,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--pad": await _pad_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
+	if args.size() > 0 and args[0] == "--sled": await _sled_rider_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
@@ -793,6 +794,71 @@ func _headlights_test(a: Array) -> void:
 			for x in range(int(w * 0.25), int(w * 0.75), 4):
 				var c := img.get_pixel(x, y); sum += (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * 255.0; n += 1
 		print("HEADLIGHTS %s %s: road ahead mean %.1f, exposure %.2f, speed %.1f" % [map_sel, v[0], sum / n, world.env.tonemap_exposure, tr.speed])
+	get_tree().quit()
+
+## The player astride the snowmobile: --sled <out> [norider]. Rides a sled out of the Antarctic FOB, turning, and
+## saves the chase view plus side and front stills; checks the rider shows only while riding, sits on the seat with
+## boots on the running boards and gloves on the grips. "norider" hides the figure (the before picture).
+func _sled_rider_test(a: Array) -> void:
+	map_sel = "antarctic"; sp_sel = "grey"
+	var out: String = a[1] if a.size() > 1 else "/tmp/sled"
+	var hide: bool = a.size() > 2 and a[2] == "norider"
+	load("res://scripts/vehicle.gd").set("rider_off", hide)
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var M = G.mission
+	world.tod = 13.0; world.update_time(0.0)
+	var fails: Array = []
+	var sv = M.parked.filter(func(v): return v.kind == "sled")[0]
+	P.spawn_at(sv.driver_door(), sv.yaw)
+	M.interact()
+	if P.veh != sv: fails.append("did not mount the sled")
+	var p0: Vector3 = sv.pos
+	P.held[KEY_W] = true
+	await _step(int(3 * 30))
+	P.held[KEY_A] = true
+	await _step(int(1.2 * 30))
+	await _save(out + "/sled_chase_turn.png")
+	P.held[KEY_A] = false
+	await _step(int(1.5 * 30))
+	P.held[KEY_W] = false
+	P.held[KEY_SPACE] = true
+	await _step(int(2 * 30))
+	P.held[KEY_SPACE] = false
+	print("sled: rode %.0f m, speed now %.1f" % [Vector2(sv.pos.x - p0.x, sv.pos.z - p0.z).length(), sv.speed])
+	var r = sv.rider
+	if not hide and (r == null or not r.visible): fails.append("no rider on the sled")
+	if r and not hide:
+		var rg = r.rig
+		var xf: Transform3D = r.global_transform
+		var sb: Transform3D = sv.global_transform.affine_inverse()
+		var pel: Vector3 = sb * (xf * rg.pts[2])
+		var hl: Vector3 = sb * (xf * rg.pts[7]); var hr: Vector3 = sb * (xf * rg.pts[8])
+		var fl: Vector3 = sb * (xf * rg.pts[13]); var fr: Vector3 = sb * (xf * rg.pts[14])
+		var grip_l: Vector3 = sb * sv.sled_bar.global_transform * Vector3(-0.33, 0, 0)
+		var grip_r: Vector3 = sb * sv.sled_bar.global_transform * Vector3(0.33, 0, 0)
+		print("rider (sled frame): pelvis %s, hands %s %s (grips %s %s), boots %s %s" % [pel, hl, hr, grip_l, grip_r, fl, fr])
+		var lu: float = OpBody.ARM.upper + OpBody.ARM.fore
+		var ll: float = OpBody.LEG.thigh + OpBody.LEG.shin
+		print("rider reach: hands %.2f/%.2f of arm %.2f, boots %.2f/%.2f of leg %.2f" % [(xf * rg.pts[3]).distance_to(xf * rg.pts[7]), (xf * rg.pts[4]).distance_to(xf * rg.pts[8]), lu, (xf * rg.pts[9]).distance_to(xf * rg.pts[13]), (xf * rg.pts[10]).distance_to(xf * rg.pts[14]), ll])
+		if pel.y < 0.62 or pel.y > 0.85 or pel.z < 0.0 or pel.z > 0.9: fails.append("pelvis off the seat")
+		if hl.distance_to(grip_l) > 0.12 or hr.distance_to(grip_r) > 0.12: fails.append("hands off the grips")
+		if absf(fl.y - 0.33) > 0.08 or absf(fr.y - 0.33) > 0.08 or absf(fl.x) < 0.25 or absf(fr.x) < 0.25: fails.append("boots off the running boards")
+		if rg.parts.has("gun") and rg.parts.gun.visible: fails.append("rifle in hand while riding")
+	await _save(out + "/sled_chase.png")
+	var cam := Camera3D.new(); cam.far = 4000; world.add_child(cam)
+	G.hud.visible = false
+	for v in [["side", Vector3(3.2, 1.3, 0.2)], ["front", Vector3(1.6, 1.5, -3.4)], ["back", Vector3(-1.2, 1.9, 3.6)]]:
+		cam.global_position = sv.global_transform * v[1]
+		cam.look_at(sv.global_transform * Vector3(0, 0.9, 0), Vector3.UP); cam.current = true
+		await _save(out + "/sled_%s.png" % v[0])
+	cam.queue_free()
+	sv.exit_vehicle()
+	await _step(5)
+	if r and r.visible: fails.append("rider still on the sled after getting off")
+	print("SLED RIDER %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
 
 ## World sound in a live sortie: --sound <map>. Walks (footsteps per surface + kit), sits at the FOB for three minutes

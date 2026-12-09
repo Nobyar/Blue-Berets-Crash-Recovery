@@ -40,6 +40,10 @@ var kind := "ltv"
 var wheel_rest := []
 var skis := []
 var sled_body: Node3D
+var sled_bar: Node3D          # the snowmobile's handlebar (turns with the steering)
+var bar_rest := Basis.IDENTITY
+var sb_rest := Basis.IDENTITY   # the sled body's own rotation in the model, before any lean
+var rider: Char               # the player's own figure astride the snowmobile, seen from the chase camera
 var half_l := 2.6
 var half_w := 1.05
 var lean := 0.0
@@ -80,6 +84,9 @@ func _build(_col: Color) -> void:
 		var sk := scn.find_child(k, true, false) as Node3D
 		if sk: skis.append(sk)
 	sled_body = scn.find_child("body", true, false) as Node3D
+	sled_bar = scn.find_child("bar", true, false) as Node3D
+	if sled_bar: bar_rest = sled_bar.transform.basis
+	if sled_body: sb_rest = sled_body.transform.basis
 	var hl0 := scn.find_child("hl_0", true, false) as Node3D
 	var hl_z := (hl0.position.z if hl0 else -2.4)
 	var hl_y := (hl0.position.y if hl0 else 1.3) + scn.position.y
@@ -215,10 +222,12 @@ func rear_step() -> Vector3:
 
 func enter(as_player: bool) -> void:
 	driver = as_player
+	if as_player and kind == "sled": _seat_rider(0.0)
 	if not engine.playing and kind != "sled": engine.play()
 
 func exit_vehicle() -> void:
 	driver = false
+	if rider: rider.visible = false
 	var p = G.player
 	p.veh = null
 	var d := driver_door()
@@ -248,6 +257,7 @@ func tick(dt: float) -> void:
 		crumbs.append(pos)
 		if crumbs.size() > 400: crumbs.pop_front(); crumb_base += 1
 	_lamps(dt, st)
+	if driver and kind == "sled": _seat_rider(dt)
 	if kind == "sled" and G.amb and (driver or G.amb.sled.get("v") == self): G.amb.sled_tick(self, driver, thr, dt)
 	if engine.playing:
 		engine.pitch_scale = 0.7 + absf(speed) / 22.0 * 0.9 + absf(thr) * 0.1
@@ -315,6 +325,48 @@ func _place(dt: float) -> void:
 	position = Vector3(pos.x, gy + susp * 0.3, pos.z)
 	rotation = Vector3.ZERO
 	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch_r) * Basis(Vector3.BACK, -roll_r)
+
+## The player on the snowmobile (seatDriver in 05_craft.js): the browser game's driver figure (an operator, role a3,
+## rifle slung) sits astride the seat with boots on the running boards and gloves on the grips, and leans with the sled.
+## It hangs off the sled's body node, so it pitches, rolls and leans with it. Positions are in the vehicle's frame
+## (ground under the sled at y = 0, nose toward -Z): seat = the Char's origin (its pelvis sits 0.3 H above it, on the
+## cushion), boards = running-board tops, grip = each grip's offset from the handlebar's centre.
+const RIDER := {"role": "a3", "seat": Vector3(0, 0.16, 0.34), "boards": 0.33, "grip": Vector3(0.31, 0.0, 0.03), "bar_turn": 0.35, "look": 0.12}
+
+static var rider_off := false   # tests: the before picture (no figure on the seat)
+
+func _seat_rider(dt: float) -> void:
+	if sled_body == null: return
+	if rider_off:
+		if rider: rider.visible = false
+		return
+	if rider == null:
+		rider = Char.new()
+		sled_body.add_child(rider)
+		rider.setup("soldier", Vector3.ZERO, {"role": RIDER.role, "static_spot": true})
+		rider.pose = "ride"
+	# vehicle frame -> the sled body's own frame (it sits in the model with an offset, and leans)
+	var to_sb: Transform3D = (sled_body.get_parent() as Node3D).transform
+	var n: Node = sled_body.get_parent().get_parent()
+	while n != null and n != self:
+		to_sb = (n as Node3D).transform * to_sb
+		n = n.get_parent()
+	to_sb = (to_sb * Transform3D(sb_rest, sled_body.position)).affine_inverse()
+	if sled_bar: sled_bar.transform.basis = Basis(Vector3.UP, steer * RIDER.bar_turn) * bar_rest
+	rider.visible = true
+	rider.pose = "ride"
+	rider.pos = to_sb * RIDER.seat
+	rider.yaw = steer * RIDER.look
+	rider.straddle = (to_sb * Vector3(0, RIDER.boards, 0)).y - rider.pos.y
+	rider.speed_now = 0.0; rider.aim = 0.0; rider.hp = 100.0; rider.dead = false
+	var c_inv := Transform3D(Basis(Vector3.UP, rider.yaw), rider.pos).affine_inverse()
+	var g: Array = []
+	for sd in [-1.0, 1.0]:
+		var off := Vector3(sd * RIDER.grip.x, RIDER.grip.y, RIDER.grip.z)
+		var at: Vector3 = (sled_bar.transform * off) if sled_bar else (to_sb * Vector3(sd * 0.33, 1.03, -0.19))
+		g.append(c_inv * at)
+	rider.grips = g
+	rider.animate(maxf(dt, 1.0 / 60.0))
 
 ## Team truck: keep 25 m behind the player's breadcrumb trail (or the player on foot).
 ## The team's truck: follows the lead truck's own track (its crumbs) with pure pursuit, holding CONVOY_GAP metres
