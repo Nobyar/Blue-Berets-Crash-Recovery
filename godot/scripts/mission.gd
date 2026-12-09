@@ -410,17 +410,8 @@ func on_wreck_settled(c: Node3D) -> void:
 	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
 	lz = Vector3(clampf(c.pos.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(c.pos.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
 	lz.y = Core.height_at(lz.x, lz.z)
-	# breach point marking: paint ring and a chemlight
-	hatch_mark = Node3D.new()
-	world.add_child(hatch_mark)
-	hatch_mark.global_position = c.hatch_p
-	var tor := TorusMesh.new(); tor.inner_radius = 0.7; tor.outer_radius = 0.82
-	var ring := Mk.inst(hatch_mark, tor, Mk.emissive(Color(1.0, 0.85, 0.2), 1.5), Vector3.ZERO, Vector3(PI / 2, 0, 0))
-	ring.look_at_from_position(c.hatch_p, c.hatch_p + c.hatch_n, Vector3.UP)
-	ring.rotate_object_local(Vector3.RIGHT, PI / 2)
-	var cl := OmniLight3D.new(); cl.light_color = Color(0.3, 1.0, 0.4); cl.omni_range = 6; cl.light_energy = 1.5
-	hatch_mark.add_child(cl)
-	cl.position = c.hatch_n * 0.6
+	# breach point marking: a thin paint ring and a chemlight, only noticeable up close (hatch_mark.gd)
+	hatch_mark = HatchMark.build(world, c)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos
