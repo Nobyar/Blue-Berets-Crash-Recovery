@@ -1596,6 +1596,25 @@ func _chamber_test(a: Array) -> void:
 					steps += 1
 			reached = pl.pos.distance_to(ch.tech_p) < 3.0
 			if not reached: print("  walk stopped at local ", ch.to_l(pl.pos), " tech local ", ch.to_l(ch.tech_p), " room z ", ch.z_room)
+			# walk out: from the tech back over the sill and down the ramp, then straight on and off its foot at an angle
+			# each way (the ramp used to hold the player in at its foot)
+			var out_ok := true
+			var zf: float = ch.mouth - ch.ramp_len
+			for side in [0.0, -1.0, 1.0]:
+				pl.pos = ch.tech_p; pl.pos.y = ch.floor_y
+				var og: Array[Vector3] = [ch.to_w(0, 0, ch.z_room + 0.6), ch.to_w(0, 0, ch.mouth + 0.2), ch.to_w(0, 0, zf + 0.6), ch.to_w(side * 4.0, 0, zf - 6.0)]
+				for g in og:
+					for st in 400:
+						var to := Vector3(g.x - pl.pos.x, 0, g.z - pl.pos.z)
+						if to.length() < 0.3: break
+						pl.pos += to.normalized() * minf(0.12, to.length())
+						pl._collide()
+						pl.pos.y = pl.ground_at(pl.pos.x, pl.pos.z, pl.pos.y)
+				var lo: Vector3 = ch.to_l(pl.pos)
+				if lo.z > zf - 4.0:
+					out_ok = false
+					print("  walk out (side %d) stopped at local %s, ramp foot z %.2f" % [side, lo, zf])
+			reached = reached and out_ok
 			pl.free()
 			# exit paths: every point on a floor or the ground, and the path never climbs more than a step at once
 			var exits_ok := true
@@ -1617,6 +1636,7 @@ func _chamber_test(a: Array) -> void:
 				sp, s, ch.z_room, ch.floor_y - Core.height_at(c.hatch_p.x, c.hatch_p.z), ch.sill_y - Core.height_at(c.hatch_p.x, c.hatch_p.z), ch.ramp_len, ch.mouth, ch.fit_top, ch.fit_bot,
 				(times.get("tm", 0) + times.get("fit", 0)) / 1000, times.get("cut", 0) / 1000, times.get("max", 0) / 1000, times.get("build", 0) / 1000, t_open / 1000, tris, draws,
 				"OK" if reached else "FAIL", "OK" if exits_ok else "FAIL"])
+			if not out_ok: print("  walk out FAIL")
 			# stills
 			var item := Node3D.new(); world.add_child(item); item.global_position = ch.tech_p
 			Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))

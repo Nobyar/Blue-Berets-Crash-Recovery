@@ -409,6 +409,12 @@ func push(p: Vector3, rad: float) -> Vector3:
 	var q := to_l(p)
 	var v := Vector2(q.x, q.z)
 	var v0 := v
+	# the outside ramp has no walls: off its foot or its sides is just the ground, so it never holds a body in
+	# (clamping to it kept the player from stepping off the end of the ramp on the way out)
+	var walled := false
+	for P in polys:
+		if P.walls and Geometry2D.is_point_in_polygon(v, P.pts): walled = true; break
+	if not walled: return p
 	for b: Vector3 in blocks:   # the look's solid props (the drive's cradle, containers...)
 		var d := v - Vector2(b.x, b.y)
 		if d.length() < b.z + rad:
