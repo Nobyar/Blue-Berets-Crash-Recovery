@@ -334,13 +334,15 @@ func draw(c: Char, dt: float) -> void:
 	if alive: hy = hy.lerp(up, 0.6).normalized()
 	var hb := basis_y(hy, look)
 	if c.aim > 0.5 and alive: hb = hb * Basis.from_euler(Vector3(0.1, 0, -0.16))
-	_place("head", p[0], hb, Vector3.ONE * float(M.head) * 1.1)
+	if body.has("head"): _place("head", p[0] - hy * OpBody.HEAD_DROP * s, hb, Vector3.ONE * OpBody.HEAD_UNIT * (0.75 + 0.25 * s))
+	else: _place("head", p[0], hb, Vector3.ONE * float(M.head) * 1.1)
 	var n1: Vector3 = p[1] + up * 0.01 * s
 	var n2: Vector3 = p[0] - hy * 0.07 * s
 	var ny := n2 - n1
 	var nl := maxf(ny.length(), 1e-4)
 	ny /= nl
-	_place("neck", n1 + ny * nl / 2, basis_y(ny, fw), Vector3(s, nl, s))
+	var nk := s * (OpBody.NECK_THICK if body.has("head") else 1.0)
+	_place("neck", n1 + ny * nl / 2, basis_y(ny, fw), Vector3(nk, nl, nk))
 	# rifle: along the line from the firing hand to the support hand, or straight ahead when aiming
 	var gun: Node3D = parts.get("gun")
 	if gun:
