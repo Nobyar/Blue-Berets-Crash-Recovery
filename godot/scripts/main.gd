@@ -80,6 +80,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--escorts": await _escort_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
+	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
 	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
@@ -520,6 +521,29 @@ func _drs_tick(raw: float) -> void:
 				d.hold -= 1
 				if d.hold <= 0: G.drs = minf(d.ceil, G.drs * 1.07); d.hold = 4
 	if G.drs != was: get_viewport().scaling_3d_scale = Settings.render_scale()
+	_autoq_tick(fps)
+
+## Automatic preset step-down: once the resolution is already at its floor and the frame rate has still stayed under
+## AUTOQ_FPS for AUTOQ_S seconds running, drop the graphics preset one step (ultra -> high -> medium -> low), say so on
+## screen, and keep it (saved). AUTOQ_HOLD seconds between steps. Off by setting ("autoq") and in test runs.
+const AUTOQ_FPS := 40.0
+const AUTOQ_S := 8
+const AUTOQ_HOLD := 25.0
+var _autoq := {"slow": 0, "next": 0.0}
+func _autoq_tick(fps: float) -> void:
+	if not drs_auto or not G.settings.get("autoq", true): return
+	var order := ["low", "medium", "high", "ultra"]
+	var i := order.find(str(G.settings.get("preset", "high")))
+	if fps < AUTOQ_FPS and G.drs <= 0.56: _autoq.slow += 1
+	else: _autoq.slow = 0
+	if _autoq.slow < AUTOQ_S or G.t < _autoq.next or i <= 0: return
+	_autoq.slow = 0; _autoq.next = G.t + AUTOQ_HOLD
+	G.settings.preset = order[i - 1]
+	Settings.apply(true)
+	G.drs = 1.0; _drs.ceil = 1.0; _drs.bad = 0
+	get_viewport().scaling_3d_scale = Settings.render_scale()
+	if G.controls: G.controls.note = "GRAPHICS SET TO %s FOR SMOOTHER PLAY" % String(order[i - 1]).to_upper(); G.controls.note_t = 5.0
+	print("autoq: %.0f fps at the lowest resolution, preset now %s" % [fps, order[i - 1]])
 
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
@@ -2163,6 +2187,16 @@ func _lag_test(a: Array) -> void:
 	G.t += 41.0
 	for i in 3600: _drs_tick(1.0 / 60.0)
 	print("lag drs: 30 fps -> drs %.2f (3D scale %.2f -> %.2f), 60 fps for 60 s -> drs %.2f (scale %.2f)" % [low, sc0, sc_low, G.drs, get_viewport().scaling_3d_scale])
+	# preset step-down: 25 fps steady drops the preset one step at a time (resolution floor first), 25 s apart
+	var pre0: String = G.settings.preset
+	G.settings.preset = "high"; Settings.apply(true)
+	var steps := []
+	for i in 80 * 25:
+		_drs_tick(1.0 / 25.0)
+		if i % 25 == 24: G.t += 1.0
+		if steps.is_empty() or steps[-1][1] != G.settings.preset: steps.append([snappedf(G.t, 1.0), G.settings.preset])
+	print("lag autoq: 25 fps for 80 s from high -> %s; msaa %d, shadow splits %d, sun shadow reach %.0f m" % [str(steps), get_viewport().msaa_3d, 2 if world.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS else 4, world.sun.directional_shadow_max_distance])
+	G.settings.preset = pre0; Settings.apply(true)
 	drs_auto = false
 	G.drs = 1.0
 	# pixel budget: [preset, scale, canvas px, devicePixelRatio, name]
@@ -3442,6 +3476,123 @@ func _convoy_test(a: Array) -> void:
 	if n > 0 and dm / n > 20.0: fails.append("team not with the player")
 	print("CONVOY %s %s %s" % [mode, "PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()
+
+## --perf <map> [species] [frames]: what one rendered frame costs, by feature. Stands the player at a few views (camp,
+## open ground with plants, the craft overhead) and, for each, renders a few real frames with the full settings and
+## then with one feature changed at a time. Prints mean frame ms (this machine renders in software, so only the
+## ratios mean anything), draw calls and triangles for the main view and the shadow pass. A phone's GPU is fill-rate
+## and draw-call bound in the same places.
+func _perf_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = a[2] if a.size() > 2 else "grey"
+	var nf := int(a[3]) if a.size() > 3 else 6
+	await _start_game()
+	if OS.get_environment("BB_PRESET") != "": G.settings.preset = OS.get_environment("BB_PRESET"); Settings.apply(true)
+	G.god = true
+	var P = G.player; var M = G.mission
+	var vp := get_viewport()
+	var rid := vp.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(rid, true)
+	var F: Vector3 = M.fob.spawn
+	var views := [["camp", F, P.yaw, -0.05], ["open", F + M.fob.fwd * 140.0 + Vector3(60, 0, 0), P.yaw + 0.8, -0.08]]
+	var measure := func() -> Dictionary:
+		for i in 2: await RenderingServer.frame_post_draw
+		var ms := 0.0; var gpu := 0.0
+		for i in nf:
+			var t0 := Time.get_ticks_usec()
+			await RenderingServer.frame_post_draw
+			ms += (Time.get_ticks_usec() - t0) / 1000.0
+			gpu += RenderingServer.viewport_get_measured_render_time_gpu(rid)
+		var R := RenderingServer
+		return {"ms": ms / nf, "gpu": gpu / nf,
+			"dc": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			"tri": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
+			"obj": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME),
+			"sdc": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			"stri": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
+			"cdc": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_CANVAS, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)}
+	var W = world
+	var sky: Sky = W.env.sky
+	var cases := [
+		["full", func(on): pass],
+		["no shadows", func(on): W.sun.shadow_enabled = not on],
+		["shadow 2 splits", func(on): W.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if on else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS],
+		["shadow 1 split 90m", func(on): W.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if on else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS; W.sun.directional_shadow_max_distance = 90.0 if on else 220.0],
+		["plants no shadow", func(on): for mi in W.plants.get_children(): if mi is GeometryInstance3D: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if on else (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if mi.has_meta("sh") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)],
+		["no msaa", func(on): vp.msaa_3d = Viewport.MSAA_DISABLED if on else ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")],
+		["no glow", func(on): W.env.glow_enabled = not on],
+		["sky not realtime", func(on): sky.process_mode = Sky.PROCESS_MODE_QUALITY if on else Sky.PROCESS_MODE_REALTIME],
+		["no fog", func(on): W.env.fog_enabled = not on],
+		["no plants", func(on): W.plants.visible = not on],
+		["no hud", func(on): hud.visible = not on],
+		["scale 0.5", func(on): vp.scaling_3d_scale = 0.5 if on else Settings.render_scale()],
+	]
+	if a.size() > 4: world.tod = float(a[4]); world.update_time(0.0)
+	for mi in W.plants.get_children(): if mi is GeometryInstance3D and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: mi.set_meta("sh", true)
+	var only := OS.get_environment("BB_CASES")
+	if only != "": cases = cases.filter(func(c): return c[0] == "full" or only.contains(c[0]))
+	for v in views:
+		P.spawn_at(v[1], v[2]); P.pitch = v[3]
+		for i in 20: _tick1(1.0 / 30.0)
+		playing = false
+		if OS.get_environment("BB_CENSUS") != "": _census(P.cam)
+		for c in cases:
+			c[1].call(true)
+			var r: Dictionary = await measure.call()
+			c[1].call(false)
+			print("perf %-5s %-17s %7.1f ms (gpu %6.1f)  draws %4d  tris %7d  objs %4d  shadow draws %4d  shadow tris %7d  2d draws %3d" % [v[0], c[0], r.ms, r.gpu, r.dc, r.tri, r.obj, r.sdc, r.stri, r.cdc])
+		playing = true
+	print("PERF DONE")
+	get_tree().quit()
+
+## Which nodes the frame's objects come from: every visible mesh in front of the camera within its visibility range,
+## grouped by the world's child it hangs under (and the mesh owner's name), with surface and triangle counts.
+func _census(cam: Camera3D) -> void:
+	var groups := {}
+	var planes := cam.get_frustum()
+	var stack: Array = [world]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Node3D and not (n as Node3D).visible: continue
+		for ch in n.get_children(): stack.append(ch)
+		if not (n is GeometryInstance3D): continue
+		var gi := n as GeometryInstance3D
+		var ab := gi.get_aabb()
+		var gt := gi.global_transform
+		var c := gt * ab.get_center()
+		var r := (gt.basis * ab.size).length() * 0.5
+		var d := c.distance_to(cam.global_position)
+		if gi.visibility_range_end > 0 and d - r > gi.visibility_range_end: continue
+		var inside := true
+		for pl in planes: if pl.distance_to(c) > r: inside = false; break
+		if not inside: continue
+		var top: Node = gi
+		while top.get_parent() != world and top.get_parent() != null: top = top.get_parent()
+		var scr = top.get_script()
+		var key := "%s/%s" % [scr.resource_path.get_file() if scr else top.get_class(), gi.get_class()]
+		var surf := 0; var tri := 0
+		var mesh: Mesh = null
+		var inst := 1
+		if gi is MeshInstance3D: mesh = (gi as MeshInstance3D).mesh
+		elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh:
+			var mm := (gi as MultiMeshInstance3D).multimesh
+			mesh = mm.mesh; inst = mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if mesh:
+			surf = mesh.get_surface_count()
+			for si in surf:
+				var arr := mesh.surface_get_arrays(si) if mesh is ArrayMesh else []
+				if arr.size() > 0:
+					var ix = arr[Mesh.ARRAY_INDEX]
+					tri += (ix.size() if ix != null and ix.size() > 0 else arr[Mesh.ARRAY_VERTEX].size()) / 3
+		if gi is MultiMeshInstance3D and OS.get_environment("BB_CENSUS") == "2" and tri * inst > 20000: print("census mm tris/inst %5d x %5d = %7d  range %5.0f  shadow %s  near %s  d %.0f" % [tri, inst, tri * inst, gi.visibility_range_end, gi.cast_shadow != 0, gi.extra_cull_margin > 1000, d])
+		if not groups.has(key): groups[key] = [0, 0, 0, gi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF]
+		groups[key][0] += 1; groups[key][1] += surf; groups[key][2] += tri * inst
+	var keys := groups.keys()
+	keys.sort_custom(func(x, y): return groups[x][1] > groups[y][1])
+	var tot := [0, 0, 0]
+	for k in keys: for i in 3: tot[i] += groups[k][i]
+	print("census total nodes %d surfaces %d tris %d" % tot)
+	for k in keys.slice(0, 25):
+		print("census %-40s nodes %5d  surfaces %5d  tris %8d  shadow %s" % [k, groups[k][0], groups[k][1], groups[k][2], groups[k][3]])
 
 ## Who lands the kills: --killshare <map> <species> [foot|gun] [seed] [big]. A real crash; a scripted player
 ## (reaction 0.5-0.9 s, aim off by up to ~0.15 m and held against the recoil, ADS taps from the carbine, leading a
