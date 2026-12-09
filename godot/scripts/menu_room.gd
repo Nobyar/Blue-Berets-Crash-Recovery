@@ -34,6 +34,11 @@ void fragment() {
 
 const FRAME := {"fov": 50.0, "look_y": -0.6}
 
+## The stack of four red classified folders on the watch desk in the foreground (the mezzanine desk in
+## src/065_menu3d.js: top at y 3.76, x -3.25..3.25, z 6.95..8.25), in the gap between its two left-hand panels.
+const FOLDERS := {"at": Vector3(-1.1, 3.76, 7.35), "yaw": 0.35, "n": 4, "size": Vector3(0.235, 0.009, 0.305)}
+var folders: Node3D
+
 static func lin(a: Array) -> Color:
 	return Color(a[0], a[1], a[2]).linear_to_srgb()
 
@@ -71,10 +76,37 @@ func _ready() -> void:
 		screen.material_override = m
 	aurora_mat = ShaderMaterial.new(); aurora_mat.shader = Shader.new(); aurora_mat.shader.code = AURORA_SH
 	for a in scn.find_children("aurora*", "MeshInstance3D", true, false): (a as MeshInstance3D).material_override = aurora_mat
+	_folders()
 	# framed as the browser menu is: the wall screen in the upper part of the view, above the console panel
 	cam = Camera3D.new(); cam.fov = FRAME.fov; cam.near = 0.1; cam.far = 200.0
 	_cam0 = Vector3(meta.cam.p[0], meta.cam.p[1], meta.cam.p[2]); _look = Vector3(meta.cam.look[0], FRAME.look_y, meta.cam.look[2])
 	add_child(cam); cam.position = _cam0; cam.look_at(_look, Vector3.UP); cam.current = true
+
+## Four red pressboard folders squared up roughly on one another, each a little off the one below, with paper edges
+## showing on the open side; the cover (textures/folder_red.png, tools/gen_folder.py) on top of each.
+func _folders() -> void:
+	folders = Node3D.new(); folders.name = "folders"; add_child(folders)
+	folders.position = FOLDERS.at; folders.rotation.y = FOLDERS.yaw
+	var sz: Vector3 = FOLDERS.size
+	var red_m := StandardMaterial3D.new(); red_m.albedo_color = Color(0.55, 0.07, 0.08); red_m.roughness = 0.92; red_m.metallic_specular = 0.25
+	var cover_m := StandardMaterial3D.new(); cover_m.albedo_texture = load("res://textures/folder_red.png"); cover_m.roughness = 0.9; cover_m.metallic_specular = 0.25
+	cover_m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var paper_m := StandardMaterial3D.new(); paper_m.albedo_color = Color(0.86, 0.84, 0.78); paper_m.roughness = 0.95
+	var body := BoxMesh.new(); body.size = sz
+	var paper := BoxMesh.new(); paper.size = Vector3(sz.x - 0.008, sz.y * 0.6, sz.z - 0.012)
+	var tab := BoxMesh.new(); tab.size = Vector3(0.012, sz.y * 0.9, 0.09)
+	var cover := QuadMesh.new(); cover.size = Vector2(sz.x, sz.z)
+	var rng := RandomNumberGenerator.new(); rng.seed = 412
+	for i in int(FOLDERS.n):
+		var f := Node3D.new(); folders.add_child(f)
+		f.position = Vector3(rng.randf_range(-0.012, 0.012), sz.y * (i + 0.5), rng.randf_range(-0.012, 0.012))
+		f.rotation.y = rng.randf_range(-0.07, 0.07)
+		var b := MeshInstance3D.new(); b.mesh = body; b.material_override = red_m; f.add_child(b)
+		var p := MeshInstance3D.new(); p.mesh = paper; p.material_override = paper_m; p.position = Vector3(0.01, 0, 0.003); f.add_child(p)
+		var t := MeshInstance3D.new(); t.mesh = tab; t.material_override = red_m; f.add_child(t)
+		t.position = Vector3(-sz.x * 0.5 - 0.006, 0, -sz.z * 0.5 + 0.05 + 0.08 * (i % 3))
+		var c := MeshInstance3D.new(); c.mesh = cover; c.material_override = cover_m; f.add_child(c)
+		c.rotation.x = -PI * 0.5; c.position.y = sz.y * 0.5 + 0.0008
 
 ## Mouse parallax (the JS eases the view toward the pointer), the red beacon's slow pulse, the globe.
 func tick(dt: float) -> void:
