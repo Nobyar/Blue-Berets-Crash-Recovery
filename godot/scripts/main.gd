@@ -3,6 +3,7 @@ extends Node
 ##   -- --check                         compile every script
 ##   -- --shot <map> <x> <z> <yaw> <pitch> <h> <tod> <out.png> [species]   one still
 ##   -- --scene <map> <species> <outdir>  scripted run: summon, bring-down, crash, breach, fight, extract; stills + timeline
+##   -- --deaths <map> <outdir>          killed aliens of every species going down (stills + still-standing check)
 ##   -- --combat                        combat-rule test (nothing from the craft hurts anyone before it crashes)
 
 var world: Node3D
@@ -58,6 +59,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--oneoff": await _oneoff_test(args); return
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
+	if args.size() > 0 and args[0] == "--deaths": await _deaths_test(args); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
@@ -1489,6 +1491,82 @@ func _ops(a: Array, aliens := false) -> void:
 	cam.current = true
 	await _save(a[2])
 	get_tree().quit()
+
+## Killed aliens going down: --deaths <map> <outdir> [cam yaw deg] [close on figure 0-4]. Grey, insectoid, reptilian, Nordic and the reptilian
+## brute in a row, each shot from the camera's side; stills as they fall (0.0/0.25/0.5/1.0/3.0 s) and, per body, how
+## high anything of it still stands above the ground and whether any part has sunk into it. FAIL if a body stays up.
+func _deaths_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build(a[1])
+	world.tod = 14.5; world.update_time(0.0)
+	var out: String = a[2]
+	DirAccess.make_dir_recursive_absolute(out)
+	var F: Vector3 = Core.LM.fob + Vector3(40, 0, 30)
+	var kinds := ["grey", "insectoid", "reptilian", "nordic", "reptilian"]
+	var cs: Array = []
+	var x := -7.0
+	for i in kinds.size():
+		var c := Char.new()
+		world.add_child(c)
+		x += 3.6 if i == 4 else (3.0 if i > 0 else 0.0)
+		c.setup(kinds[i], F + Vector3(x, 0, 0), {"brute": i == 4})
+		c.yaw = 0.0; c.speed_now = 0.0; c.aim = 1.0; c.hostile = true; c.pose = "stand"
+		cs.append(c)
+	for k in 40:
+		G.t += 1.0 / 30.0
+		for c in cs: c.animate(1.0 / 30.0)
+	var cam := Camera3D.new(); cam.fov = 50; add_child(cam)
+	var yo := deg_to_rad(float(a[3])) if a.size() > 3 else 35.0 * PI / 180.0
+	var ctr := F + Vector3(-0.7, Core.height_at(F.x, F.z) - F.y + 1.0, 0)
+	var dist := 11.0
+	if a.size() > 4:   # close on one figure: 0 grey .. 4 brute
+		var fc: Char = cs[int(a[4])]
+		ctr = fc.pos + Vector3(0, 0.6, 0); dist = 2.2 + fc.height
+	cam.position = ctr + Vector3(-sin(yo), 0, -cos(yo)) * dist + Vector3(0, dist * 0.15, 0)
+	cam.look_at(ctr, Vector3.UP)
+	cam.current = true
+	await _save(out + "/deaths_0_alive.png")
+	var h0 := {}
+	for c in cs: h0[c] = _top_above_ground(c)
+	for c in cs:
+		var d: Vector3 = c.center() - cam.global_position
+		c.fall_over(d.normalized())
+	var t0 := Time.get_ticks_msec()
+	var marks := [0.25, 0.5, 1.0, 3.0]
+	for m in marks:
+		while (Time.get_ticks_msec() - t0) / 1000.0 < m:
+			await get_tree().process_frame
+		await _save(out + "/deaths_%d_%.2fs.png" % [marks.find(m) + 1, m])
+	var fails := []
+	for i in cs.size():
+		var c: Char = cs[i]
+		var top := _top_above_ground(c)
+		var sunk := _lowest_below_ground(c)
+		var nm: String = kinds[i] + (" brute" if i == 4 else "")
+		print("deaths: %-15s standing %.2f m -> after 3 s highest part %.2f m above the ground (%.0f%% of its height), deepest part %.2f m under it" % [nm, h0[c], top, 100.0 * top / h0[c], sunk])
+		if top > 0.4 * h0[c]: fails.append(nm + " still up")
+		if sunk > 0.2 * c.height: fails.append(nm + " sunk into the ground")
+	print("DEATHS %s %s" % ["PASS" if fails.is_empty() else "FAIL", ", ".join(fails)])
+	get_tree().quit()
+
+func _top_above_ground(c: Node3D) -> float:
+	var top := -INF
+	for mi in c.find_children("*", "MeshInstance3D", true, false):
+		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
+		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+		top = maxf(top, bb.end.y - Core.height_at(bb.get_center().x, bb.get_center().z))
+	return top
+
+func _lowest_below_ground(c: Node3D) -> float:
+	var low := 0.0
+	for mi in c.find_children("*", "MeshInstance3D", true, false):
+		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
+		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+		# the part's middle under the ground means it is buried (an edge dipping in is normal contact)
+		low = maxf(low, Core.height_at(bb.get_center().x, bb.get_center().z) - bb.get_center().y)
+	return low
 
 ## One craft in daylight for a look at the model: --craft <species> <out.png> [wreck] [yaw deg]
 ## Pressure-wave look: --shockfront <outdir>. A ShockFront set off 400 m from a camera in the open desert; stills as
