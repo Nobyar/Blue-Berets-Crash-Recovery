@@ -57,6 +57,9 @@ var objective := ""
 var objsub := ""
 var fix := Vector3.INF      # compass fix from the psionic assets / spotters
 var fix_label := ""
+var hatch_dist := -1.0    # metres to the hatch by way of the compass point (HATCH fix), for the compass label
+var hatch_round := false   # the HATCH fix is leading round the hull, not straight at the hatch
+var hatch_reach := false   # close enough to place the charge
 var ping_cd := 0.0
 var lz := Vector3.INF
 var lz_node: Node3D
@@ -288,9 +291,17 @@ func _phase(dt: float) -> void:
 			G.radio("a1", "Popping flares. Marking the perimeter.")
 			G.radio("viewer", "I can feel the heat from here. It is not all fire.")
 			_flares()
+		if arrived and not hatch_open:
+			var rs: Array = c._route_step(player.pos)
+			fix = rs[0]; fix_label = "HATCH"
+			hatch_round = fix != c.hatch_p
+			hatch_dist = rs[1]
+			hatch_reach = c.near_hatch(player.pos)
+		elif hatch_open and fix_label == "HATCH":
+			fix = c.hatch_p; hatch_round = false; hatch_reach = false
 		var live := live_aliens()
 		if not visited: objsub = "Wreck %d m" % d
-		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Find the hatch on the hull and place a breaching charge (F)"
+		elif not hatch_open: objsub = ("BREACH IN %d — GET CLEAR" % ceili(charge_t)) if charge_t > 0 else "Follow HATCH on the compass to the breach point, then place a charge (F)"
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
@@ -410,17 +421,8 @@ func on_wreck_settled(c: Node3D) -> void:
 	var dv := Vector2(F.x - c.pos.x, F.z - c.pos.z).normalized()
 	lz = Vector3(clampf(c.pos.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(c.pos.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
 	lz.y = Core.height_at(lz.x, lz.z)
-	# breach point marking: paint ring and a chemlight
-	hatch_mark = Node3D.new()
-	world.add_child(hatch_mark)
-	hatch_mark.global_position = c.hatch_p
-	var tor := TorusMesh.new(); tor.inner_radius = 0.7; tor.outer_radius = 0.82
-	var ring := Mk.inst(hatch_mark, tor, Mk.emissive(Color(1.0, 0.85, 0.2), 1.5), Vector3.ZERO, Vector3(PI / 2, 0, 0))
-	ring.look_at_from_position(c.hatch_p, c.hatch_p + c.hatch_n, Vector3.UP)
-	ring.rotate_object_local(Vector3.RIGHT, PI / 2)
-	var cl := OmniLight3D.new(); cl.light_color = Color(0.3, 1.0, 0.4); cl.omni_range = 6; cl.light_energy = 1.5
-	hatch_mark.add_child(cl)
-	cl.position = c.hatch_n * 0.6
+	# breach point marking: a thin paint ring and a chemlight, only noticeable up close (hatch_mark.gd)
+	hatch_mark = HatchMark.build(world, c)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos

@@ -16,6 +16,7 @@ var wprev_rect := Rect2()
 var wnext_rect := Rect2()
 ## Inside this many metres of a 4x4 whose .50 is free, a marker over its tailgate shows where to stand for the button.
 const MOUNT_MARK_R := 16.0
+const HATCH_CLOSE := 25.0   # compass HATCH marker turns green with decimetres inside this many metres
 ## Marksman scope: the overlay fades the tube in over this stretch of the aim (0 hip .. 1 fully aimed), and the
 ## laser range readout under the lens reaches out to SCOPE_RANGE metres.
 const SCOPE_UP := [0.55, 0.92]
@@ -143,9 +144,23 @@ func _draw() -> void:
 		var b := Core.bearing_deg(m.fix.x - p.pos.x, m.fix.z - p.pos.z)
 		var dd := Core.ang_diff(deg_to_rad(b), deg_to_rad(head))
 		var x := cx + clampf(rad_to_deg(dd) / span, -0.5, 0.5) * cw
-		draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 14), Vector2(x - 7, cy - 24), Vector2(x + 7, cy - 24)]), Color(1.0, 0.75, 0.2))
 		var dist := Vector2(m.fix.x - p.pos.x, m.fix.z - p.pos.z).length()
-		_txt("%s %dm" % [m.fix_label, dist], Vector2(x - 60, cy - 28), 12, Color(1.0, 0.8, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 120)
+		if m.fix_label == "HATCH" and m.hatch_dist >= 0:
+			# the breach point: the marker leads round the hull, turns green close in, and pulses once the charge can go on
+			var close: bool = m.hatch_dist < HATCH_CLOSE
+			var hc := NEON if close else Color(1.0, 0.75, 0.2)
+			var sz := 9.0 if close else 7.0
+			if m.hatch_reach: hc.a = 0.6 + 0.4 * sin(G.t * 8.0)
+			draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 14), Vector2(x - sz, cy - 16 - sz * 1.4), Vector2(x + sz, cy - 16 - sz * 1.4)]), hc)
+			if close and absf(rad_to_deg(dd)) < 6.0: draw_rect(Rect2(x - 1, cy - 14, 2, 30), hc)   # on the bearing
+			var lbl := "HATCH %dm" % roundi(m.hatch_dist)
+			if m.hatch_reach: lbl = "HATCH · IN REACH (F)"
+			elif m.hatch_round: lbl = "HATCH · ROUND HULL %dm" % roundi(m.hatch_dist)
+			elif close: lbl = "HATCH %.1fm" % m.hatch_dist
+			_txt(lbl, Vector2(x - 110, cy + 54), 15 if close else 13, hc, HORIZONTAL_ALIGNMENT_CENTER, 220)   # under the bar: above it is off screen
+		else:
+			draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 14), Vector2(x - 7, cy - 24), Vector2(x + 7, cy - 24)]), Color(1.0, 0.75, 0.2))
+			_txt("%s %dm" % [m.fix_label, dist], Vector2(x - 60, cy - 28), 12, Color(1.0, 0.8, 0.35), HORIZONTAL_ALIGNMENT_CENTER, 120)
 	if hz:
 		for f in hz.false_c:
 			if randf() < 0.3: continue

@@ -29,7 +29,7 @@ static var _skins := {}
 static func tune(M: Dictionary) -> void:
 	M.w = W
 	for nm in ["hand0", "hand1"]: M.scale[nm] = [0.88, 0.92, 0.88]
-	for nm in ["foot0", "foot1"]: M.scale[nm] = [0.78, 0.85, 0.85]
+	for nm in ["foot0", "foot1"]: M.scale[nm] = [1.2, 1.2, 1.2]   # raptor_foot is drawn for a 2 m animal; this one is 2.38 m
 
 ## Colours of the baked materials, by job (alienMats() in 04_chars.js).
 const SKIN := "38461f"
@@ -103,8 +103,10 @@ static func rebuild(parts: Dictionary, M: Dictionary) -> void:
 	var nt := int(M.ntail)
 	for i in nt:
 		if parts.has("tail%d" % i): parts["tail%d" % i].mesh = gator_tail(skin(false, TAIL_UNIT), i, nt)
+	for i in 2:
+		if parts.has("foot%d" % i): parts["foot%d" % i].mesh = raptor_foot(skin(false, 1.0), claw, 1.0 if i == 0 else -1.0)
 	for nm in parts:
-		if nm == "torso" or nm.begins_with("limb") or nm.begins_with("tail"): continue
+		if nm == "torso" or nm.begins_with("limb") or nm.begins_with("tail") or nm.begins_with("foot"): continue
 		var unit := 1.0
 		if nm == "head": unit = float(M.head)
 		parts[nm].mesh = reskin(parts[nm].mesh, unit)
@@ -343,3 +345,47 @@ static func gator_tail(S: Material, i: int, n: int) -> ArrayMesh:
 			OpBody.tube(mb, S, [Vector3(x, yy - 0.1, top - 0.05), Vector3(x, yy + 0.02, top + hgt * 0.7), Vector3(x, yy + 0.08, top + hgt)],
 				[[0.07 * kk, 0.11], [0.05 * kk, 0.07], [0.01, 0.01]], 5, true, Vector3(1, 0, 0))
 	return mb.commit()
+
+# ---------------------------------------------------------------- feet
+## A velociraptor-style foot (Raybon, Dec 9: less bulky), in metres. Origin where the shin meets the ground, +Y up,
+## +Z forward, +X the creature's left; `outer` is +1 for the left foot (its outer side is +X), -1 for the right.
+## Three slim, knuckled toes walk on the ground (the middle one longest), the inner toe holds its big sickle claw
+## cocked up off the ground, a small dewclaw sits behind it, and a spur juts back from the heel.
+static func raptor_foot(S: Material, claw: Material, outer: float) -> ArrayMesh:
+	var mb := OpBody.Mb.new()
+	# the ball of the foot, where the toes spread from: narrow and bony, not a pad
+	OpBody.ellipsoid(mb, S, Vector3(0, 0.036, 0.012), Vector3(0.042, 0.036, 0.052), Basis.IDENTITY, 10, 6)
+	OpBody.tube(mb, S, [Vector3(0, 0.02, -0.035), Vector3(0, 0.05, 0.0), Vector3(0, 0.085, 0.01)], [0.03, 0.036, 0.022], 8, true)
+	# walking toes: [sideways angle, length, base x]
+	for t in [[0.0, 0.2, 0.0], [0.32 * outer, 0.165, 0.022 * outer]]:
+		var ang: float = t[0]
+		var ln: float = t[1]
+		var d := Vector3(sin(ang), 0, cos(ang))
+		var b0 := Vector3(t[2], 0.03, 0.035)
+		var k1 := b0 + d * ln * 0.45 + Vector3(0, 0.012, 0)   # first knuckle rides a little high
+		var k2 := b0 + d * ln * 0.78 + Vector3(0, 0.004, 0)
+		var tip := b0 + d * ln + Vector3(0, -0.006, 0)
+		OpBody.tube(mb, S, [b0, k1, k2, tip], [0.026, 0.021, 0.017, 0.013], 8, true, Vector3(0, 1, 0))
+		# toe pads underneath at each joint
+		for q: Vector3 in [k1, k2]: OpBody.ellipsoid(mb, S, q + Vector3(0, -0.012, 0), Vector3(0.018, 0.012, 0.022), Basis(Vector3.UP, ang), 8, 4)
+		_claw(mb, claw, tip + d * 0.008, d, 0.055, 0.011)
+	# inner toe: short, raised, carrying the sickle claw up and forward, its point clear of the ground
+	var di := Vector3(-0.3 * outer, 0, 1).normalized()
+	var i0 := Vector3(-0.024 * outer, 0.045, 0.03)
+	var i1 := i0 + di * 0.06 + Vector3(0, 0.03, 0)
+	var i2 := i1 + di * 0.035 + Vector3(0, 0.025, 0)
+	OpBody.tube(mb, S, [i0, i1, i2], [0.024, 0.02, 0.017], 8, true, Vector3(0, 1, 0))
+	OpBody.tube(mb, claw, [i2, i2 + di * 0.02 + Vector3(0, 0.035, 0), i2 + di * 0.065 + Vector3(0, 0.05, 0),
+		i2 + di * 0.11 + Vector3(0, 0.03, 0), i2 + di * 0.13 + Vector3(0, 0.005, 0)], [0.016, 0.014, 0.01, 0.005, 0.0008], 7, true, Vector3(-outer, 0, 0))
+	# dewclaw behind the inner toe, and a heel spur pointing back
+	var dc := Vector3(-0.034 * outer, 0.06, -0.012)
+	OpBody.tube(mb, S, [dc + Vector3(0.01 * outer, 0.01, 0.01), dc], [0.012, 0.01], 6, true)
+	_claw(mb, claw, dc, Vector3(-0.4 * outer, -0.5, 0.6).normalized(), 0.03, 0.007)
+	_claw(mb, claw, Vector3(0, 0.045, -0.06), Vector3(0, 0.25, -1).normalized(), 0.05, 0.012)
+	return mb.commit()
+
+## A hooked claw from `base` along `d`, curling down at the tip.
+static func _claw(mb: OpBody.Mb, m: Material, base: Vector3, d: Vector3, ln: float, r: float) -> void:
+	var dn := (d + Vector3(0, -0.9, 0)).normalized()
+	OpBody.tube(mb, m, [base, base + d * ln * 0.45 + Vector3(0, 0.004, 0), base + (d * 0.7 + dn * 0.3) * ln, base + (d * 0.75 + dn * 0.55) * ln],
+		[r, r * 0.75, r * 0.4, r * 0.03], 6, true, Vector3(0, 1, 0) if absf(d.y) < 0.9 else Vector3(0, 0, 1))
