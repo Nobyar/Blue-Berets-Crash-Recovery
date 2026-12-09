@@ -12,9 +12,9 @@ extends Node3D
 ## chamber can free it to open the way in), mark (the team's paint line round the hatch, shown by HatchMark).
 
 ## Size of the opening the door covers (metres, w x h), centred on craft.hatch_p.
-const OPEN := {"grey": Vector2(1.8, 1.8), "insectoid": Vector2(1.6, 2.1), "reptilian": Vector2(1.5, 2.0), "nordic": Vector2(1.26, 1.98)}
+const OPEN := {"grey": Vector2(1.8, 1.8), "insectoid": Vector2(1.6, 2.1), "reptilian": Vector2(1.5, 2.7), "nordic": Vector2(1.26, 1.98)}
 ## Half extents of the whole fitting (frame and trim), used by the hatch search to want skin under all of it.
-const SIZE := {"grey": Vector2(1.9, 1.35), "insectoid": Vector2(1.35, 1.65), "reptilian": Vector2(1.25, 1.3), "nordic": Vector2(1.0, 1.4)}
+const SIZE := {"grey": Vector2(1.9, 1.35), "insectoid": Vector2(1.35, 1.65), "reptilian": Vector2(1.25, 1.76), "nordic": Vector2(1.0, 1.4)}
 const GRID := 0.2        # skin depth sample spacing (m)
 const PROBE := 1.6       # depth rays start this far out of the hatch plane (past any bulge of the skin)
 
@@ -30,6 +30,8 @@ var _st := {}            # "group|mat" -> SurfaceTool
 var _mats := {}
 var _dg := PackedFloat32Array()
 var _gw := 0; var _gh := 0; var _gx := 0.0; var _gy := 0.0
+var _sy := 1.0           # vertical stretch of a whole design (the reptilian door is drawn 2.0 m tall, built 2.7)
+const REPT_SY := 1.35    # reptilian door 2.0 -> 2.7 m: its occupants stand 2.38 m and the chamber passage is 2.7 m
 
 ## Build the hatch for craft c (after its _settle) under parent; returns it.
 static func build(parent: Node3D, c) -> CraftHatch:
@@ -202,7 +204,8 @@ func _s(group: String, key: String) -> SurfaceTool:
 
 ## A vertex in the hatch frame, bent onto the skin.
 func _b(p: Vector3) -> Vector3:
-	return Vector3(p.x, p.y, p.z + _depth(p.x, p.y))
+	var y := p.y * _sy
+	return Vector3(p.x, y, p.z + _depth(p.x, y))
 
 ## One triangle facing n (Godot front faces wind clockwise as seen from the front).
 func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3) -> void:
@@ -327,7 +330,9 @@ func _make() -> void:
 	var outline: PackedVector2Array
 	match species:
 		"insectoid": outline = _insectoid()
-		"reptilian": outline = _reptilian()
+		"reptilian":
+			_sy = REPT_SY
+			outline = _reptilian()
 		"nordic": outline = _nordic()
 		_: outline = _grey()
 	# the team's paint line, a hand's width outside the frame

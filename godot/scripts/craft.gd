@@ -49,6 +49,7 @@ var hull_meshes: Array = []   # the craft model's meshes, for seating the wreck 
 var glow: OmniLight3D
 var hull: Node3D
 var drones: Array = []
+var escorts: EscortWrecks   # the insectoid's escorts once they go down with it (escorts.gd)
 var hatch_p := Vector3.ZERO
 var hatch_stand_p := Vector3.ZERO   # where the player stands to work the hatch (hatch_stand)
 var hatch_n := Vector3.ZERO
@@ -268,6 +269,7 @@ func disable() -> void:
 	ang_vel = Vector3(randf_range(-0.6, 0.6), randf_range(-1, 1), randf_range(-0.6, 0.6))
 	trail = _emitter("smoke" if species == "reptilian" else "glow")
 	trail.emitting = true
+	if not dry: escorts = EscortWrecks.spawn(self)
 	if G.mission: G.mission.on_craft_disabled(self)
 
 ## A spot near p that keeps the hull and its slide off the buildings (BB_NOCLEAR=1 turns it off for --landing) (Raybon, Dec 8: a wreck came down half under a
@@ -856,6 +858,8 @@ func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float, tier := 0) -> boo
 				if tier == 2 and not _hatch_fits(tm, hit, nrm): continue
 				if tier == 1 and not _hatch_open(tm, hit, nrm): continue
 				# seen from where the player stands to work it (not on top of a rim, above eye level)
+				# tall doors need their whole height above the ground
+				if tier > 0 and hit.y - ground < (CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) as Vector2).y - 0.35: continue
 				var eye := st + Vector3(0, 1.7, 0)
 				if tier > 0 and (nrm.dot((eye - hit).normalized()) < 0.3 or not tm.intersect_segment(eye, hit + nrm * 0.25).is_empty()): continue
 				hatch_p = hit

@@ -35,6 +35,17 @@ func build(map_id: String) -> void:
 	add_child(bunker)
 	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
 
+## The preset's shadow and plant settings (Settings.QUALITY).
+func apply_quality(q: Dictionary) -> void:
+	if sun:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if int(q.splits) >= 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = float(q.sdist)
+		# two splits: the near one over the first fifth (the player, team and trucks), the far one the rest
+		sun.directional_shadow_split_1 = 0.06 if int(q.splits) >= 4 else 0.2
+	if plants: plants.set_quality(float(q.prange), bool(q.pshadow))
+	for fob in find_children("*", "Node3D", false, false):
+		if fob.has_method("set_light_shadows"): fob.set_light_shadows(bool(q.lshadow))
+
 ## Settings > plant density.
 func set_density(d: float) -> void:
 	if plants: plants.set_density(d)
@@ -136,7 +147,10 @@ func update_time(dt: float) -> void:
 	sun.light_color = lin(sun_c)
 	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient
 	sun.light_energy = (0.25 + 3.4 * Core.sstep(-0.02, 0.25, e)) * Core.sstep(-0.1, -0.02, e) / PI
-	sun.visible = sun.light_energy > 0.01
+	# A sun that casts no shadow (Low) stays switched on at night at zero strength: switching it off changed every
+	# material's lighting shader, and the first nightfall froze the game for seconds while they all rebuilt. A shadowed
+	# sun is drawn in its own pass, so turning it off is cheap, and saves its shadow maps all night.
+	sun.visible = sun.light_energy > 0.01 or not sun.shadow_enabled
 	moon.look_at_from_position(Vector3.ZERO, -md, Vector3.UP)
 	moon.light_energy = 0.85 * night / PI   # JS: moonlight strong enough to read the ground by
 	# the JS hemisphere light (sky colour over warm ground, 0.42-0.85) plus its low bounce light
