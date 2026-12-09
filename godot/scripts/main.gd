@@ -76,6 +76,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
+	if args.size() > 0 and args[0] == "--escorts": await _escort_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
@@ -1788,6 +1789,78 @@ func _grass_test(a: Array) -> void:
 ## of its slide on the real terrain (then the ground is put back). Clearance = the closest any building footprint (over 2 m
 ## across) comes to the hull's path from first touch to rest, less the hull's radius; negative means it hit one.
 ##   run.sh -- --landing <map> <species> [n]
+## --escorts <map> <out>: knock the insectoid mothership down and follow its escorts: shoots them tumbling after it,
+## diving in, and the ring of burning wrecks from the air, the ground and at night, and reports where each came to
+## rest (distance from the main wreck's centre, height of its belly off the ground) and what is burning.
+## Run with --fixed-fps 30 so the particles keep game time.
+func _escort_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = "insectoid"
+	var out: String = a[2]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var c = G.craft
+	if c.summon > 0: c.arrive()
+	for i in 30: await get_tree().process_frame
+	var nodes: Array = c.drones.duplicate()
+	c.disable()
+	var es = c.get("escorts")
+	var g: Vector3 = c.fall_goal
+	var back := Vector2(Core.LM.fob.x - g.x, Core.LM.fob.z - g.z).normalized()
+	var stand := Vector3(g.x + back.x * 300.0, 0, g.z + back.y * 300.0); stand.y = Core.height_at(stand.x, stand.z)
+	P.spawn_at(stand, 0.0)
+	var cc := Camera3D.new(); cc.far = 4000; cc.fov = 55; add_child(cc)
+	var shoot := func(from: Vector3, to: Vector3, name: String) -> void:
+		cc.look_at_from_position(from, to, Vector3.UP); cc.current = true
+		await _save(out + "/" + name + ".png")
+	var k := 0
+	var shot_fall := false
+	while k < 1800:
+		G.t += 1.0 / 30.0
+		await get_tree().process_frame
+		k += 1
+		if not shot_fall and k == 45:
+			shot_fall = true
+			var cp: Vector3 = c.pos
+			var fp := Vector3(cp.x + back.x * 140.0, 0, cp.z + back.y * 140.0); fp.y = cp.y - 10.0
+			await shoot.call(fp, cp, "e1_following")
+		if c.state == "wrecked" and es and es.down_n == 0 and es.esc[0].phase == "dive" and not FileAccess.file_exists(out + "/e2_diving.png"):
+			var w: Vector3 = c.pos
+			var dp := Vector3(w.x + back.x * 120.0, 0, w.z + back.y * 120.0); dp.y = Core.height_at(dp.x, dp.z) + 25.0
+			await shoot.call(dp, w + Vector3(0, 12, 0), "e2_diving")
+		if c.state == "wrecked" and (not es or es.down_n == es.esc.size()): break
+	for i in 240: G.t += 1.0 / 30.0; await get_tree().process_frame   # 8 s: flames up, smoke climbing
+	var W: Vector3 = c.pos
+	var gw := Core.height_at(W.x, W.z)
+	var ds := []; var hs := []
+	for dn in nodes:
+		var n3: Node3D = dn
+		var p := n3.global_position
+		ds.append(snappedf(Vector2(p.x - W.x, p.z - W.z).length(), 0.1))
+		hs.append(snappedf(p.y - 0.75 - Core.height_at(p.x, p.z), 0.1))
+	print("escorts: %d, distance from the wreck centre %s m, belly above ground %s m" % [nodes.size(), ds, hs])
+	if es:
+		var np := 0
+		for ch in es.get_children(): if ch is CPUParticles3D: np += ch.amount
+		print("escorts: %d burning, %d lights, %d particles, push circles %d" % [es.burning(), es.lights.size(), np, G.wreck.get("escorts", []).size()])
+	var air := Vector3(W.x + back.x * 70.0, gw + 75.0, W.z + back.y * 70.0)
+	await shoot.call(air, Vector3(W.x, gw, W.z), "e3_ring_air")
+	# on the ground just outside the ring, beside the escort nearest the camp side, the main wreck behind it
+	var e0: Vector3 = (nodes[0] as Node3D).global_position
+	for dn in nodes: if Vector2((dn as Node3D).global_position.x - air.x, (dn as Node3D).global_position.z - air.z).length() < Vector2(e0.x - air.x, e0.z - air.z).length(): e0 = (dn as Node3D).global_position
+	var od := Vector2(e0.x - W.x, e0.z - W.z).normalized()
+	var lo := Vector3(W.x + od.x * 58.0 - od.y * 12.0, 0, W.z + od.y * 58.0 + od.x * 12.0); lo.y = Core.height_at(lo.x, lo.z) + 2.2
+	await shoot.call(lo, Vector3(W.x, gw + 4.0, W.z), "e4_ground")
+	world.tod = 21.5; world.update_time(0.0)
+	if es: es._retint()
+	for i in 30: await get_tree().process_frame
+	await shoot.call(lo, Vector3(W.x, gw + 4.0, W.z), "e5_night")
+	await shoot.call(air, Vector3(W.x, gw, W.z), "e6_night_air")
+	print("ESCORTS DONE")
+	get_tree().quit()
+
 func _landing_test(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var n: int = int(a[3]) if a.size() > 3 else 60
