@@ -353,7 +353,7 @@ func _gun_hud(p, W: float, H: float, rx: float) -> void:
 	var r = p.gun.run
 	var st: String = r.label() if r else ""
 	var ctl = G.controls
-	var how := "Hold FIRE to shoot   ·   AIM for the sights" if ctl and ctl.touch else ("RT fire   ·   LT sights   ·   Y get off the gun" if ctl and ctl.pad_on else "Hold LMB to fire   ·   RMB sights   ·   [F] get off the gun")
+	var how := "Hold FIRE to shoot   ·   AIM for the sights" if ctl and ctl.touch else ("RT fire   ·   LT sights   ·   Y get off the gun" if ctl and ctl.pad_used else "Hold LMB to fire   ·   RMB sights   ·   [F] get off the gun")
 	if p.ads > 0.5: st = ""; how = ""   # keep the sight picture clean
 	_txt(st, Vector2(W / 2 - 250, H / 2 + 60), 15, NEON, HORIZONTAL_ALIGNMENT_CENTER, 500)
 	_txt(how, Vector2(W / 2 - 250, H / 2 + 82), 13, Color(0.9, 0.9, 0.9, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 500)
@@ -383,12 +383,12 @@ func gun_press(at: Vector2) -> bool:
 func _gun_button(p, W: float, H: float) -> void:
 	var ctl = G.controls
 	var touch: bool = ctl != null and ctl.touch
-	var pad: bool = ctl != null and ctl.pad_on
-	var key := "TAP" if touch else ("Y" if pad else "F")
+	var pad: bool = ctl != null and ctl.pad_used
+	var key := "TAP" if touch else ("Y" if pad else (ctl.key_name(KEY_F) if ctl else "F"))
 	var on_gun: bool = p.gun != null
 	var u := clampf(minf(W, H) / 720.0, 0.75, 1.6)
 	var title := "LEAVE GUN" if on_gun else "USE MOUNTED .50 CAL GUN"
-	var sub := "" if on_gun else ("tap to man the gun" if touch else ("press Y to man the gun" if pad else "press F to man the gun"))
+	var sub := "" if on_gun else ("tap to man the gun" if touch else ("press Y to man the gun" if pad else "press %s to man the gun" % key))
 	var fs := int(17 * u)
 	var tw := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var bw := (tw + 180.0 * u) if not on_gun else (tw + 70.0 * u)
@@ -459,22 +459,27 @@ func _mount_marker(p, W: float, H: float) -> void:
 func _prompt(p) -> String:
 	var m = G.mission
 	if m == null: return ""
+	var ctl = G.controls
+	var f := "[%s]" % (ctl.key_name(KEY_F) if ctl else "F")   # the interact key / button on the device in use
 	if p.veh and p.veh.get("gun_crew") and not p.veh.gun_crew.get_meta("boarding", false):
 		var nm: String = G.ROLES.get(p.veh.gun_crew.role, {"name": "Bravo"}).name
 		var g50: Gun50 = p.veh.gun50
-		return "[F] get out   ·   %s on the .50%s" % [nm, (" — FIRING" if G.t - g50.last_shot < 0.4 else "")]
-	if p.veh: return "[F] get out   ·   W/S throttle   A/D steer   Space brake"
+		return f + " get out   ·   %s on the .50%s" % [nm, (" — FIRING" if G.t - g50.last_shot < 0.4 else "")]
+	if p.veh:
+		if ctl and ctl.touch: return f + " get out   ·   stick to drive"
+		if ctl and ctl.pad_used: return f + " get out   ·   RT throttle   LT brake / reverse   left stick steer   A handbrake"
+		return f + " get out   ·   %s/%s throttle   %s/%s steer   %s brake" % [ctl.key_name(KEY_W), ctl.key_name(KEY_S), ctl.key_name(KEY_A), ctl.key_name(KEY_D), ctl.key_name(KEY_SPACE)] if ctl else "[F] get out   ·   W/S throttle   A/D steer   Space brake"
 	if p.gun: return ""
-	if G.world.bunker and G.world.bunker.can_open(p.pos): return "[F] open blast door"
+	if G.world.bunker and G.world.bunker.can_open(p.pos): return f + " open blast door"
 	for v in m.trucks + m.parked:
-		if m.trucks.has(v) and m.can_gun(v): return "[F] man the .50 cal"
-		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return "[F] drive"
+		if m.trucks.has(v) and m.can_gun(v): return f + " man the .50 cal"
+		if not v.ai and (p.pos.distance_to(v.driver_door()) < 3.0 or p.pos.distance_to(v.pos) < 3.2): return f + " drive"
 	if G.wreck.has("pos") and G.craft:
-		if not m.hatch_open and m.charge_t < 0 and G.craft.near_hatch(p.pos): return "[F] place breaching charge"
-		if m.item and m.item.visible and p.pos.distance_to(m.item.global_position) < 3.0: return "[F] tag: " + str(m.item.get_meta("name"))
+		if not m.hatch_open and m.charge_t < 0 and G.craft.near_hatch(p.pos): return f + " place breaching charge"
+		if m.item and m.item.visible and p.pos.distance_to(m.item.global_position) < 3.0: return f + " tag: " + str(m.item.get_meta("name"))
 		for a in G.aliens:
 			if not a.dead and not a.captured and not a.hidden and p.pos.distance_to(a.pos) < 2.5 and (a.beh == "plead" or a.beh == "playdead" or a.hp < a.hp_max * 0.35):
-				return "[F] restrain"
+				return f + " restrain"
 	return ""
 
 func show_panel(bb: String) -> void:
@@ -488,7 +493,7 @@ func hide_panel() -> void:
 func menu_hint() -> String:
 	var ctl = G.controls
 	if ctl and ctl.touch: return "Tap anywhere for the main menu"
-	if ctl and ctl.pad_on: return "Press A for the main menu"
+	if ctl and ctl.pad_used: return "Press A for the main menu"
 	return "Press Enter or click for the main menu"
 
 func debrief() -> void:
