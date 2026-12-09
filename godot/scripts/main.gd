@@ -1439,10 +1439,12 @@ func _ops(a: Array, aliens := false) -> void:
 	if aliens:
 		roles = ["grey", "insectoid", "reptilian", "nordic", "grey", "reptilian"]
 		setups = [[0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [1.5, 0.0, "stand"], [0.0, 0.0, "plead"]]
+		if OS.get_environment("BB_BRUTE") != "":   # the 12 ft reptilian brute in the line-up (5th figure), standing, or bent double as at the hatch with BB_BRUTE=crouch
+			roles[4] = "reptilian"; setups[4] = [0.0, 0.0, "crouch" if OS.get_environment("BB_BRUTE") == "crouch" else "stand"]
 	for i in roles.size():
 		var c := Char.new()
 		world.add_child(c)
-		if aliens: c.setup(roles[i], F + Vector3(i * 2.0 - 5.0, 0, 0))
+		if aliens: c.setup(roles[i], F + Vector3(i * 2.0 - 5.0, 0, 0), {"brute": i == 4} if i == 4 and roles[i] == "reptilian" else {})
 		else: c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
 		c.yaw = 0.35
 		c.speed_now = setups[i][0]; c.aim = setups[i][1]; c.pose = setups[i][2]
@@ -1451,7 +1453,7 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
-	for c in cs.slice(0, 4 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+	for c in cs.slice(0, (5 if OS.get_environment("BB_BRUTE") != "" else 4) if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
 		var tri := 0
 		var sf := 0
 		for mi in c.find_children("*", "MeshInstance3D", true, false):

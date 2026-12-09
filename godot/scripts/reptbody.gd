@@ -20,6 +20,29 @@ const SEG := 14
 
 static var _skins := {}
 
+## The body is drawn in metres for this height and placed in body-height units, so a taller variant scales it whole.
+const REF_H := 2.35
+## The brute (Raybon, Dec 9): one 12 ft reptilian per reptilian craft, heavier built, climbs out last after the
+## breach. Height (m), shoulder spread (alien.json w), girth of torso and legs, extra on the arms, and hit points
+## times a reptilian's: 160 -> 1680, so carbine body hits (34) to put him down go 5 -> 50, head hits 3 -> 23.
+const BRUTE := {"h": 3.66, "w": 1.62, "bulk": 1.45, "arm": 1.22, "hp_x": 10.5}
+
+## alien.json entry for the brute, from the (tuned) reptilian one.
+static func brute_meta(R: Dictionary) -> Dictionary:
+	var M: Dictionary = R.duplicate(true)
+	var k: float = BRUTE.h / float(R.h)
+	M.h = BRUTE.h
+	M.w = BRUTE.w
+	M.bulk = BRUTE.bulk
+	M.scale.torso = [BRUTE.h, BRUTE.h, BRUTE.h]
+	for nm in ["head", "foot0", "foot1"]:
+		var a: Array = R.scale[nm]
+		M.scale[nm] = [a[0] * k, a[1] * k, a[2] * k]
+	for nm in ["hand0", "hand1"]:
+		var a: Array = R.scale[nm]
+		M.scale[nm] = [a[0] * k * 1.15, a[1] * k * 1.1, a[2] * k * 1.15]   # big, heavy hands
+	return M
+
 ## The leaner frame in alien.json terms: narrower shoulders and hips, slimmer hands and feet (baked for the bulky body).
 static func tune(M: Dictionary) -> void:
 	M.w = W
@@ -70,7 +93,9 @@ static func _swap(m: Material, unit: float) -> Material:
 ## Replace the parts in AlienRig's per-part template (name -> {mesh, keep}) with the lean, scaly ones.
 ## M is the species' alien.json entry (h, len).
 static func rebuild(parts: Dictionary, M: Dictionary) -> void:
-	var h: float = M.h
+	var h := REF_H   # geometry for the reference height; AlienRig scales it to M.h
+	var bulk := float(M.get("bulk", 1.0))
+	var wk := float(M.w) / W   # shoulders further out on a wider frame
 	var mats := {}
 	for nm in parts:
 		var src: Mesh = parts[nm].mesh
@@ -83,7 +108,7 @@ static func rebuild(parts: Dictionary, M: Dictionary) -> void:
 	var glow: Material = mats.get("1a0d08", Mk.emissive(Color(1.0, 0.31, 0.06), 3.0))
 	var S := skin(false, h)
 	var B := skin(true, h)
-	if parts.has("torso"): parts.torso.mesh = torso(S, B, claw, gear, glow, h)
+	if parts.has("torso"): parts.torso.mesh = torso(S, B, claw, gear, glow, h, bulk, wk)
 	var L: Array = M.len
 	for i in 8:
 		var nm := "limb%d" % i
@@ -91,10 +116,11 @@ static func rebuild(parts: Dictionary, M: Dictionary) -> void:
 		var Lm: float = float(L[i]) * h
 		var arm := i < 4
 		var upper := i % 2 == 0
-		if arm and upper: parts[nm].mesh = upper_arm(S, Lm, h)
-		elif arm: parts[nm].mesh = forearm(S, bone, gear, glow, Lm, h, i == 3)
-		elif upper: parts[nm].mesh = thigh(S, Lm, h)
-		else: parts[nm].mesh = shin(S, bone, Lm, h)
+		var ab := bulk * (BRUTE.arm if bulk > 1.0 else 1.0)
+		if arm and upper: parts[nm].mesh = upper_arm(S, Lm, h, ab)
+		elif arm: parts[nm].mesh = forearm(S, bone, gear, glow, Lm, h, i == 3, ab)
+		elif upper: parts[nm].mesh = thigh(S, Lm, h, bulk)
+		else: parts[nm].mesh = shin(S, bone, Lm, h, bulk)
 	for i in 2:
 		if parts.has("foot%d" % i): parts["foot%d" % i].mesh = raptor_foot(skin(false, 1.0), claw, 1.0 if i == 0 else -1.0)
 	for nm in parts:
@@ -143,10 +169,11 @@ static func _g(y: float, y0: float, w: float) -> float:
 ## Lean, long torso in metres for a 2.35 m body: narrow waist, ribcage showing at the sides, flat pectoral slabs,
 ## shoulder blades and a ridged spine with a crest of short spines, plated belly, a war harness.
 ## Angle 0 is the body's +X side, PI/2 the front, -PI/2 the back.
-static func torso(S: Material, B: Material, claw: Material, gear: Material, glow: Material, h: float) -> ArrayMesh:
+static func torso(S: Material, B: Material, claw: Material, gear: Material, glow: Material, h: float, bulk := 1.0, wk := 1.0) -> ArrayMesh:
 	var mb := OpBody.Mb.new()
 	mb.xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE / h), Vector3.ZERO)
-	var knots := [
+	var mus := 1.0 + (bulk - 1.0) * 2.5   # muscle relief: pectorals, lats, shoulder blades stand out more on a heavy build
+	var knots0 := [
 		[-0.47, 0.05, 0.04, 0.05],
 		[-0.44, 0.14, 0.095, 0.11],
 		[-0.38, 0.19, 0.11, 0.125],     # hips
@@ -162,6 +189,12 @@ static func torso(S: Material, B: Material, claw: Material, gear: Material, glow
 		[0.5, 0.085, 0.075, 0.085],
 		[0.57, 0.075, 0.07, 0.08],
 	]
+	var knots := []
+	for kn in knots0:
+		# heavy build: deeper chest and broad upper back flaring into the shoulders, the waist still narrower
+		var up := smoothstep(-0.1, 0.35, float(kn[0]))
+		var g := lerpf(bulk * 0.92, bulk * lerpf(1.0, wk, 0.8), up) if bulk > 1.0 else 1.0
+		knots.append([kn[0], float(kn[1]) * g, float(kn[2]) * lerpf(1.0, g, 0.85), float(kn[3]) * g])
 	var sculpt := func(y: float, a: float) -> float:
 		var side := absf(cos(a))
 		var front := maxf(sin(a), 0.0)
@@ -171,11 +204,12 @@ static func torso(S: Material, B: Material, claw: Material, gear: Material, glow
 		var rib := (0.5 + 0.5 * cos((y - 0.02) * TAU / 0.055)) * Core.sstep(-0.04, 0.03, y) * (1.0 - Core.sstep(0.2, 0.27, y))
 		k += rib * 0.035 * (side * 0.8 + front * 0.4) * (1.0 - _bump(a, PI / 2, 0.35, 1.0))
 		# pectoral slabs: flat, not round
-		k += (_bump(a, PI / 2 - 0.55, 0.42, 0.075) + _bump(a, PI / 2 + 0.55, 0.42, 0.075)) * _g(y, 0.235, 0.055)
+		k += (_bump(a, PI / 2 - 0.55, 0.42, 0.075) + _bump(a, PI / 2 + 0.55, 0.42, 0.075)) * _g(y, 0.235, 0.055) * mus
 		# belly: a shallow groove down the middle and stacked plates
 		k -= _bump(a, PI / 2, 0.14, 0.035) * Core.sstep(-0.3, -0.2, y) * (1.0 - Core.sstep(0.12, 0.2, y))
 		# shoulder blades and the spine ridge
-		k += (_bump(a, -PI / 2 - 0.6, 0.35, 0.07) + _bump(a, -PI / 2 + 0.6, 0.35, 0.07)) * _g(y, 0.26, 0.07)
+		k += (_bump(a, -PI / 2 - 0.6, 0.35, 0.07) + _bump(a, -PI / 2 + 0.6, 0.35, 0.07)) * _g(y, 0.26, 0.07) * mus
+		k += side * 0.05 * (mus - 1.0) * _g(y, 0.12, 0.1)   # lats
 		k += _bump(a, -PI / 2, 0.16, 0.08) * Core.sstep(-0.4, -0.3, y) * back
 		# obliques pinching into the waist
 		k -= side * 0.04 * _g(y, -0.12, 0.08)
@@ -183,25 +217,25 @@ static func torso(S: Material, B: Material, claw: Material, gear: Material, glow
 	OpBody.loft(mb, S, _resample(knots, 30), SEG + 8, true, sculpt)
 	# shoulder joints: knobs of muscle and bone bridging the torso to the arms, so a raised arm never shows a gap
 	for s: float in [-1.0, 1.0]:
-		OpBody.ellipsoid(mb, S, Vector3(s * 0.29, 0.305, -0.005), Vector3(0.085, 0.07, 0.075), Basis(Vector3(0, 0, 1), s * 0.5), 12, 7)
+		OpBody.ellipsoid(mb, S, Vector3(s * 0.29 * wk, 0.305, -0.005), Vector3(0.085, 0.07, 0.075) * bulk, Basis(Vector3(0, 0, 1), s * 0.5), 12, 7)
 	# belly plates, front centre from the groin to the sternum
 	for i in 6:
 		var y := -0.29 + i * 0.075
 		var rf := _front_r(knots, y)
-		OpBody.ellipsoid(mb, B, Vector3(0, y, rf - 0.012), Vector3(0.078 - absf(i - 2.5) * 0.006, 0.033, 0.016), Basis.IDENTITY, 10, 5)
+		OpBody.ellipsoid(mb, B, Vector3(0, y, rf - 0.012), Vector3((0.078 - absf(i - 2.5) * 0.006) * bulk, 0.033, 0.016), Basis.IDENTITY, 10, 5)
 	# dorsal crest: short hooked spines down the ridge of the back
 	for i in 8:
 		var y := 0.47 - i * 0.075
 		var rb := _back_r(knots, y) + 0.06
 		_spike(mb, claw, Vector3(0, y, -rb + 0.035), Vector3(0, 0.55, -1.0), 0.07 - i * 0.004, 0.016)
 	# shoulder spurs, small
-	for s: float in [-1.0, 1.0]: _spike(mb, claw, Vector3(s * 0.2, 0.38, -0.05), Vector3(s * 0.8, 1.0, -0.3), 0.08, 0.018)
+	for s: float in [-1.0, 1.0]: _spike(mb, claw, Vector3(s * 0.2 * wk, 0.38, -0.05), Vector3(s * 0.8, 1.0, -0.3), 0.08, 0.018)
 	# war harness: belt at the hips, a strap from shoulder to hip across the chest and back, buckle glowing
 	var belt := []
 	var br := []
 	for j in 17:
 		var a := TAU * j / 16
-		belt.append(Vector3(cos(a) * 0.188, -0.34, sin(a) * (0.112 if sin(a) > 0 else 0.127)))
+		belt.append(Vector3(cos(a) * _rx(knots, -0.34) * 1.02, -0.34, sin(a) * (_front_r(knots, -0.34) if sin(a) > 0 else _back_r(knots, -0.34)) * 1.04))
 		br.append([0.016, 0.03])
 	OpBody.tube(mb, gear, belt, br, 6, false, Vector3(0, 1, 0))
 	for sd: float in [1.0, -1.0]:
@@ -222,7 +256,7 @@ static func torso(S: Material, B: Material, claw: Material, gear: Material, glow
 	OpBody.ellipsoid(mb, glow, Vector3(0.0, 0.02, bz + 0.01), Vector3(0.016, 0.016, 0.008), Basis.IDENTITY, 8, 4)
 	# pouches on the belt at the back
 	for s: float in [-1.0, 1.0]:
-		OpBody.block(mb, gear, Vector3(0.08, 0.1, 0.04), Vector3(s * 0.08, -0.37, -0.14), Basis(Vector3.UP, s * 0.35), 0.012, 8)
+		OpBody.block(mb, gear, Vector3(0.08, 0.1, 0.04), Vector3(s * 0.08, -0.37, -_back_r(knots, -0.37) - 0.015), Basis(Vector3.UP, s * 0.35), 0.012, 8)
 	return mb.commit()
 
 static func _knot(knots: Array, y: float, col: int) -> float:
@@ -238,73 +272,82 @@ static func _back_r(knots: Array, y: float) -> float: return _knot(knots, y, 3)
 # ---------------------------------------------------------------- limbs
 ## Each limb in metres along a bone of length Lm, scaled back to body units. Lean and ropey: a long muscle belly
 ## near the body tapering to a bony joint, tendons showing near the far end, a rounded cap over each joint.
-static func _limb(m: Material, Lm: float, h: float, knots: Array, sculpt: Callable, n := SEG) -> OpBody.Mb:
+static func _limb(m: Material, Lm: float, h: float, knots: Array, sculpt: Callable, n := SEG, bulk := 1.0) -> OpBody.Mb:
 	var mb := OpBody.Mb.new()
 	mb.xf = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE / h), Vector3.ZERO)
 	var secs := []
-	for k in knots: secs.append([float(k[0]) * Lm, k[1], k[2], k[3]])
+	for k in knots:
+		# thicker toward the body on a heavy build: the joints grow less than the muscle
+		var t := float(k[0]) + 0.5
+		var g := lerpf(bulk, lerpf(1.0, bulk, 0.55), t)
+		secs.append([float(k[0]) * Lm, float(k[1]) * g, float(k[2]) * g, float(k[3]) * g])
 	OpBody.loft(mb, m, _resample(secs, 18), n, true, sculpt)
 	return mb
 
-static func upper_arm(S: Material, Lm: float, h: float) -> ArrayMesh:
+static func upper_arm(S: Material, Lm: float, h: float, bulk := 1.0) -> ArrayMesh:
+	var mus := 1.0 + (bulk - 1.0) * 3.0
 	var sculpt := func(y: float, a: float) -> float:
 		var t := y / Lm + 0.5
 		var k := 1.0
-		k += _bump(a, PI / 2, 0.7, 0.1) * _g(t, 0.45, 0.2)       # biceps, long and flat
-		k += _bump(a, -PI / 2, 0.8, 0.12) * _g(t, 0.35, 0.22)    # triceps
+		k += _bump(a, PI / 2, 0.7, 0.1) * _g(t, 0.45, 0.2) * mus       # biceps, long and flat (bulging on the brute)
+		k += _bump(a, -PI / 2, 0.8, 0.12) * _g(t, 0.35, 0.22) * mus    # triceps
 		k += (_bump(a, 0.0, 0.9, 0.12) + _bump(a, PI, 0.9, 0.12)) * _g(t, 0.08, 0.12)   # deltoid cap over the joint
 		return k * _hide(y, a)
 	return _limb(S, Lm, h, [
 		[-0.62, 0.02, 0.02, 0.02], [-0.58, 0.052, 0.05, 0.054], [-0.5, 0.066, 0.062, 0.066], [-0.38, 0.064, 0.06, 0.064],
 		[-0.15, 0.055, 0.054, 0.056], [0.1, 0.05, 0.048, 0.05], [0.32, 0.043, 0.04, 0.045], [0.46, 0.042, 0.038, 0.046],
-		[0.54, 0.035, 0.03, 0.038], [0.58, 0.016, 0.016, 0.016]], sculpt).commit()
+		[0.54, 0.035, 0.03, 0.038], [0.58, 0.016, 0.016, 0.016]], sculpt, SEG, bulk).commit()
 
-static func forearm(S: Material, bone: Material, gear: Material, glow: Material, Lm: float, h: float, emitter: bool) -> ArrayMesh:
+static func forearm(S: Material, bone: Material, gear: Material, glow: Material, Lm: float, h: float, emitter: bool, bulk := 1.0) -> ArrayMesh:
+	var mus := 1.0 + (bulk - 1.0) * 3.0
 	var sculpt := func(y: float, a: float) -> float:
 		var t := y / Lm + 0.5
-		var k := 1.0 + _bump(a, PI * 0.3, 0.8, 0.1) * _g(t, 0.25, 0.18)   # forearm muscle near the elbow
+		var k := 1.0 + _bump(a, PI * 0.3, 0.8, 0.1) * _g(t, 0.25, 0.18) * mus   # forearm muscle near the elbow
 		# tendons standing out toward the wrist
 		k += (0.5 + 0.5 * cos(a * 5.0)) * 0.05 * Core.sstep(0.5, 0.85, t) * (1.0 - Core.sstep(0.9, 0.98, t))
 		return k * _hide(y, a)
 	var mb := _limb(S, Lm, h, [
 		[-0.58, 0.02, 0.02, 0.02], [-0.54, 0.043, 0.042, 0.046], [-0.45, 0.05, 0.048, 0.054], [-0.25, 0.048, 0.044, 0.048],
 		[0.05, 0.04, 0.036, 0.038], [0.3, 0.033, 0.027, 0.03], [0.46, 0.031, 0.025, 0.028], [0.53, 0.026, 0.021, 0.024],
-		[0.56, 0.014, 0.012, 0.014]], sculpt)
+		[0.56, 0.014, 0.012, 0.014]], sculpt, SEG, bulk)
 	# three bony spurs along the back of the forearm
 	for j in 3:
 		var y := (-0.3 + j * 0.22) * Lm
 		_spike(mb, bone, Vector3(0, y, -0.035 + j * 0.004), Vector3(0, 0.9, -0.6), 0.055 - j * 0.008, 0.011)
 	if emitter:
 		# wrist-mounted plasma emitter, strapped along the forearm
-		OpBody.loft(mb, gear, [[0.08 * Lm, 0.046, 0.044, 0.044], [0.12 * Lm, 0.048, 0.046, 0.046], [0.38 * Lm, 0.04, 0.036, 0.036], [0.42 * Lm, 0.036, 0.032, 0.032]], 10)
+		var eb := lerpf(1.0, bulk, 0.7)
+		OpBody.loft(mb, gear, [[0.08 * Lm, 0.046 * eb, 0.044 * eb, 0.044 * eb], [0.12 * Lm, 0.048 * eb, 0.046 * eb, 0.046 * eb], [0.38 * Lm, 0.04 * eb, 0.036 * eb, 0.036 * eb], [0.42 * Lm, 0.036 * eb, 0.032 * eb, 0.032 * eb]], 10)
 		OpBody.block(mb, gear, Vector3(0.028, 0.24, 0.026), Vector3(0, 0.25 * Lm, 0.05), Basis.IDENTITY, 0.008, 8)
 		OpBody.tube(mb, glow, [Vector3(0, 0.25 * Lm + 0.11, 0.05), Vector3(0, 0.25 * Lm + 0.15, 0.05)], [0.011, 0.011], 8, true)
 	return mb.commit()
 
-static func thigh(S: Material, Lm: float, h: float) -> ArrayMesh:
+static func thigh(S: Material, Lm: float, h: float, bulk := 1.0) -> ArrayMesh:
+	var mus := 1.0 + (bulk - 1.0) * 2.5
 	var sculpt := func(y: float, a: float) -> float:
 		var t := y / Lm + 0.5
 		var k := 1.0
-		k += _bump(a, PI / 2 + 0.3, 0.8, 0.1) * _g(t, 0.35, 0.22)   # quadriceps
+		k += _bump(a, PI / 2 + 0.3, 0.8, 0.1) * _g(t, 0.35, 0.22) * mus   # quadriceps
 		k += _bump(a, -PI / 2, 0.9, 0.08) * _g(t, 0.3, 0.2)         # hamstrings
 		k -= _bump(a, PI / 2, 0.5, 0.06) * Core.sstep(0.7, 0.85, t)  # bony knee
 		return k * _hide(y, a)
 	return _limb(S, Lm, h, [
 		[-0.6, 0.03, 0.03, 0.03], [-0.55, 0.075, 0.072, 0.078], [-0.45, 0.092, 0.088, 0.094], [-0.25, 0.088, 0.085, 0.09],
 		[0.0, 0.074, 0.074, 0.074], [0.25, 0.06, 0.06, 0.058], [0.42, 0.054, 0.058, 0.05], [0.52, 0.05, 0.056, 0.048],
-		[0.58, 0.022, 0.022, 0.022]], sculpt).commit()
+		[0.58, 0.022, 0.022, 0.022]], sculpt, SEG, bulk).commit()
 
-static func shin(S: Material, bone: Material, Lm: float, h: float) -> ArrayMesh:
+static func shin(S: Material, bone: Material, Lm: float, h: float, bulk := 1.0) -> ArrayMesh:
+	var mus := 1.0 + (bulk - 1.0) * 2.5
 	var sculpt := func(y: float, a: float) -> float:
 		var t := y / Lm + 0.5
 		var k := 1.0
-		k += _bump(a, -PI / 2, 0.8, 0.16) * _g(t, 0.22, 0.16)      # calf, high and tight
+		k += _bump(a, -PI / 2, 0.8, 0.16) * _g(t, 0.22, 0.16) * mus      # calf, high and tight
 		k -= _bump(a, PI / 2, 0.4, 0.08) * Core.sstep(0.15, 0.3, t) # shin bone ridge in front
 		return k * _hide(y, a)
 	var mb := _limb(S, Lm, h, [
 		[-0.58, 0.022, 0.022, 0.022], [-0.53, 0.054, 0.056, 0.052], [-0.42, 0.056, 0.052, 0.06], [-0.2, 0.05, 0.044, 0.056],
 		[0.1, 0.04, 0.036, 0.042], [0.35, 0.034, 0.03, 0.034], [0.46, 0.036, 0.032, 0.038], [0.52, 0.03, 0.026, 0.03],
-		[0.56, 0.014, 0.014, 0.014]], sculpt)
+		[0.56, 0.014, 0.014, 0.014]], sculpt, SEG, bulk)
 	_spike(mb, bone, Vector3(0, -0.5 * Lm, 0.045), Vector3(0, 0.7, 1.0), 0.06, 0.014)   # spur on the knee
 	return mb.commit()
 
