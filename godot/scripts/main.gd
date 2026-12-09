@@ -68,6 +68,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
+	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -2104,6 +2105,74 @@ func _scope_test(a: Array) -> void:
 	await _save(out + "/overlay_hurt.png")
 	P.hp = 100.0
 	print("SCOPE DONE")
+	get_tree().quit()
+
+## Sprint motion: the player stands, walks, sprints, then drops back to a walk and stops (own tick at 60 Hz, W and
+## Shift held through P.held), saving a still every STEP ticks as sprint_<n>.png and printing how the view moves: head
+## rise/dip, side drift and roll over a stride, steps per second, field of view, and how long the gun takes to settle
+## into and out of the sprint carry. ./run.sh -- --sprint <out> [weapon slot 0-6] [step] [tod]
+func _sprint_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/sprint"
+	var slot := int(a[2]) if a.size() > 2 else 0
+	var step := int(a[3]) if a.size() > 3 else 3
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[4]) if a.size() > 4 else 10.0
+	world.update_time(0.0)
+	hud.visible = false
+	P.select(slot)
+	await _step(45)
+	playing = false
+	P.pitch = -0.02
+	# phases [seconds, W, Shift]
+	var plan := [[0.3, false, false], [0.8, true, false], [2.2, true, true], [0.9, true, false], [0.6, false, false]]
+	var n := 0; var f := 0; var t := 0.0
+	var stats := {}
+	var ease_in := [-1.0, -1.0]; var ease_out := [-1.0, -1.0]; var t_sp0 := -1.0; var t_sp1 := -1.0
+	var steps := 0; var last_b: float = P.bob
+	for ph in plan.size():
+		var phase: Array = plan[ph]
+		P.held[KEY_W] = phase[1]; P.held[KEY_SHIFT] = phase[2]
+		var tt := 0.0
+		while tt < phase[0]:
+			P.tick(1.0 / 60.0)
+			tt += 1.0 / 60.0; t += 1.0 / 60.0
+			var k: float = P.sp_e if "sp_e" in P else P.sp_k
+			if ph == 2 and t_sp0 < 0: t_sp0 = t
+			if ph == 3 and t_sp1 < 0: t_sp1 = t
+			if ph == 2 and k >= 0.1 and ease_in[0] < 0: ease_in[0] = t - t_sp0
+			if ph == 2 and k >= 0.9 and ease_in[1] < 0: ease_in[1] = t - t_sp0
+			if ph == 3 and k <= 0.9 and ease_out[0] < 0: ease_out[0] = t - t_sp1
+			if ph == 3 and k <= 0.1 and ease_out[1] < 0: ease_out[1] = t - t_sp1
+			var tag := ""
+			if ph == 1 and tt > 0.3: tag = "walk"
+			if ph == 2 and tt > 0.8: tag = "sprint"
+			if tag != "":
+				if floori(P.bob / PI + 0.5) != floori(last_b / PI + 0.5): steps += 1 if tag == "sprint" else 0
+				var cy: float = P.cam.global_position.y - (P.pos.y + P.eye)
+				var side: float = (P.cam.global_position - Vector3(P.pos.x, 0, P.pos.z)).dot(Core.right_of(P.yaw))
+				var row: Dictionary = stats.get(tag, {"y0": 1e9, "y1": -1e9, "x0": 1e9, "x1": -1e9, "r0": 1e9, "r1": -1e9, "fov": 0.0, "n": 0, "t": 0.0})
+				row.y0 = minf(row.y0, cy); row.y1 = maxf(row.y1, cy)
+				row.x0 = minf(row.x0, side); row.x1 = maxf(row.x1, side)
+				row.r0 = minf(row.r0, P.cam.rotation.z); row.r1 = maxf(row.r1, P.cam.rotation.z)
+				row.fov = P.cam.fov; row.n += 1; row.t += 1.0 / 60.0
+				stats[tag] = row
+			last_b = P.bob
+			if f % step == 0:
+				await _save(out + "/sprint_%03d.png" % n); n += 1
+			f += 1
+	for tag in stats:
+		var r: Dictionary = stats[tag]
+		print("SPRINT %s: head rise/dip %.1f cm, side drift %.1f cm, roll %.2f deg, fov %.1f" % [tag, (r.y1 - r.y0) * 100.0, (r.x1 - r.x0) * 100.0, rad_to_deg(r.r1 - r.r0), r.fov])
+	print("SPRINT steps/s %.2f" % (steps / stats.sprint.t))
+	print("SPRINT ease in 10%%->90%% %.2f-%.2f s, ease out %.2f-%.2f s" % [ease_in[0], ease_in[1], ease_out[0], ease_out[1]])
+	print("SPRINT DONE frames=%d" % n)
 	get_tree().quit()
 
 ## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
