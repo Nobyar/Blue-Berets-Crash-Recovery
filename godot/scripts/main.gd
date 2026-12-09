@@ -78,6 +78,7 @@ func _ready() -> void:
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
+	if args.size() > 0 and args[0] == "--stalls": await _stalls_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
 	if args.size() > 0 and args[0] == "--gunner": await _gunner_test(args); return
 	if args.size() > 0 and args[0] == "--gundrive": await _gundrive_test(args); return
@@ -2790,6 +2791,7 @@ func _warm_shaders() -> void:
 	P.beam.hide_beam()
 	P.muzzle_flash.tick(10.0)
 	for n in nodes: if is_instance_valid(n): n.queue_free()
+	if OS.get_environment("BB_NOWARM") == "": await _warm_lighting(cam)   # (tests: BB_NOWARM=1 measures without it)
 	for e in M.fx.slice(n_fx):
 		for k in e: if e[k] is Node and is_instance_valid(e[k]): e[k].queue_free()
 	M.fx.resize(n_fx)
@@ -3339,3 +3341,133 @@ func _census(cam: Camera3D) -> void:
 	print("census total nodes %d surfaces %d tris %d" % tot)
 	for k in keys.slice(0, 25):
 		print("census %-40s nodes %5d  surfaces %5d  tris %8d  shadow %s" % [k, groups[k][0], groups[k][1], groups[k][2], groups[k][3]])
+
+## --stalls <map> [species]: the renderer builds a material's shader for each new lighting case the first time it
+## draws it (a point light's flash on the ground, the sun gone at night, a truck's headlights). In a browser each build
+## freezes the frame, and a scene builds dozens at once. Real frames, quick ones (low preset, small render scale):
+## each event's slowest frame the first time, then the same event again (shaders built), against a plain frame.
+func _stalls_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = a[2] if a.size() > 2 else "grey"
+	G.settings.preset = OS.get_environment("BB_PRESET") if OS.get_environment("BB_PRESET") != "" else "low"; G.settings.scale = 0.5
+	await _start_game()
+	Settings.apply(true); G.settings.scale = 0.5; G.drs = 0.7
+	get_viewport().scaling_3d_scale = Settings.render_scale()
+	G.god = true
+	var P = G.player; var M = G.mission
+	var frames := func(n: int) -> Array:
+		var out := []
+		for i in n:
+			var t0 := Time.get_ticks_usec()
+			await RenderingServer.frame_post_draw
+			out.append((Time.get_ticks_usec() - t0) / 1000.0)
+		return out
+	var worst := func(l: Array) -> float:
+		var m := 0.0
+		for x in l: m = maxf(m, x)
+		return m
+	var F: Vector3 = M.fob.spawn
+	var v = M.trucks[0]
+	var look := func():
+		P.spawn_at(v.pos + Core.right_of(v.yaw) * 9.0 - Core.fwd_of(v.yaw) * 4.0, Core.yaw_to(v.pos.x - P.pos.x, v.pos.z - P.pos.z)); P.pitch = -0.08
+	look.call()
+	var out_w: float = worst.call(await frames.call(12))   # the first look outside: the camp, trucks, team, ground
+	var base: Array = await frames.call(8); base.sort()
+	var plain: float = base[base.size() / 2]
+	print("stalls plain frame %.1f ms; first frames outside the bunker: worst %.1f ms" % [plain, out_w])
+	var events := {
+		"shot": func(): P.select(0); P.ammo[0] = 30; P._fire(P.wdef()),
+		"night": func(): world.tod = 22.0; world.update_time(0.0),
+		"headlights": func(): v.driver = true,
+		"lights off": func(): v.driver = false,
+		"day": func(): world.tod = 13.0; world.update_time(0.0),
+	}
+	var first := {}
+	var total := 0.0
+	for round in 2:
+		for k in ["shot", "night", "headlights", "lights off", "day"]:
+			look.call()
+			events[k].call()
+			var w: float = worst.call(await frames.call(6))
+			if round == 0: first[k] = w; total += maxf(0.0, w - plain)
+			else: print("stalls %-11s first %7.1f ms   again %7.1f ms   (plain %.1f)" % [k, first[k], w, plain])
+			await frames.call(4)
+	print("stalls extra time on first-time frames: %.0f ms" % total)
+	print("STALLS DONE")
+	get_tree().quit()
+
+
+## Every material in the world drawn once under each kind of light it will meet, while the loading cover is still up:
+## a stand-in for each (sharing its mesh and material) in a grid in front of the camera, lit by the sun with its
+## shadows, a point light (shots, blasts, the DEW strike), a spotlight with and without a shadow (headlights, the camp
+## light), then again with the sun gone (night). The renderer builds a shader per material per lighting case the first
+## time it draws it, and in a browser each build froze the game mid-play (the first shot, nightfall, headlights).
+func _warm_lighting(cam: Camera3D) -> void:
+	var t0 := Time.get_ticks_msec()
+	var seen := {}
+	var reps: Array = []
+	for n in world.find_children("*", "GeometryInstance3D", true, false):
+		var gi := n as GeometryInstance3D
+		var stand: GeometryInstance3D = null
+		var key := ""
+		if gi is MeshInstance3D:
+			var mi := gi as MeshInstance3D
+			if mi.mesh == null or mi.skin != null or mi.mesh.get_surface_count() == 0: continue
+			var ids := []
+			for si in mi.mesh.get_surface_count():
+				var m := mi.get_active_material(si)
+				ids.append("%d/%d" % [m.get_instance_id() if m else 0, (mi.mesh as ArrayMesh).surface_get_format(si) & 0xff if mi.mesh is ArrayMesh else 0])
+			key = "m" + ",".join(ids)
+			if seen.has(key): continue
+			var c := MeshInstance3D.new(); c.mesh = mi.mesh; c.material_override = mi.material_override
+			for si in mi.mesh.get_surface_count(): c.set_surface_override_material(si, mi.get_surface_override_material(si))
+			stand = c
+		elif gi is MultiMeshInstance3D:
+			var mm := (gi as MultiMeshInstance3D).multimesh
+			if mm == null or mm.mesh == null: continue
+			var m := gi.material_override
+			key = "mm%d/%d/%s" % [m.get_instance_id() if m else mm.mesh.get_instance_id(), (mm.mesh as ArrayMesh).surface_get_format(0) & 0xff if mm.mesh is ArrayMesh else 0, mm.use_colors]
+			if seen.has(key): continue
+			var c2 := MultiMeshInstance3D.new()
+			var m2 := MultiMesh.new(); m2.transform_format = MultiMesh.TRANSFORM_3D; m2.use_colors = mm.use_colors; m2.use_custom_data = mm.use_custom_data
+			m2.mesh = mm.mesh; m2.instance_count = 1; m2.set_instance_transform(0, Transform3D.IDENTITY)
+			if mm.use_colors: m2.set_instance_color(0, Color.WHITE)
+			c2.multimesh = m2; c2.material_override = m
+			stand = c2
+		else: continue
+		seen[key] = true
+		stand.cast_shadow = gi.cast_shadow
+		reps.append(stand)
+	# a grid 3-9 m in front of the camera, each stand-in shrunk to about a metre
+	var fw := -cam.global_basis.z; var rt := cam.global_basis.x; var up := cam.global_basis.y
+	var cols := 24
+	var holder := Node3D.new(); world.add_child(holder)
+	for i in reps.size():
+		var r: GeometryInstance3D = reps[i]
+		holder.add_child(r)
+		var ab := r.get_aabb()
+		var k := 0.4 / maxf(0.05, maxf(ab.size.x, maxf(ab.size.y, ab.size.z)))
+		var cx := float(i % cols) - cols * 0.5; var cy := float(i / cols % 8) - 4.0; var cz := float(i / (cols * 8))
+		var at := cam.global_position + fw * (3.0 + cz * 1.5) + rt * cx * 0.3 + up * cy * 0.3
+		r.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * k), at - Basis.from_scale(Vector3.ONE * k) * ab.get_center())
+	var o := cam.global_position
+	var om := OmniLight3D.new(); om.omni_range = 40.0; om.light_energy = 2.0; holder.add_child(om); om.global_position = o + fw * 2.0
+	var sun_vis: bool = world.sun.visible; var sun_e: float = world.sun.light_energy
+	world.sun.visible = true; world.sun.light_energy = maxf(sun_e, 0.5)
+	var lights := [om]
+	# by day: the sun, and a point light (shots, blasts, the DEW strike); at night (sun gone) any mix of point light and
+	# spotlight (headlights, the camp light), which only shine at night
+	# (spotlights only reach a few materials at a time, near a truck's nose or under the camp light: warming every
+	# material under one cost more at load than it saves, measured with --stalls)
+	var passes := [[true, []], [true, [om]], [false, []], [false, [om]]]
+	for ps in passes:
+		world.sun.visible = ps[0]
+		for l in lights: l.visible = ps[1].has(l)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+	world.sun.visible = sun_vis; world.sun.light_energy = sun_e
+	holder.queue_free()
+	# the screen overlay (hurt, night vision, flash, scope) runs its shader only while something is on it
+	if hud and hud.overlay:
+		hud.overlay.visible = true
+		await RenderingServer.frame_post_draw
+	print("warm lighting: %d materials, %d ms" % [reps.size(), Time.get_ticks_msec() - t0])

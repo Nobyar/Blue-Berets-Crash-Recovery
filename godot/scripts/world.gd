@@ -147,7 +147,10 @@ func update_time(dt: float) -> void:
 	sun.light_color = lin(sun_c)
 	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient
 	sun.light_energy = (0.25 + 3.4 * Core.sstep(-0.02, 0.25, e)) * Core.sstep(-0.1, -0.02, e) / PI
-	sun.visible = sun.light_energy > 0.01
+	# A sun that casts no shadow (Low) stays switched on at night at zero strength: switching it off changed every
+	# material's lighting shader, and the first nightfall froze the game for seconds while they all rebuilt. A shadowed
+	# sun is drawn in its own pass, so turning it off is cheap, and saves its shadow maps all night.
+	sun.visible = sun.light_energy > 0.01 or not sun.shadow_enabled
 	moon.look_at_from_position(Vector3.ZERO, -md, Vector3.UP)
 	moon.light_energy = 0.85 * night / PI   # JS: moonlight strong enough to read the ground by
 	# the JS hemisphere light (sky colour over warm ground, 0.42-0.85) plus its low bounce light
