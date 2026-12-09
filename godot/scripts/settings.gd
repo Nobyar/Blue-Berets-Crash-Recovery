@@ -16,7 +16,7 @@ const PRESETS := {
 ## costs a third of the frame, and far plants were drawing and casting shadows across whole map quarters.
 ##   msaa: 3D multisampling (0 off, 2 = 2x) · splits / sdist / satlas / sfilter: sun shadow cascades, reach in metres,
 ##   shadow map size, soft-filter quality (0 hard .. 5) · prange: plant draw distance factor · pshadow: far plants
-##   cast shadows · lshadow: the camp's night spotlight casts shadows
+##   cast shadows · lshadow: spotlights cast shadows (the camp's night light, the headlights of the truck you drive)
 const QUALITY := {
 	"low": {"msaa": 0, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false},
 	"medium": {"msaa": 0, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false},

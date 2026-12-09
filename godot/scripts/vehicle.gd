@@ -207,7 +207,7 @@ func _lamps(dt: float, st: float) -> void:
 		l.light_energy = dip
 		l.visible = dip > 0.01 and not (sl and l == head_l)
 		l.rotation.y = st * LAMP.turn
-	head_l.shadow_enabled = driver and G.settings.get("preset", "high") != "low"
+	head_l.shadow_enabled = driver and Settings.quality().lshadow   # High and Ultra only: an extra shadow map and lighting pass
 	head_r.shadow_enabled = sl and head_l.shadow_enabled
 	# the long-range bar only on the truck being driven, as the JS pool lends its second lamp to the player's truck
 	bar.light_energy = LAMP.bar * ex * k * (0.6 if sl else 1.0)
