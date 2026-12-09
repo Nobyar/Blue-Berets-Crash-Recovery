@@ -35,7 +35,7 @@ const UI := [
 	["autoq", "Lower the graphics preset if the game keeps running slowly", "bool"],
 	["Audio"], ["vol", "Master volume", [0.0, 0.25, 0.5, 0.8, 1.0]], ["voices", "Radio voices (generated voice pack)", "bool"],
 	["Controls"], ["sens", "Mouse sensitivity", [0.5, 0.75, 1.0, 1.5, 2.0]], ["adsSens", "Aimed sensitivity (all inputs)", [0.6, 0.8, 1.0, 1.2, 1.5]],
-	["adsMode", "Aim with right mouse button", ["hold", "toggle"]], ["padSens", "Controller look speed", [0.6, 0.8, 1.0, 1.25, 1.5]],
+	["adsMode", "Right mouse aim (toggle suits Mac trackpads)", ["hold", "toggle"]], ["padSens", "Controller look speed", [0.6, 0.8, 1.0, 1.25, 1.5]],
 	["padInvert", "Controller: invert look up / down", "bool"], ["rumble", "Controller rumble", "bool"],
 	["aimAssist", "Aim slow-down on targets (controller and touch)", "bool"], ["touchSens", "Touch look speed", [0.6, 0.8, 1.0, 1.25, 1.5]],
 	["touchUI", "On-screen touch controls", ["auto", "on", "off"]],
@@ -45,7 +45,7 @@ const UI := [
 
 static func defaults() -> Dictionary:
 	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true, "autoq": true,
-		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": "hold", "padSens": 1.0, "padInvert": false,
+		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": default_ads_mode(), "adsPicked": false, "padSens": 1.0, "padInvert": false,
 		"rumble": true, "aimAssist": true, "touchSens": 1.0, "touchUI": "auto", "bob": 1.0, "shake": 1.0,
 		"flashSafe": false, "horror": true, "binds": {}}
 	# phones and tablets start a step down (the browser game started touch devices on its lightest preset), until the
@@ -58,9 +58,21 @@ static func defaults() -> Dictionary:
 		var js := JSON.new()
 		var s = js.data if js.parse(FileAccess.get_file_as_string(path)) == OK else null
 		if s is Dictionary:
+			# files from before the Mac default: "toggle" there was always the player's own pick (the default was "hold")
+			if not s.has("adsPicked") and s.get("adsMode", "") == "toggle": s.adsPicked = true
 			for k in s:
 				if d.has(k) and (typeof(s[k]) == typeof(d[k]) or (d[k] is float and s[k] is int) or (d[k] is int and s[k] is float)): d[k] = s[k]
+	# aim mode: until the player picks one in the menu it follows the device (a saved file from before the setting's
+	# Mac default holds "hold" without the player having chosen it)
+	if not d.adsPicked: d.adsMode = default_ads_mode()
 	return d
+
+## Right-mouse aim starts on "toggle" on a Mac (browser on macOS, or the desktop build), "hold" elsewhere.
+## BB_MAC=1 / 0 stands in for the platform in tests.
+static func default_ads_mode() -> String:
+	var e := OS.get_environment("BB_MAC")
+	var mac := e == "1" if e != "" else (OS.has_feature("web_macos") or OS.has_feature("macos"))
+	return "toggle" if mac else "hold"
 
 ## Integrated laptop graphics, phone GPUs and software renderers start on Medium too (first run only; the automatic
 ## step-down and the menu take it from there). On the web this is the browser's WebGL renderer string.
@@ -172,6 +184,9 @@ static func _fill(tab: VBoxContainer, which: String) -> void:
 					var key: String = r[0]
 					b.pressed.connect(func():
 						G.settings[key] = v
+						if key == "adsMode":
+							G.settings.adsPicked = true
+							if G.player: G.player.cancel_aim(true)
 						apply(key == "preset")
 						_fill(tab, "settings"))
 					row.add_child(b)
