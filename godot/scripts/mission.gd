@@ -431,7 +431,7 @@ func on_wreck_settled(c: Node3D) -> void:
 	# the room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd)
 	chamber = Chamber.new()
 	world.add_child(chamber)
-	chamber.prepare(c)
+	chamber.prepare(c, hatch)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos

@@ -1551,9 +1551,11 @@ func _chamber_test(a: Array) -> void:
 			c._settle()
 			c._set_lights(c.light_k)
 			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint()}
+			# the species' real hatch on the hull (craft_hatch.gd), blown open before the room opens as in a mission
+			var hs := CraftHatch.build(world, c)
 			var ch := Chamber.new()
 			world.add_child(ch)
-			ch.prepare(c)
+			ch.prepare(c, hs)
 			var times := {}
 			while not ch._job.is_empty():
 				var j = ch._job[0]
@@ -1562,6 +1564,7 @@ func _chamber_test(a: Array) -> void:
 				var k := "fit" if str(j).begins_with("fit") else ("build" if j == "dress" else str(j))
 				times[k] = int(times.get(k, 0)) + (Time.get_ticks_usec() - t0)
 				times["max"] = maxi(int(times.get("max", 0)), Time.get_ticks_usec() - t0)
+			hs.blow(c.hatch_stand_p)
 			var t1 := Time.get_ticks_usec()
 			ch.open()
 			var t_open := Time.get_ticks_usec() - t1
@@ -1633,6 +1636,7 @@ func _chamber_test(a: Array) -> void:
 				await _save("%s/%s_s%d_%s.png" % [out, sp, s, v[0]])
 			item.queue_free()
 			ch.queue_free()
+			hs.queue_free()
 			c.queue_free()
 			G.wreck = {}
 			await get_tree().process_frame
