@@ -11,12 +11,28 @@ const PRESETS := {
 	"high": {"scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0},
 	"ultra": {"scale": 1.0, "shadows": true, "bloom": true, "dens": 1.4},
 }
+## What each preset changes beyond the menu's own options (render scale, shadows on / off, bloom, plant density). Measured
+## with run.sh -- --perf: the sun's 4-way split shadows draw every caster four times (and add a lighting pass), MSAA
+## costs a third of the frame, and far plants were drawing and casting shadows across whole map quarters.
+##   msaa: 3D multisampling (0 off, 2 = 2x) · splits / sdist / satlas / sfilter: sun shadow cascades, reach in metres,
+##   shadow map size, soft-filter quality (0 hard .. 5) · prange: plant draw distance factor · pshadow: far plants
+##   cast shadows · lshadow: spotlights cast shadows (the camp's night light, the headlights of the truck you drive)
+const QUALITY := {
+	"low": {"msaa": 0, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false},
+	"medium": {"msaa": 0, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false},
+	"high": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
+	"ultra": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
+}
+static func quality() -> Dictionary:
+	return QUALITY.get(str(G.settings.get("preset", "high")), QUALITY.high)
+
 ## [key, label, options] ("bool" = On / Off); a one-item row is a heading
 const UI := [
 	["Graphics"], ["preset", "Quality preset", ["low", "medium", "high", "ultra"]], ["shadows", "Shadows", "bool"],
 	["bloom", "Bloom on alien lights", "bool"], ["scale", "Render scale", [0.5, 0.7, 0.85, 1.0, 1.25]],
 	["fov", "Field of view", [65, 75, 85, 95]], ["fps", "Show frame rate", "bool"],
 	["drs", "Lower resolution when the frame rate drops", "bool"],
+	["autoq", "Lower the graphics preset if the game keeps running slowly", "bool"],
 	["Audio"], ["vol", "Master volume", [0.0, 0.25, 0.5, 0.8, 1.0]], ["voices", "Radio voices (generated voice pack)", "bool"],
 	["Controls"], ["sens", "Mouse sensitivity", [0.5, 0.75, 1.0, 1.5, 2.0]], ["adsSens", "Aimed sensitivity (all inputs)", [0.6, 0.8, 1.0, 1.2, 1.5]],
 	["adsMode", "Aim with right mouse button", ["hold", "toggle"]], ["padSens", "Controller look speed", [0.6, 0.8, 1.0, 1.25, 1.5]],
@@ -28,13 +44,13 @@ const UI := [
 ]
 
 static func defaults() -> Dictionary:
-	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true,
+	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true, "autoq": true,
 		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": "hold", "padSens": 1.0, "padInvert": false,
 		"rumble": true, "aimAssist": true, "touchSens": 1.0, "touchUI": "auto", "bob": 1.0, "shake": 1.0,
 		"flashSafe": false, "horror": true, "binds": {}}
 	# phones and tablets start a step down (the browser game started touch devices on its lightest preset), until the
 	# player picks a preset themselves
-	if not FileAccess.file_exists(path) and DisplayServer.is_touchscreen_available():
+	if not FileAccess.file_exists(path) and (DisplayServer.is_touchscreen_available() or modest_gpu()):
 		var p: Dictionary = PRESETS.medium
 		d.preset = "medium"; d.scale = p.scale; d.shadows = p.shadows; d.bloom = p.bloom; d.dens = p.dens
 	if FileAccess.file_exists(path):
@@ -46,6 +62,15 @@ static func defaults() -> Dictionary:
 				if d.has(k) and (typeof(s[k]) == typeof(d[k]) or (d[k] is float and s[k] is int) or (d[k] is int and s[k] is float)): d[k] = s[k]
 	return d
 
+## Integrated laptop graphics, phone GPUs and software renderers start on Medium too (first run only; the automatic
+## step-down and the menu take it from there). On the web this is the browser's WebGL renderer string.
+const MODEST_GPU := ["intel(r) hd", "intel(r) uhd", "intel hd", "intel uhd", "intel(r) iris", "intel iris", "mesa intel",
+	"mali", "adreno", "powervr", "apple gpu", "swiftshader", "llvmpipe", "microsoft basic", "radeon(tm) graphics", "radeon graphics", "vega 8", "vega 3"]
+static func modest_gpu(name: String = "") -> bool:
+	var n := (name if name != "" else RenderingServer.get_video_adapter_name()).to_lower()
+	for k in MODEST_GPU: if n.contains(k): return true
+	return false
+
 static func save() -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f: f.store_string(JSON.stringify(G.settings))
@@ -56,11 +81,18 @@ static func apply(from_preset := false) -> void:
 	if from_preset:
 		var p: Dictionary = PRESETS.get(s.preset, PRESETS.high)
 		s.scale = p.scale; s.shadows = p.shadows; s.bloom = p.bloom; s.dens = p.dens
+	var q := quality()
 	var vp := G.main.get_viewport() if G.main else null
-	if vp: vp.scaling_3d_scale = render_scale()
+	if vp:
+		vp.scaling_3d_scale = render_scale()
+		vp.msaa_3d = Viewport.MSAA_2X if int(q.msaa) == 2 else (Viewport.MSAA_4X if int(q.msaa) == 4 else Viewport.MSAA_DISABLED)
+	RenderingServer.directional_shadow_atlas_set_size(int(q.satlas), true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(int(q.sfilter))
+	RenderingServer.positional_soft_shadow_filter_set_quality(int(q.sfilter))
 	if G.world and is_instance_valid(G.world):
 		if G.world.sun: G.world.sun.shadow_enabled = bool(s.shadows)
 		if G.world.env: G.world.env.glow_enabled = bool(s.bloom)
+		if G.world.has_method("apply_quality"): G.world.apply_quality(q)
 		if G.world.has_method("set_density"): G.world.set_density(float(s.dens))
 	if G.controls:
 		match s.touchUI:
