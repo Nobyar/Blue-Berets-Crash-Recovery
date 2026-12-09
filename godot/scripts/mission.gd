@@ -23,6 +23,9 @@ const SUMMON := {
 const BRIEF := {"grey": "a classic saucer. Silver disc, domed top. One white light underneath, pulsing slow.", "insectoid": "a cluster of saucers — one large, several small, ribbed like shell. Green light along the rim.", "reptilian": "white, smooth, oblong — a tic tac. No wings, no exhaust. A dull orange glow around it. It will come in low.", "nordic": "a boomerang. Wide, silent, a yellow sheen on it. It… it is aware of us."}
 const FORM := {"lead": [-2.5, 3.5], "a1": [3.0, 2.5], "a2": [-5.0, 6.0], "a3": [5.5, 6.5], "tech": [0.5, 8.5]}
 const WRECK_HOLD := 33.0
+const CONVOY_GAP := 70.0   # metres the team's 4x4 keeps behind the player's truck along its track
+const PARK_GAP := 28.0     # once the player is out: stop this far short along the track (within ~33 m of the truck)
+const PARK_R := 34.0       # and dismount once stopped within this of it
 
 var world: Node3D
 var fob: Node3D
@@ -48,6 +51,8 @@ var hatch_mark: Node3D
 var charge_t := -1.0
 var timers: Array = []
 var team_mounted := false
+var convoy: Node3D = null      # the 4x4 the team rides in behind the player
+var last_lead: Node3D = null   # the truck the player last drove or rode the gun of
 var arrived := false
 var visited := false
 var hatch_open := false
@@ -628,33 +633,42 @@ func _team(dt: float) -> void:
 	for v in trucks:
 		if v.run: _gun_crew(v, dt)
 		if v.gun_crew: _crew_gun(v, dt)
-	var pv: Node3D = player.veh
-	# boarding: once the player drives off in one truck, the team takes the other
-	if pv and not team_mounted:
-		var other: Node3D = trucks[0] if pv == trucks[1] else trucks[1]
+	var L := lead_truck()
+	if L: last_lead = L
+	# boarding: once the player drives a truck or gets on its .50, everyone not driving or gunning it takes the other
+	if L and not team_mounted:
+		var other: Node3D = trucks[0] if L == trucks[1] else trucks[1]
 		var all_in := true
 		for c in G.team:
-			if c.dead or c.in_vehicle: continue
+			if c.dead or c.in_vehicle or _drives_gun(c): continue
 			var door: Vector3 = other.pos + Core.right_of(other.yaw) * 1.8
 			c.pose = "stand"
 			c.move_toward(door, 4.4, dt, 0.8)
 			c.animate(dt)
-			if c.pos.distance_to(door) < 2.0 or pv.pos.distance_to(other.pos) > 120: c.in_vehicle = other; c.visible = false
+			if c.pos.distance_to(door) < 2.0 or L.pos.distance_to(other.pos) > 120: c.in_vehicle = other; c.visible = false
 			else: all_in = false
 		if all_in:
 			team_mounted = true
+			convoy = other
 			other.ai = true
 			other.enter(false)
+			# follow the track from here on
+			L.crumbs = [L.pos]
+			other.trail_i = L.crumb_base
 			G.radio("lead", "Bravo is mounted. Right behind you, Six.")
 		return
 	if team_mounted:
-		var other: Node3D = trucks[0] if (pv == trucks[1] or (pv == null and trucks[1].ai == false and trucks[0].ai)) else trucks[1]
-		var drv: Node3D = trucks[0] if trucks[0].ai else trucks[1]
-		if pv == null and drv.speed < 0.5 and drv.pos.distance_to(player.pos) < 40:
-			_dismount_team(drv)
-			return
-		if pv == null and drv.speed < 0.5:
-			pass
+		if convoy == null:
+			for t in trucks:
+				if G.team.any(func(c): return c.in_vehicle == t): convoy = t
+		# the player is on foot: the team's truck pulls up near the parked one, and they get out and come to him
+		if L == null and convoy and absf(convoy.speed) < 0.5:
+			var ref: Node3D = last_lead if last_lead else convoy
+			var near: bool = ref == convoy or Vector2(convoy.pos.x - ref.pos.x, convoy.pos.z - ref.pos.z).length() < PARK_R
+			if near or convoy.pos.distance_to(player.pos) < PARK_R:
+				_dismount_team(convoy)
+				convoy = null
+				G.radio("lead", "Bravo dismounting. Moving to you, Six.", {"pri": 1})
 		return
 	var at_camp: bool = G.phase in ["intercept", "bringdown"] and player.pos.distance_to(fob.dish_spot) < 60.0 and craft.state == "flying"
 	var hostiles := []
@@ -703,6 +717,11 @@ func _team(dt: float) -> void:
 			c.move_toward(goal, sp, dt, 1.2)
 		c.animate(dt)
 
+## The truck the player is driving or riding the gun of, if any.
+func lead_truck() -> Node3D:
+	if player.veh: return player.veh
+	return player.gun
+
 func _dismount_team(drv: Node3D) -> void:
 	# dismount next to the truck
 	for i in G.team.size():
@@ -740,8 +759,6 @@ func gun_on(v: Node3D) -> void:
 	if v.ai:
 		if team_mounted and G.team.any(func(c): return c.in_vehicle == v): _dismount_team(v)
 		v.ai = false
-	var others: Array = trucks.filter(func(t): return t != v and t.ai)
-	if team_mounted and others.size() > 0: _dismount_team(others[0])
 	player.gun = v
 	player.vel = Vector3.ZERO; player.stance = 0
 	player.yaw = v.yaw; player.pitch = 0.0
@@ -759,6 +776,15 @@ func _gun_run(v: Node3D) -> void:
 		c.set_meta("hold", c.pos)
 		var d: float = c.pos.distance_to(v.driver_door())
 		if d < bd: bd = d; best = c
+	if best == null:
+		# everyone is aboard the team's truck: one climbs out of it to drive
+		for c in G.team:
+			if not c.dead and c.in_vehicle and c.in_vehicle != v and c.in_vehicle.gun_crew != c:
+				best = c
+				var t: Node3D = c.in_vehicle
+				c.in_vehicle = null; c.visible = true
+				c.pos = t.pos + Core.right_of(t.yaw) * 1.8; c.pos.y = Core.height_at(c.pos.x, c.pos.z)
+				break
 	v.run.driver = best
 	if best: G.radio(best.role, "I have the wheel. Get on that gun, Six.", {"pri": 2})
 	else: _gun_go(v)
