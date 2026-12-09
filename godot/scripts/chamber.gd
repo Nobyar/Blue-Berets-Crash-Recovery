@@ -11,8 +11,8 @@ class_name Chamber
 ## linear in z. The species' look (chamber_<species>.gd, optional) adds props, lights and the tech's alcove.
 
 ## Doorway per species, [width, height] centred on hatch_p: the species hatch's opening (CraftHatch.OPEN in
-## craft_hatch.gd, which wins when it is there). Round and oval openings are cut with chamfered corners (DOOR_CHAMFER).
-const DOOR := {"grey": [1.8, 1.8], "insectoid": [1.6, 2.1], "reptilian": [1.5, 2.0], "nordic": [1.26, 1.98]}
+## craft_hatch.gd, used when it is there, but never lower than this: reptilians stand 2.38 m, so theirs is 2.7 m). Round and oval openings are cut with chamfered corners (DOOR_CHAMFER).
+const DOOR := {"grey": [1.8, 1.8], "insectoid": [1.6, 2.1], "reptilian": [1.5, 2.7], "nordic": [1.26, 1.98]}
 const DOOR_CHAMFER := {"grey": 0.29, "insectoid": 0.22, "reptilian": 0.08, "nordic": 0.18}   # share of the smaller side
 const SILL_D := 0.6          # flat threshold inside the doorway before the stairs
 const MOUTH := -0.45         # default start of the passage (z); _fit_begin sets mouth to where the hull skin is
@@ -77,7 +77,7 @@ func prepare(c: Node3D) -> void:
 	var hs = G.mission.get("hatch") if G.mission else null   # the species hatch (craft_hatch.gd), when there is one
 	if hs and is_instance_valid(hs):
 		var op = hs.get_script().get_script_constant_map().get("OPEN", {}).get(species)
-		if op is Vector2: dd = [op.x, op.y]
+		if op is Vector2: dd = [op.x, maxf(op.y, float(dd[1]))]
 	door_w = maxf(1.2, float(dd[0])); door_h = maxf(1.8, float(dd[1]))
 	var f := Vector3(-c.hatch_n.x, 0, -c.hatch_n.z).normalized()
 	var s := Vector3.UP.cross(f).normalized()   # a right-handed frame (x = up x z: to the left looking in)
