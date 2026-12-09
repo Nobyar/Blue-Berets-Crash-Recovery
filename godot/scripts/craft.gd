@@ -818,6 +818,8 @@ func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float, tier := 0) -> boo
 				if tier == 2 and not _hatch_fits(tm, hit, nrm): continue
 				if tier == 1 and not _hatch_open(tm, hit, nrm): continue
 				# seen from where the player stands to work it (not on top of a rim, above eye level)
+				# tall doors need their whole height above the ground
+				if tier > 0 and hit.y - ground < (CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) as Vector2).y - 0.35: continue
 				var eye := st + Vector3(0, 1.7, 0)
 				if tier > 0 and (nrm.dot((eye - hit).normalized()) < 0.3 or not tm.intersect_segment(eye, hit + nrm * 0.25).is_empty()): continue
 				hatch_p = hit
