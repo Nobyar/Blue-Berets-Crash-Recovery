@@ -15,6 +15,11 @@ extends RefCounted
 const W := 1.3
 ## Metres of skin one tile of the scale texture covers (14 scales across, so a scale is about 2.5 cm).
 const TILE := 0.34
+## Thick, alligator-style tail (AlienRig.draw lays it out): radius at the hips and at the tip as a share of body
+## height, the taper's curve, and its pitch at the hips and at the tip (radians, negative = down).
+const TAIL := {"r0": 0.085, "r1": 0.012, "curve": 1.35, "pitch0": -0.6, "pitch1": -0.05}
+## Metres of skin per unit of a tail segment's mesh (segments are unit meshes scaled by their radius).
+const TAIL_UNIT := 0.14
 ## Mesh resolution round each part; kept low for phones (smooth normals hide the facets).
 const SEG := 14
 
@@ -121,13 +126,15 @@ static func rebuild(parts: Dictionary, M: Dictionary) -> void:
 		elif arm: parts[nm].mesh = forearm(S, bone, gear, glow, Lm, h, i == 3, ab)
 		elif upper: parts[nm].mesh = thigh(S, Lm, h, bulk)
 		else: parts[nm].mesh = shin(S, bone, Lm, h, bulk)
+	var nt := int(M.ntail)
+	for i in nt:
+		if parts.has("tail%d" % i): parts["tail%d" % i].mesh = gator_tail(skin(false, TAIL_UNIT), i, nt)
 	for i in 2:
 		if parts.has("foot%d" % i): parts["foot%d" % i].mesh = raptor_foot(skin(false, 1.0), claw, 1.0 if i == 0 else -1.0)
 	for nm in parts:
-		if nm == "torso" or nm.begins_with("limb") or nm.begins_with("foot"): continue
+		if nm == "torso" or nm.begins_with("limb") or nm.begins_with("tail") or nm.begins_with("foot"): continue
 		var unit := 1.0
 		if nm == "head": unit = float(M.head)
-		elif nm.begins_with("tail"): unit = 0.12
 		parts[nm].mesh = reskin(parts[nm].mesh, unit)
 
 # ---------------------------------------------------------------- helpers
@@ -349,6 +356,37 @@ static func shin(S: Material, bone: Material, Lm: float, h: float, bulk := 1.0) 
 		[0.1, 0.04, 0.036, 0.042], [0.35, 0.034, 0.03, 0.034], [0.46, 0.036, 0.032, 0.038], [0.52, 0.03, 0.026, 0.03],
 		[0.56, 0.014, 0.014, 0.014]], sculpt, SEG, bulk)
 	_spike(mb, bone, Vector3(0, -0.5 * Lm, 0.045), Vector3(0, 0.7, 1.0), 0.06, 0.014)   # spur on the knee
+	return mb.commit()
+
+# ---------------------------------------------------------------- tail
+## One segment of the alligator tail (Raybon, Dec 9: thick, gator style), a unit mesh AlienRig scales by
+## (radius, length, radius): centred, +Y down the tail, +Z up, +X sideways. Taller than it is wide like a gator's
+## (flattened from the sides, flatter underneath), a ball at the near end so the segments flex without gaps, and
+## raised bony scutes along the top: two rows near the body merging into one crest toward the tip.
+static func gator_tail(S: Material, i: int, n: int) -> ArrayMesh:
+	var mb := OpBody.Mb.new()
+	var t := float(i) / maxf(n - 1, 1)
+	# taper inside the segment to meet the next one (radius ratio of the next segment to this one)
+	var r_this := lerpf(TAIL.r0, TAIL.r1, pow(t, TAIL.curve))
+	var r_next := lerpf(TAIL.r0, TAIL.r1, pow(minf(float(i + 1) / maxf(n - 1, 1), 1.0), TAIL.curve))
+	var k := clampf(r_next / r_this, 0.3, 1.0) if i < n - 1 else 0.25
+	var sx := lerpf(0.86, 0.62, t)   # sideways: flatter toward the tip, like a paddle
+	var sculpt := func(y: float, a: float) -> float: return _hide(y * 4.0, a)
+	OpBody.loft(mb, S, [[-0.5, sx, 1.0, 0.82], [-0.15, sx * lerpf(1.0, k, 0.35), lerpf(1.0, k, 0.35), 0.82 * lerpf(1.0, k, 0.35)],
+		[0.2, sx * lerpf(1.0, k, 0.7), lerpf(1.0, k, 0.7), 0.82 * lerpf(1.0, k, 0.7)], [0.5, sx * k, k, 0.82 * k]], 12, i == n - 1, sculpt)
+	OpBody.ellipsoid(mb, S, Vector3(0, -0.5, -0.04), Vector3(sx, 0.34, 0.95), Basis.IDENTITY, 12, 6)
+	if i == n - 1:
+		OpBody.tube(mb, S, [Vector3(0, 0.5, 0), Vector3(0, 0.8, 0.02), Vector3(0, 1.0, 0.05)], [[sx * k, k], [sx * k * 0.6, k * 0.6], [0.02, 0.02]], 8, true, Vector3(0, 0, 1))
+	# scutes: [x, rows] two rows out on the back, one central crest from about two thirds of the way along
+	var rows := [[0.0]] if t > 0.62 else [[-0.36], [0.36]]
+	for row in rows:
+		var x: float = row[0]
+		for yy in [-0.32, 0.05, 0.4]:
+			var kk := lerpf(1.0, k, (yy + 0.5))
+			var hgt := (0.34 if x == 0.0 else 0.26) * kk
+			var top := sqrt(maxf(0.0, 1.0 - pow(x / (sx * kk), 2))) * kk
+			OpBody.tube(mb, S, [Vector3(x, yy - 0.1, top - 0.05), Vector3(x, yy + 0.02, top + hgt * 0.7), Vector3(x, yy + 0.08, top + hgt)],
+				[[0.07 * kk, 0.11], [0.05 * kk, 0.07], [0.01, 0.01]], 5, true, Vector3(1, 0, 0))
 	return mb.commit()
 
 # ---------------------------------------------------------------- feet

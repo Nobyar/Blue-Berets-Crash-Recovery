@@ -273,11 +273,11 @@ func draw(c: Char, dt: float) -> void:
 		var ap: Vector3 = p[2] - fw * 0.05 * h - up * 0.03 * h
 		for i in nt:
 			var t := float(i) / (nt - 1)
-			var pitch := -0.62 + 0.95 * t
+			var pitch := lerpf(ReptBody.TAIL.pitch0, ReptBody.TAIL.pitch1, t) if kind == "reptilian" else -0.62 + 0.95 * t
 			var sw := sin(G.t * 1.5 - i * 0.5 + c.seed) * (0.05 + minf(c.speed_now, 5) * 0.02) * i
 			var aq := ap + (fw * -cos(pitch) + Vector3.UP * sin(pitch) + lf * sw).normalized() * 0.1 * h * (1 - t * 0.2)
 			var y3 := aq - ap
 			var ln3 := maxf(y3.length(), 1e-4)
-			var rad := h * lerpf(0.048 if kind == "reptilian" else 0.064, 0.011, pow(t, 0.8))
+			var rad := h * (lerpf(ReptBody.TAIL.r0, ReptBody.TAIL.r1, pow(t, ReptBody.TAIL.curve)) if kind == "reptilian" else lerpf(0.064, 0.011, pow(t, 0.8)))
 			_place("tail%d" % i, ap + y3 * 0.5, OpRig.basis_y(y3 / ln3, Vector3.UP), Vector3(rad, ln3, rad))
 			ap = aq
