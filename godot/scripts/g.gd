@@ -67,6 +67,9 @@ func wreck_foot() -> Array:
 ## Push a body of radius rad at p out of the wreck's footprint; returns p with x and z moved. A few passes, deepest
 ## circle first, so a body between two overlapping circles settles outside both instead of being bounced between them.
 func wreck_push(p: Vector3, rad: float) -> Vector3:
+	# in the opened chamber (its ramp, passage and room) its walls hold a body, not the hull's footprint
+	var ch = wreck.get("chamber")
+	if ch and ch.claims(p): return ch.push(p, rad)
 	var foot := wreck_foot()
 	for it in 3:
 		var deep := 0.0; var fi := -1
@@ -85,6 +88,8 @@ func wreck_push(p: Vector3, rad: float) -> Vector3:
 ## segHitsWreck); INF if it misses or the hit is beyond max_t.
 func wreck_ray(from: Vector3, dir: Vector3, max_t: float) -> float:
 	if not wreck.has("pos"): return INF
+	var ch = wreck.get("chamber")
+	if ch and ch.claims(from): return ch.ray(from, dir, max_t)
 	var cy: float = wreck.pos.y + (float(wreck.get("top", wreck.pos.y + wreck.R * 0.3)) - wreck.pos.y) * 0.25
 	var best := INF
 	for f: Vector3 in wreck_foot():

@@ -47,6 +47,7 @@ var ping_cd := 0.0
 var lz := Vector3.INF
 var lz_node: Node3D
 var item: Node3D
+var chamber: Chamber   # the room behind the hatch (chamber.gd): built while the team drives in, opened by the breach
 var hatch_mark: Node3D
 var charge_t := -1.0
 var timers: Array = []
@@ -279,12 +280,12 @@ func _phase(dt: float) -> void:
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
-			set_objective("RECOVER THE TECH", "One piece worth taking, close to the hull. Find it and tag it (F)")
+			set_objective("RECOVER THE TECH", "One piece worth taking, in the chamber past the hatch. Find it and tag it (F)" if chamber else "One piece worth taking, close to the hull. Find it and tag it (F)")
 			G.radio("lead", "Site is secure. Salvage, you are up. Six, tag anything that matters. Clock is running.")
 			later(6.0, func(): G.radio("tech", "Kit is down. Work light on the hull. Bring me what you tag."))
 			_place_item()
 	elif G.phase == "recover":
-		objsub = "Find the piece of tech by the hull and tag it"
+		objsub = "Go in through the hatch, find the tech and tag it" if chamber else "Find the piece of tech by the hull and tag it"
 	elif G.phase == "extract":
 		var d := Vector2(player.pos.x - lz.x, player.pos.z - lz.z).length()
 		objsub = "LZ %d m" % d
@@ -389,6 +390,9 @@ func on_wreck_settled(c: Node3D) -> void:
 	G.radio("lead", G.pick(["Impact. All elements, sound off, then move to the site.", "Quiet on the net. All elements, converge on the crash. Slow."]))
 	later(9.0, func(): G.radio("a2", G.pick(["No wind. No insects. Nothing.", "Nobody trained us for what is in there."])))
 	_spawn_occupants(c)
+	chamber = Chamber.new()
+	world.add_child(chamber)
+	chamber.prepare(c)
 	if horror: horror.on_secure()
 	# LZ 230 m from the wreck toward the FOB
 	var F: Vector3 = Core.LM.fob
@@ -465,10 +469,38 @@ func _spawn_occupants(c: Node3D) -> void:
 			for i in 2: mk.call("plead", {"delay": i * 1.5})
 
 func _release_occupants() -> void:
+	var i := 0
 	for a in G.aliens:
 		if a.inside:
 			a.inside = false
 			a.delay = maxf(0.05, a.delay)
+			# each waits at its own spot in the dark of the chamber, then walks out (_alien_ai)
+			if chamber and chamber.spots.size() > 0:
+				a.pos = chamber.spots[i % chamber.spots.size()]
+				a.yaw = Core.yaw_to(-chamber.transform.basis.z.x, -chamber.transform.basis.z.z)
+				a.visible = true
+				a.exit_lane = (-1.0 if i % 2 else 1.0) * (0.5 + 0.5 * (i >> 1))
+			i += 1
+
+## An occupant leaving the chamber: walks its exit path (out of the room, up the passage, over the sill and down the
+## ramp), on the chamber's floor, then goes about its behaviour. A stun stops it where it is.
+func _walk_out(a: Char, dt: float) -> void:
+	if a.stun > 0:
+		a.stun -= dt; a.vel = Vector3.ZERO; a.speed_now = 0.0
+		return
+	var goal: Vector3 = a.exit_path[0]
+	var d := Vector3(goal.x - a.pos.x, 0, goal.z - a.pos.z)
+	var sp: float = 1.1 if a.beh == "plead" else (2.6 if a.beh == "swarm" else 1.7)
+	if d.length() < 0.25:
+		a.exit_path.pop_front()
+		if a.exit_path.is_empty(): a.vel = Vector3.ZERO
+		return
+	a.vel = a.vel.lerp(d.normalized() * sp, minf(1.0, dt * 5.0))
+	a.pos += a.vel * dt
+	var g := chamber.ground(a.pos.x, a.pos.z) if chamber else NAN
+	a.pos.y = g if not is_nan(g) else Core.height_at(a.pos.x, a.pos.z)
+	a.speed_now = Vector2(a.vel.x, a.vel.z).length()
+	a.yaw = lerp_angle(a.yaw, Core.yaw_to(a.vel.x, a.vel.z), minf(1.0, dt * 8.0))
 
 func _alien_ai(a: Char, dt: float) -> void:
 	if a.dead or a.captured: return
@@ -477,9 +509,14 @@ func _alien_ai(a: Char, dt: float) -> void:
 		a.delay -= dt
 		if a.delay <= 0:
 			a.hidden = false; a.visible = true
-			var hp_: Vector3 = craft.hatch_p
-			a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
-			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+			if chamber and chamber.opened: a.exit_path = chamber.exit_path(a.pos, a.exit_lane)
+			else:
+				var hp_: Vector3 = craft.hatch_p
+				a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
+				a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		return
+	if not a.exit_path.is_empty():
+		_walk_out(a, dt)
 		return
 	if a.stun > 0:  # flashbanged: stands dazed, no moving or shooting
 		a.stun -= dt
@@ -943,6 +980,7 @@ func _breach() -> void:
 	hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
 	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
 	world.add_child(ember); ember.global_position = p + craft.hatch_n
+	if chamber: chamber.open()
 	_release_occupants()
 	G.radio("lead", "Hatch is open. Move in. Watch the dark.")
 
@@ -953,6 +991,9 @@ func _place_item() -> void:
 	world.add_child(item)
 	var p: Vector3 = craft.hatch_p + craft.hatch_n * 4.0 + Core.right_of(randf() * TAU) * 2.0
 	p.y = Core.height_at(p.x, p.z) + 0.25
+	if chamber and chamber.opened:   # in the chamber, where the species' look sets it out
+		p = chamber.tech_p
+		item.rotation.y = chamber.tech_yaw
 	item.global_position = p
 	var col: Color = craft.S.light
 	Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))

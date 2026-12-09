@@ -363,6 +363,10 @@ func ground_at(x: float, z: float, _y: float) -> float:
 	if G.world and G.world.bunker:
 		var b: float = G.world.bunker.ground_for(x, z, _y)
 		if not is_nan(b): return b
+	var ch = G.wreck.get("chamber")
+	if ch:
+		var cg: float = ch.ground(x, z)
+		if not is_nan(cg): return cg
 	var h := Core.height_at(x, z)
 	if G.world:
 		for c in G.world.colliders:
@@ -635,6 +639,11 @@ func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 	for a in G.aliens:
 		var h: Array = a.ray_hit(from, dir, best_t)
 		if h.size() > 0 and h[0] < best_t: best_t = h[0]; out = {"point": from + dir * h[0], "char": a, "part": h[1]}
+	# the hull, or the chamber's walls from inside it, before the terrain (the ground lies under the chamber floor)
+	var wreck_t := INF
+	if G.wreck.has("pos") and not out.has("char"):
+		wreck_t = G.wreck_ray(from, dir, best_t)
+		if wreck_t < best_t: best_t = wreck_t
 	# terrain march
 	var step := 1.5
 	var t := 0.5
@@ -652,12 +661,10 @@ func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 			return {"point": pp, "ground": true, "normal": Core.normal_at(pp.x, pp.z)}
 		t += step
 		step = minf(step * 1.04, 6.0)
-	if G.wreck.has("pos") and not out.has("char"):
-		var th := G.wreck_ray(from, dir, best_t)
-		if th < INF:
-			var pp := from + dir * th
-			var wp: Vector3 = G.wreck.pos
-			return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
+	if wreck_t < INF and wreck_t <= best_t:
+		var pp := from + dir * wreck_t
+		var wp: Vector3 = G.wreck.pos
+		return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
 	return out
 
 func _melee() -> void:
