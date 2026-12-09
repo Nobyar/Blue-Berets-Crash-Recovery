@@ -62,6 +62,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
+	if args.size() > 0 and args[0] == "--pad": await _pad_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
@@ -102,11 +103,16 @@ func _ready() -> void:
 ## it only needs to tick: cap the frame rate so the browser's time goes to the saucer, and lift the cap on CONTINUE.
 const LOADER_FPS := 12
 var _cont_cb: JavaScriptObject
+var loader_up := false   # the loading screen is over the menu: controller presses are for it (A continues), not the menu
+## After CONTINUE by controller, the menu waits for every button to be let go: the browser can hand the game the A that
+## continued a frame late, and it would DEPLOY straight away.
+var pad_wait_up := false
 func _loader_idle() -> void:
 	if not JavaScriptBridge.eval("window.bbLoaderUp === true", true): return
 	var fps0 := Engine.max_fps
 	Engine.max_fps = LOADER_FPS
-	_cont_cb = JavaScriptBridge.create_callback(func(_a): Engine.max_fps = fps0)
+	loader_up = true
+	_cont_cb = JavaScriptBridge.create_callback(func(_a): Engine.max_fps = fps0; loader_up = false; pad_wait_up = true)
 	JavaScriptBridge.get_interface("window").bbOnContinue = _cont_cb
 
 # ---------------------------------------------------------------- world
@@ -245,6 +251,7 @@ func _neon(b: Button, on: bool) -> void:
 
 var room: MenuRoom
 var tasked: Label
+var pad_hint: Label
 var site_lbls: Array = []
 var gfx_btns: Array = []
 const AMBER := Color(1.0, 0.72, 0.2)
@@ -288,9 +295,18 @@ func _build_menu() -> void:
 	var flow := HFlowContainer.new(); flow.add_theme_constant_override("h_separation", 28); flow.add_theme_constant_override("v_separation", 12)
 	pc.add_child(flow)
 	tasked = _lab(menu, "", 13, Color(1.0, 0.8, 0.45, 0.85))
-	tasked.set_anchors_preset(Control.PRESET_CENTER_BOTTOM); tasked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tasked.custom_minimum_size = Vector2(600, 0); tasked.position = Vector2(-300, -260)
-	pc.resized.connect(func(): tasked.position = Vector2(-300, -pc.size.y - 34))
+	tasked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tasked.custom_minimum_size = Vector2(600, 0)
+	# the two lines over the console (set_anchors_preset doesn't make position an offset: place them from the sizes)
+	var lay := func():
+		tasked.position = Vector2(menu.size.x * 0.5 - 300, menu.size.y - pc.size.y - 30)
+		pad_hint.position = Vector2(menu.size.x * 0.5 - 380, menu.size.y - pc.size.y - 52)
+	pc.resized.connect(lay); menu.resized.connect(lay)
+	# with a controller in hand, what each button does here (shown while one is connected)
+	pad_hint = _lab(menu, "CONTROLLER:  D-PAD LEFT / RIGHT SITE  ·  UP / DOWN CONTACT  ·  LB / RB GRAPHICS  ·  Y BRIEFING  ·  X CONTROLS  ·  A DEPLOY", 12, Color(0.27, 0.96, 0.6, 0.85))
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pad_hint.custom_minimum_size = Vector2(760, 0)
+	pad_hint.visible = G.controls != null and G.controls.pad_on
+	lay.call_deferred()
 	# site card
 	var c1 := _col(flow, 360)
 	site_lbls = [_lab(c1, "", 13, AMBER), _lab(c1, "", 28, Color(0.95, 0.93, 0.88)), _lab(c1, "", 13, DIM), _lab(c1, "", 14)]
@@ -343,7 +359,7 @@ func _site_card() -> void:
 	site_lbls[1].text = String(m.name).to_upper()
 	site_lbls[2].text = m.cond
 	site_lbls[3].text = m.blurb
-	tasked.text = "TASKED: %s — CLICK A SITE ON THE MAIN SCREEN" % String(m.site).to_upper()
+	tasked.text = "TASKED: %s — %s" % [String(m.site).to_upper(), "D-PAD PICKS THE SITE" if G.controls and G.controls.pad_on else "CLICK A SITE ON THE MAIN SCREEN"]
 	var ex := menu.find_child("expect", true, false) as Label
 	if ex: ex.text = "EXPECT: " + String(Core.SPECIES[sp_sel].craft).to_upper()
 
@@ -352,7 +368,7 @@ func _help_open() -> void:
 	if help_box: help_box.queue_free(); help_box = null; return
 	help_box = PanelContainer.new(); help_box.position = Vector2(60, 70); menu.add_child(help_box)
 	var l := Label.new(); l.add_theme_font_size_override("font_size", 14)
-	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController: left stick move · right stick look · RT fire · LT aim · A jump · X reload · Y interact\nLB+RB pulse array · D-pad weapons · Start pause (rebind everything in Pause > Controls)\n\nTouch (phones, tablets): left half moves, right half looks, buttons on the right\n\n(click again to close)"
+	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController (Xbox, PlayStation or any standard pad; press a button on it once the page is open):\nleft stick move / steer · right stick look · RT fire / throttle · LT aim / brake · A jump / handbrake\nB crouch (hold: prone) · X reload · Y interact / drive / man the .50 · L3 sprint · R3 night vision\nLB frag · RB flashbang · LB+RB pulse array · d-pad up psionic assets, down light, left / right weapon · Back map · Start pause\n\nTouch (phones, tablets): left half moves, right half looks, buttons on the right\n\n(click again, or B, to close)"
 	help_box.add_child(l)
 	help_box.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: _help_open())
 
@@ -540,10 +556,19 @@ func _exit_to_menu() -> void:
 	G.phase = "menu"; G.clear_radio()
 	if not test_no_reload: get_tree().reload_current_scene()
 
-## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys.
+## Menus by controller, as padMenu(): d-pad left / right picks the site, up / down the contact, A or Start deploys;
+## LB / RB step the graphics preset, Y plays the briefing, X opens the controls card, B closes a card that's open.
+var _pad_was := false
 func _pad_menu() -> void:
 	var h: Dictionary = G.controls.menu_hit
-	if h.is_empty(): return
+	if pad_hint and is_instance_valid(pad_hint) and G.controls.pad_on != _pad_was:
+		_pad_was = G.controls.pad_on
+		pad_hint.visible = _pad_was
+		if menu and G.phase == "menu": _site_card()
+	if pad_wait_up:
+		if not G.controls.any_down(): pad_wait_up = false
+		return
+	if h.is_empty() or loader_up: return
 	if brief: brief.pad(h); return
 	if G.phase == "done":
 		if h.has(JOY_BUTTON_A) or h.has(JOY_BUTTON_START): _to_menu()
@@ -551,7 +576,17 @@ func _pad_menu() -> void:
 	if playing:
 		if paused and h.has(JOY_BUTTON_B): set_paused(false)
 		return
-	if G.phase != "menu" or menu == null or not menu.visible: return
+	if G.phase != "menu" or menu == null or not menu.visible or deploying: return
+	if h.has(JOY_BUTTON_B):
+		if help_box: _help_open()
+		if rec_box: rec_box.queue_free(); rec_box = null
+		return
+	if h.has(JOY_BUTTON_X): _help_open(); return
+	if h.has(JOY_BUTTON_Y): _brief_open(); return
+	if h.has(JOY_BUTTON_LEFT_SHOULDER) or h.has(JOY_BUTTON_RIGHT_SHOULDER):
+		var pr := ["low", "medium", "high", "ultra"]
+		var gi := clampi(pr.find(String(G.settings.get("preset", "high"))) + (1 if h.has(JOY_BUTTON_RIGHT_SHOULDER) else -1), 0, pr.size() - 1)
+		gfx_btns[gi].emit_signal("pressed")
 	var ids: Array = Core.MAPS.keys(); var sps: Array = Core.SPECIES.keys()
 	if h.has(JOY_BUTTON_DPAD_LEFT) or h.has(JOY_BUTTON_DPAD_RIGHT):
 		var i := (ids.find(map_sel) + (1 if h.has(JOY_BUTTON_DPAD_RIGHT) else ids.size() - 1)) % ids.size()
@@ -927,6 +962,180 @@ func _controls_test(a: Array) -> void:
 	if paused: fails.append("menu did not close")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
 	print("CONTROLS ", "PASS" if fails.is_empty() else "FAIL " + "; ".join(fails))
+	get_tree().quit()
+
+## Controller, end to end on a stand-in pad (Controls.fake_b / fake_a): the main menu (d-pad site and contact, LB / RB
+## graphics, X controls card, Y briefing, B closes, A deploys), then on foot (stick walk and look, RT fire, LT aim,
+## X reload, B crouch), the prompts naming pad buttons, Y into a 4x4 and RT / LT driving it, Y onto the .50 cal with RT
+## firing it, Start to pause and A pressing the focused Resume. run.sh -- --pad [outdir]. Prints PAD PASS / FAIL.
+func _pad_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/pad"
+	DirAccess.make_dir_recursive_absolute(out)
+	Settings.path = "user://test_settings.json"
+	G.settings = Settings.defaults()
+	map_sel = "desert"; sp_sel = "grey"
+	var C: Controls = G.controls
+	var fails: Array = []
+	var tap := func(btn: int) -> void:
+		C.fake_b[btn] = true
+		for i in 3: await get_tree().process_frame
+		C.fake_b.erase(btn)
+		for i in 3: await get_tree().process_frame
+	C.fake_a = {JOY_AXIS_LEFT_X: 0.0}   # a controller is there, nothing pressed
+	_build_menu()
+	for i in 3: await get_tree().process_frame
+	if not pad_hint.visible: fails.append("menu: no controller hint")
+	var vr := get_viewport().get_visible_rect()
+	if not (vr.has_point(pad_hint.global_position) and vr.has_point(tasked.global_position)): fails.append("menu: hint lines off screen %s %s" % [pad_hint.global_position, tasked.global_position])
+	if not tasked.text.contains("D-PAD"): fails.append("menu: site line still says click")
+	var m0 := map_sel
+	await tap.call(JOY_BUTTON_DPAD_RIGHT)
+	print("pad menu: d-pad right %s -> %s" % [m0, map_sel])
+	if map_sel == m0: fails.append("menu: d-pad did not change the site")
+	await tap.call(JOY_BUTTON_DPAD_LEFT)
+	if map_sel != m0: fails.append("menu: d-pad left did not go back")
+	var s0 := sp_sel
+	await tap.call(JOY_BUTTON_DPAD_DOWN)
+	if sp_sel == s0: fails.append("menu: d-pad did not change the contact")
+	await tap.call(JOY_BUTTON_DPAD_UP)
+	var g0: String = G.settings.preset
+	await tap.call(JOY_BUTTON_LEFT_SHOULDER)
+	print("pad menu: LB graphics %s -> %s" % [g0, G.settings.preset])
+	if G.settings.preset == g0: fails.append("menu: LB did not change graphics")
+	await tap.call(JOY_BUTTON_RIGHT_SHOULDER)
+	if G.settings.preset != g0: fails.append("menu: RB did not step graphics back")
+	await tap.call(JOY_BUTTON_X)
+	if help_box == null: fails.append("menu: X did not open the controls card")
+	await _save(out + "/1_menu_pad.png")
+	await tap.call(JOY_BUTTON_B)
+	if help_box != null: fails.append("menu: B did not close the controls card")
+	await tap.call(JOY_BUTTON_Y)
+	if brief == null: fails.append("menu: Y did not open the briefing")
+	await tap.call(JOY_BUTTON_B)
+	if brief != null: fails.append("menu: B did not close the briefing")
+	map_sel = "desert"; sp_sel = "grey"
+	await tap.call(JOY_BUTTON_A)
+	var w := 0
+	while (deploying or not playing) and w < 3000: await get_tree().process_frame; w += 1
+	print("pad menu: A deployed %s (phase %s)" % [playing, G.phase])
+	if not playing: fails.append("menu: A did not deploy"); print("PAD FAIL ", "; ".join(fails)); get_tree().quit(); return
+	playing = false   # the test drives the ticks
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var H = G.hud
+	var pf := func(n: int) -> void:
+		for i in n:
+			await get_tree().process_frame
+			_tick1(1.0 / 30.0)
+	var ptap := func(btn: int) -> void:
+		C.fake_b[btn] = true
+		await pf.call(3)
+		C.fake_b.erase(btn)
+		await pf.call(3)
+	await pf.call(10)
+	# on foot: left stick forward, right stick right
+	var y0: float = P.yaw
+	var p0: Vector3 = P.pos
+	C.fake_a = {JOY_AXIS_LEFT_Y: -1.0}
+	await pf.call(40)
+	var walked: float = Vector2(P.pos.x - p0.x, P.pos.z - p0.z).length()
+	C.fake_a = {JOY_AXIS_RIGHT_X: 1.0}
+	await pf.call(20)
+	C.fake_a = {JOY_AXIS_LEFT_X: 0.0}
+	await pf.call(5)
+	print("pad foot: stick walk %.2f m, look turned %.2f rad, pad_used %s" % [walked, y0 - P.yaw, C.pad_used])
+	if walked < 1.0: fails.append("left stick did not walk")
+	if absf(P.yaw - y0) < 0.1: fails.append("right stick did not turn")
+	if not C.pad_used: fails.append("pad not marked in use")
+	# RT fires, LT aims, X reloads, B crouches
+	P.select(0); await pf.call(20)
+	var am: int = P.ammo[0]
+	C.fake_a = {JOY_AXIS_TRIGGER_LEFT: 1.0}
+	await pf.call(12)
+	var ads_v: float = P.ads
+	C.fake_a = {JOY_AXIS_TRIGGER_LEFT: 1.0, JOY_AXIS_TRIGGER_RIGHT: 1.0}
+	await pf.call(10)
+	C.fake_a = {JOY_AXIS_LEFT_X: 0.0}
+	await pf.call(5)
+	print("pad foot: LT aim %.2f, RT fire ammo %d -> %d" % [ads_v, am, P.ammo[0]])
+	if ads_v < 0.9: fails.append("LT did not aim")
+	if P.ammo[0] >= am: fails.append("RT did not fire")
+	await ptap.call(JOY_BUTTON_X)
+	await pf.call(4)
+	print("pad foot: X reload_t %.2f" % P.reload_t)
+	if P.reload_t <= 0.0 and P.ammo[0] >= am: fails.append("X did not reload")
+	await ptap.call(JOY_BUTTON_B)
+	if P.stance != 1: fails.append("B did not crouch")
+	await ptap.call(JOY_BUTTON_B)
+	await _save(out + "/2_foot.png")
+	# a 4x4: prompt names Y, Y gets in, RT drives, Y gets out
+	var gv = M.trucks[0]   # the .50 test's truck (driving one crews its gun, so drive another)
+	var v = null
+	for t in M.parked + M.trucks: if t != gv and v == null: v = t
+	v.ai = false
+	P.spawn_at(v.driver_door() + Core.right_of(v.yaw) * 0.6, v.yaw)
+	await pf.call(3)
+	var pr: String = H._prompt(P)
+	print("pad 4x4: prompt '%s'" % pr)
+	if not pr.begins_with("[Y]"): fails.append("prompt does not name Y: " + pr)
+	await ptap.call(JOY_BUTTON_Y)
+	if P.veh != v: fails.append("Y did not get in the 4x4")
+	else:
+		var vp: Vector3 = v.pos
+		C.fake_a = {JOY_AXIS_TRIGGER_RIGHT: 1.0, JOY_AXIS_LEFT_X: 0.6}
+		await pf.call(90)
+		C.fake_a = {JOY_AXIS_TRIGGER_LEFT: 1.0}
+		await pf.call(30)
+		C.fake_a = {JOY_AXIS_LEFT_X: 0.0}
+		pr = H._prompt(P)
+		print("pad 4x4: RT drove %.1f m; prompt '%s'" % [v.pos.distance_to(vp), pr])
+		if v.pos.distance_to(vp) < 3.0: fails.append("RT did not drive the 4x4")
+		if not pr.contains("RT throttle"): fails.append("drive prompt is not the pad one")
+		await _save(out + "/3_driving.png")
+		await ptap.call(JOY_BUTTON_Y)
+		await pf.call(30)
+		if P.veh != null: fails.append("Y did not get out")
+	# the .50 cal: Y at the tailgate mans it, RT fires, LT sights, Y gets off
+	P.spawn_at(gv.rear_step() - Core.fwd_of(gv.yaw) * 1.2, gv.yaw)
+	await pf.call(3)
+	print("pad .50: can man %s (free %s)" % [M.can_gun(gv), M.gun_free(gv)])
+	await ptap.call(JOY_BUTTON_Y)
+	if P.gun != gv: fails.append("Y did not man the .50")
+	else:
+		var g50: Gun50 = gv.gun50
+		var ls0: float = g50.last_shot
+		C.fake_a = {JOY_AXIS_TRIGGER_LEFT: 1.0, JOY_AXIS_TRIGGER_RIGHT: 1.0}
+		await pf.call(20)
+		print("pad .50: LT sights %.2f, RT fired %s" % [P.ads, g50.last_shot > ls0])
+		if g50.last_shot <= ls0: fails.append("RT did not fire the .50")
+		if P.ads < 0.5: fails.append("LT did not bring up the .50 sights")
+		await _save(out + "/4_on_the_50.png")
+		C.fake_a = {JOY_AXIS_LEFT_X: 0.0}
+		await pf.call(5)
+		await ptap.call(JOY_BUTTON_Y)
+		await pf.call(10)
+		if P.gun != null: fails.append("Y did not get off the .50")
+	# Start pauses; A presses the focused Resume (ui_accept)
+	playing = true
+	await tap.call(JOY_BUTTON_START)
+	if not paused: fails.append("Start did not pause")
+	await _save(out + "/5_pause.png")
+	var ev := InputEventJoypadButton.new(); ev.device = 0; ev.button_index = JOY_BUTTON_A; ev.pressed = true
+	Input.parse_input_event(ev)
+	await get_tree().process_frame
+	var up: InputEventJoypadButton = ev.duplicate(); up.pressed = false; Input.parse_input_event(up)
+	for i in 4: await get_tree().process_frame
+	print("pad pause: A on Resume -> paused %s" % paused)
+	if paused: fails.append("A did not press Resume in the pause menu")
+	# keyboard again: prompts go back to keys
+	var k := InputEventKey.new(); k.physical_keycode = KEY_W; k.keycode = KEY_W; k.pressed = true
+	C.fake_a = {}
+	Input.parse_input_event(k)
+	k = k.duplicate(); k.pressed = false; Input.parse_input_event(k)
+	await get_tree().process_frame
+	if C.pad_used or C.key_name(KEY_F) != "F": fails.append("keyboard did not take the prompts back")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
+	print("PAD ", "PASS" if fails.is_empty() else "FAIL " + "; ".join(fails))
 	get_tree().quit()
 
 # ---------------------------------------------------------------- tests

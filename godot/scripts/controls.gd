@@ -23,6 +23,12 @@ const ACTIONS := [
 ## right stick: round dead zone, curve on the push, aimed slow-down, short ramp in / quick stop (PAD_LOOK in the JS)
 const PAD_LOOK := {"dz": 0.12, "ads": 0.55, "rise": 0.06, "fall": 0.015, "assist": 0.45, "cone": 0.05}
 const TOUCH_LOOK := 2.4
+## A controller the browser doesn't map to the standard layout gets this one (buttons and sticks in the standard order,
+## triggers as buttons 6 / 7): most pads that aren't recognised follow it, and unmapped they would read as nonsense.
+const FALLBACK_MAP := "a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,leftstick:b10,rightstick:b11,dpup:b12,dpdown:b13,dpleft:b14,dpright:b15,guide:b16,leftx:a0,lefty:a1,rightx:a2,righty:a3"
+## A stick or trigger counts as pushed (to pick which controller is in use) this far from where it rests.
+const PAD_WAKE := 0.5
+const FAKE := -2   # device id of the stand-in controller a test drives (fake_b / fake_a)
 
 var binds := {}        # action -> Key in use
 var act_of := {}       # default Key -> action
@@ -35,12 +41,17 @@ var fire := false
 var fire_pressed := false
 var aim := false
 var pad_on := false
+var pad_used := false      # the controller was the last thing used (not the keyboard or mouse): prompts name pad buttons
+var dev := -1              # the controller in use, of all connected: the last one with a button pressed or a stick pushed
+var fake_b := {}           # test: buttons held on a stand-in controller (FAKE), JOY_BUTTON_* -> true
+var fake_a := {}           # test: its axes, JOY_AXIS_* -> value
 var touch := false
 var note := ""
 var note_t := 0.0
 var menu_hit := {}         # pad buttons pressed this frame, for the menus (A / B / Start / d-pad / shoulders)
 
 var _prev := {}
+var _rest := {}            # device -> its axes when first seen (some devices idle off centre)
 var _hold_b := 0.0
 var _prone_sent := false
 var _pulse := false
@@ -59,7 +70,47 @@ func _ready() -> void:
 	if saved is Dictionary:
 		for k in saved: if binds.has(k): binds[k] = int(saved[k])
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	Input.joy_connection_changed.connect(func(_d, c): _note("Controller connected" if c else "Controller disconnected"))
+	process_priority = -10   # read the controller before main / the player act on it (same frame, not the next)
+	Input.joy_connection_changed.connect(_on_joy)
+	# A presses the focused button in the pause menu (Godot's ui_accept has no controller button by default)
+	var ea := InputEventJoypadButton.new(); ea.button_index = JOY_BUTTON_A; ea.device = -1
+	if not InputMap.action_has_event("ui_accept", ea): InputMap.action_add_event("ui_accept", ea)
+
+func _on_joy(d: int, c: bool) -> void:
+	_rest.erase(d)
+	if c and not Input.is_joy_known(d):
+		var nm := Input.get_joy_name(d).replace(",", " ")
+		Input.add_joy_mapping("%s,%s,%s" % [Input.get_joy_guid(d), nm if nm != "" else "Controller", FALLBACK_MAP], true)
+	_note(("Controller connected" if c else "Controller disconnected"))
+
+## Name of the button / key that does the action whose default key is k, as the prompts show it.
+func key_name(k: int) -> String:
+	if touch: return {KEY_F: "USE", KEY_R: "RLD", KEY_SPACE: "JUMP", KEY_M: "MAP"}.get(k, "")
+	if pad_used: return {KEY_F: "Y", KEY_R: "X", KEY_SPACE: "A", KEY_C: "B", KEY_M: "BACK", KEY_N: "R3", KEY_L: "D-PAD DOWN",
+		KEY_X: "D-PAD UP", KEY_G: "LB", KEY_B: "RB", KEY_T: "LB+RB", KEY_SHIFT: "L3", KEY_P: "START"}.get(k, "")
+	return OS.get_keycode_string(bound(k))
+
+func _jb(d: int, i: int) -> bool:
+	return fake_b.get(i, false) if d == FAKE else Input.is_joy_button_pressed(d, i)
+
+func _ja(d: int, i: int) -> float:
+	return float(fake_a.get(i, 0.0)) if d == FAKE else Input.get_joy_axis(d, i)
+
+## A button down on the controller in use.
+func any_down() -> bool:
+	if dev == -1: return false
+	for i in 21: if _jb(dev, i): return true
+	return false
+
+## Any button down, or a stick / trigger well off its resting place.
+func _pushed(d: int) -> bool:
+	for i in 21: if _jb(d, i): return true
+	if not _rest.has(d):
+		var r := []
+		for i in 6: r.append(_ja(d, i))
+		_rest[d] = r
+	for i in 6: if absf(_ja(d, i) - _rest[d][i]) > PAD_WAKE: return true
+	return false
 
 ## The key now bound to the action whose default is k (k itself when it isn't an action key).
 func bound(k: int) -> int:
@@ -96,25 +147,37 @@ func consume() -> void:
 	look = Vector2.ZERO
 
 func rumble(strong: float, weak: float, sec: float) -> void:
-	if pad_on and G.settings.get("rumble", true): Input.start_joy_vibration(0, clampf(weak, 0, 1), clampf(strong, 0, 1), sec)
+	if pad_on and dev >= 0 and G.settings.get("rumble", true): Input.start_joy_vibration(dev, clampf(weak, 0, 1), clampf(strong, 0, 1), sec)
 
 # ---------------------------------------------------------------- controller
 func _process(dt: float) -> void:
 	note_t = maxf(0.0, note_t - dt)
 	menu_hit.clear()
 	var pads := Input.get_connected_joypads()
+	if not fake_b.is_empty() or not fake_a.is_empty(): pads.append(FAKE)
 	if pads.is_empty():
+		dev = -1
 		if pad_on:
-			pad_on = false
+			pad_on = false; pad_used = false
 			move = Vector2.ZERO; throttle = 0.0
 			for a in vheld.keys(): if not touch: vheld[a] = false
 			if _pad_fire: fire = false; _pad_fire = false
 			if _pad_aim: aim = false; _pad_aim = false
 		return
-	var d: int = pads[0]
+	# several devices can be listed (a second pad, a wheel, a headset that calls itself a gamepad, or on Windows one
+	# the browser lists ahead of the Xbox pad): follow the one last used, not simply the first
+	if not pads.has(dev): dev = -1
+	for pd in pads:
+		if pd != dev and _pushed(pd):
+			dev = pd; _prev.clear()
+			for i in 21: _prev[i] = false
+			break
+	if dev == -1: dev = pads[0]
+	var d: int = dev
 	pad_on = true
-	var b := func(i: int) -> bool: return Input.is_joy_button_pressed(d, i)
-	var hitb := func(i: int) -> bool: return Input.is_joy_button_pressed(d, i) and not _prev.get(i, false)
+	if _pushed(d): pad_used = true
+	var b := func(i: int) -> bool: return _jb(d, i)
+	var hitb := func(i: int) -> bool: return _jb(d, i) and not _prev.get(i, false)
 	for i in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_START, JOY_BUTTON_BACK, JOY_BUTTON_DPAD_UP,
 			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
 		if hitb.call(i): menu_hit[i] = true
@@ -124,16 +187,16 @@ func _process(dt: float) -> void:
 		_done(d); return
 	if hitb.call(JOY_BUTTON_START): vhit["pause"] = true
 	var drive: bool = G.player.veh != null
-	var lx := _dead(Input.get_joy_axis(d, JOY_AXIS_LEFT_X))
-	var ly := _dead(Input.get_joy_axis(d, JOY_AXIS_LEFT_Y))
-	var rt := Input.get_joy_axis(d, JOY_AXIS_TRIGGER_RIGHT)
-	var lt := Input.get_joy_axis(d, JOY_AXIS_TRIGGER_LEFT)
+	var lx := _dead(_ja(d, JOY_AXIS_LEFT_X))
+	var ly := _dead(_ja(d, JOY_AXIS_LEFT_Y))
+	var rt := _ja(d, JOY_AXIS_TRIGGER_RIGHT)
+	var lt := _ja(d, JOY_AXIS_TRIGGER_LEFT)
 	if not touch:
 		move = Vector2(lx, ly if drive else ly * 0.9)
 		throttle = (rt - lt) if drive else 0.0
 	if hitb.call(JOY_BUTTON_LEFT_STICK): _sprint = true
 	if ly > -0.3: _sprint = false   # full stick is a run; click the stick to sprint until it's let go
-	var lk := _pad_look(Input.get_joy_axis(d, JOY_AXIS_RIGHT_X), Input.get_joy_axis(d, JOY_AXIS_RIGHT_Y), dt)
+	var lk := _pad_look(_ja(d, JOY_AXIS_RIGHT_X), _ja(d, JOY_AXIS_RIGHT_Y), dt)
 	var k := dt / (0.0022 * float(G.settings.get("sens", 1.0)))   # counts that turn look.x * 3.1 rad/s at the hip
 	look += Vector2(lk.x * 3.1 * k, lk.y * 2.1 * k * (-1.0 if G.settings.get("padInvert", false) else 1.0))
 	var f := not drive and rt > 0.35
@@ -167,7 +230,7 @@ func _process(dt: float) -> void:
 	_done(d)
 
 func _done(d: int) -> void:
-	for i in 16: _prev[i] = Input.is_joy_button_pressed(d, i)
+	for i in 21: _prev[i] = _jb(d, i)
 
 func _dead(v: float, dz := 0.16) -> float:
 	return 0.0 if absf(v) < dz else (v - signf(v) * dz) / (1.0 - dz)
@@ -213,6 +276,8 @@ func touch_on() -> void:
 	hud_touch.visible = G.phase != "menu"
 
 func _input(e: InputEvent) -> void:
+	if pad_used and ((e is InputEventKey and e.pressed) or (e is InputEventMouseButton and e.pressed) or (e is InputEventMouseMotion and e.relative.length() > 6.0)):
+		pad_used = false   # back on the keyboard and mouse: prompts name keys again
 	if e is InputEventScreenTouch and e.pressed and not touch:
 		touch_on()
 		hud_touch.visible = G.phase != "menu" and G.player != null

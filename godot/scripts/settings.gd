@@ -162,7 +162,7 @@ static func _fill(tab: VBoxContainer, which: String) -> void:
 			_head(tab, "Mouse")
 			_text(tab, "Left button fire · right button aim (hold or toggle in Settings) · wheel changes weapon")
 			_head(tab, "Controller (Xbox, PlayStation, Switch Pro, most others)")
-			_text(tab, "Left stick move / steer · right stick look\nRT fire or throttle · LT aim or brake\nA jump / handbrake · B crouch (hold: prone) · X reload · Y interact\nLB frag · RB flashbang · LB+RB pulse array\nL3 sprint · R3 night vision\nD-pad up psionic assets · down flashlight · left / right weapon\nBack map · Start pause\nOn the menus: d-pad picks site and contact, A deploys, B goes back.")
+			_text(tab, "Left stick move / steer · right stick look\nRT fire or throttle · LT aim or brake\nA jump / handbrake · B crouch (hold: prone) · X reload · Y interact\nLB frag · RB flashbang · LB+RB pulse array\nL3 sprint · R3 night vision\nD-pad up psionic assets · down flashlight · left / right weapon\nBack map · Start pause\nOn the main menu: d-pad picks site and contact, LB / RB graphics, Y briefing, X controls, A deploys, B closes a card.\nIn this pause menu: d-pad or left stick moves, A presses, B resumes.\nXbox, PlayStation and other standard controllers all work; in a browser, press a button on the controller once the page is open so the browser shows it to the game.")
 			_head(tab, "Touch")
 			_text(tab, "Left side of the screen: move stick · drag anywhere else to look (a drag from FIRE or AIM also steers)\nFIRE · AIM (toggle) · JUMP · RLD · USE (when there is something to use) · PSI · ••• for map, crouch, light, night vision, grenades, pulse and this menu")
 		"help":

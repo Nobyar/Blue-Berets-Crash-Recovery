@@ -279,7 +279,7 @@ func _phase(dt: float) -> void:
 			later(6.0, func(): G.radio("tech", "Kit is down. Work light on the hull. Bring me what you tag."))
 			_place_item()
 	elif G.phase == "recover":
-		objsub = "Find the piece of tech by the hull and tag it [F]"
+		objsub = "Find the piece of tech by the hull and tag it"
 	elif G.phase == "extract":
 		var d := Vector2(player.pos.x - lz.x, player.pos.z - lz.z).length()
 		objsub = "LZ %d m" % d

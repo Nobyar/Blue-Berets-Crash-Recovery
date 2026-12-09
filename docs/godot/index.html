@@ -316,7 +316,7 @@ const LORE = [
 
 <script src="index.js"></script>
 <script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":42289444,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":42300260,"index.wasm":39509339},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 window.bbEngine = engine;
@@ -372,6 +372,18 @@ window.bbFetchPack = function (id) {
   }
   document.getElementById('go').addEventListener('click', go);
   addEventListener('keydown', (e) => { if (ready && !gone && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } });
+  /* A controller works here too: A or Start continues, on letting go (so the press doesn't also reach the menu behind). */
+  let padDown = false;
+  (function padPoll() {
+    if (gone) return;
+    let pads = [];
+    try { pads = (navigator.getGamepads && navigator.getGamepads()) || []; } catch (_) {}
+    let down = false;
+    for (const p of pads) if (p && p.connected && p.buttons && ((p.buttons[0] && p.buttons[0].pressed) || (p.buttons[9] && p.buttons[9].pressed))) down = true;
+    if (padDown && !down && ready) { go(); return; }
+    padDown = down;
+    requestAnimationFrame(padPoll);
+  })();
   function fail(e) {
     console.error(e);
     err.textContent = (e && e.message) ? e.message : String(e || 'Something went wrong while loading.');
