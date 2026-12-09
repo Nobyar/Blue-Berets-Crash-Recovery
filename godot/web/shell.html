@@ -49,6 +49,11 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
   #go { padding: 10px 0; font-size: 14px; }
 }
 @media (max-height: 380px) and (min-aspect-ratio: 4/3) { #lore .x { display: none; } }
+#crash { display: none; position: fixed; inset: 0; z-index: 20; background: #03050aee; color: #f3dada; font: 14px/1.45 'Courier New', ui-monospace, monospace; align-items: center; justify-content: center; text-align: center; padding: 6vh 6vw; box-sizing: border-box; }
+#crash.on { display: flex; }
+#crash b { display: block; color: #ff8a80; letter-spacing: .25em; margin-bottom: 10px; }
+#crash small { display: block; color: #8ab; margin: 10px 0 16px; word-break: break-word; }
+#crash button { background: #0c2a1e; border: 1px solid #46f59a; color: #e8fff3; font: 700 15px 'Courier New', monospace; letter-spacing: .3em; padding: 12px 28px; }
 #err { display: none; margin-top: 10px; padding: 10px; background: #3a1b22; border: 1px solid #9b3943; color: #f3dada; font-size: 13px; line-height: 1.35; }
 </style>
 $GODOT_HEAD_INCLUDE
@@ -57,6 +62,7 @@ $GODOT_HEAD_INCLUDE
 <canvas id="canvas">Your browser does not support the canvas tag.</canvas>
 <noscript>Your browser does not support JavaScript.</noscript>
 
+<div id="crash"><div><b>THE GAME STOPPED</b><span id="crashw"></span><small id="crashd"></small><button id="crashr" type="button">RELOAD</button></div></div>
 <div id="ld">
   <canvas id="ldc"></canvas>
   <div id="ldt"><h1>BLUE BERETS</h1><div>CRASH RECOVERY</div><div class="sp" id="ldsp"></div><div id="ldhint">DRAG THE SAUCER</div></div>
@@ -312,6 +318,40 @@ const LORE = [
 }());
 </script>
 
+<script>
+/* If the engine dies (out of memory, a script error) or the phone takes the graphics away, say so on screen with a
+   reload button instead of leaving a frozen or black page, and keep the reason (localStorage bb_crash) so the next
+   visit can report it: window.bbLastCrash and the console. */
+(function () {
+  let shown = false;
+  try { const c = localStorage.getItem('bb_crash'); if (c) { window.bbLastCrash = c; console.warn('previous visit stopped: ' + c); localStorage.removeItem('bb_crash'); } } catch (_) {}
+  window.bbCrash = function (what, detail) {
+    const d = String(detail || '').slice(0, 300);
+    console.error('bbCrash: ' + what + (d ? ' | ' + d : ''));
+    try { localStorage.setItem('bb_crash', new Date().toISOString() + ' ' + what + (d ? ' | ' + d : '')); } catch (_) {}
+    if (shown) return; shown = true;
+    document.getElementById('crashw').textContent = what;
+    document.getElementById('crashd').textContent = d;
+    document.getElementById('crash').classList.add('on');
+  };
+  document.getElementById('crashr').addEventListener('click', () => location.reload());
+  addEventListener('error', (e) => {
+    const m = String((e && e.message) || '');
+    if (/abort|out of memory|OOM|RuntimeError|unreachable|memory access/i.test(m)) window.bbCrash('The game engine ran into an error.', m);
+  });
+  addEventListener('unhandledrejection', (e) => {
+    const m = String((e && e.reason && (e.reason.message || e.reason)) || '');
+    if (/abort|out of memory|OOM|RuntimeError|unreachable|memory access/i.test(m)) window.bbCrash('The game engine ran into an error.', m);
+  });
+  const gc = document.getElementById('canvas');
+  gc.addEventListener('webglcontextlost', () => {
+    /* the browser may hand the graphics back a moment later; only call it a crash if it doesn't */
+    let back = false; gc.addEventListener('webglcontextrestored', () => { back = true; }, { once: true });
+    console.warn('WebGL context lost');
+    setTimeout(() => { if (!back) window.bbCrash('The phone took the graphics away from the game (WebGL context lost), usually because it ran low on memory.', 'webglcontextlost'); }, 3000);
+  });
+}());
+</script>
 <script src="$GODOT_URL"></script>
 <script>
 const GODOT_CONFIG = $GODOT_CONFIG;
@@ -322,6 +362,10 @@ window.bbEngine = engine;
    the engine's memory file system; the game polls window.bbPack[id] and mounts /tmp/map_<id>.pck (scripts/packs.gd).
    Three tries, with the reason kept for the game to show. */
 window.bbPack = {};
+/* copyToFS throws until the engine is up ("Engine must be inited before copying files"). On a return visit the map
+   pack comes straight from the cache while a phone is still compiling the engine, so every try used to fail and
+   download the pack again during the loading screen. Downloads now wait here before they are copied in. */
+let bbEngineUp; window.bbEngineUp = new Promise((z) => { bbEngineUp = z; });
 window.bbFetchPack = function (id) {
   const old = window.bbPack[id];
   if (old && (old.busy || old.done)) return;
@@ -339,6 +383,7 @@ window.bbFetchPack = function (id) {
           buf = new Uint8Array(s.got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
         } else { buf = new Uint8Array(await r.arrayBuffer()); s.got = buf.length; }
         if (!buf.length) throw new Error('empty download');
+        await window.bbEngineUp;
         engine.copyToFS('/tmp/map_' + id + '.pck', buf.buffer);
         s.done = true; s.busy = false; s.err = ''; return;
       } catch (e) {
@@ -389,6 +434,7 @@ window.bbFetchPack = function (id) {
     window.bbFetchPack(m);
   }
   engine.startGame({
+    onExit: function (code) { if (code) window.bbCrash('The game engine stopped (exit code ' + code + ').', ''); },
     onProgress: function (cur, tot) {
       if (cur > 0 && tot > 0) {
         bar.classList.remove('busy'); fill.style.width = (100 * cur / tot).toFixed(1) + '%';
@@ -403,6 +449,7 @@ window.bbFetchPack = function (id) {
       } else { bar.classList.add('busy'); }
     },
   }).then(() => {
+    bbEngineUp();
     stl.textContent = 'BUILDING COMMAND CENTER'; str.textContent = ''; bar.classList.add('busy');
     prefetchMap();
     setTimeout(window.bbReady, 45000);
