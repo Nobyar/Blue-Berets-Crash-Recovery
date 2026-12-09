@@ -605,6 +605,11 @@ func _menu_test(a: Array) -> void:
 	var fails: Array = []
 	for i in 90: await get_tree().process_frame
 	await _save(out + "/menu_desert.png")
+	# the red folders on the watch desk: four of them, in view above the console panel
+	var fp: Vector2 = room.cam.unproject_position(room.folders.global_position)
+	var vr: Vector2 = get_viewport().get_visible_rect().size
+	print("folders: %d on the watch desk, on screen at %s of %s" % [room.folders.get_child_count(), fp, vr])
+	if room.folders.get_child_count() != 4 or fp.x < 0 or fp.x > vr.x or fp.y < 0 or fp.y > vr.y: fails.append("folders not in view")
 	map_btns[1].emit_signal("pressed")
 	for i in 150: await get_tree().process_frame
 	await _save(out + "/menu_antarctic.png")
