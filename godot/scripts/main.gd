@@ -89,6 +89,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
+	if args.size() > 0 and args[0] == "--killshare": await _killshare_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -3179,4 +3180,142 @@ func _convoy_test(a: Array) -> void:
 	print("convoy %s: 25 s later, %d on foot, mean %.0f m from the player" % [mode, n, dm / maxf(1, n)])
 	if n > 0 and dm / n > 20.0: fails.append("team not with the player")
 	print("CONVOY %s %s %s" % [mode, "PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## Who lands the kills: --killshare <map> <species> [foot|gun] [seed] [big]. A real crash; a scripted player
+## (reaction 0.5-0.9 s, aim off by up to ~0.15 m and held against the recoil, ADS taps from the carbine, leading a
+## moving target) walks in from 110 m off the hull with the team in formation while the craft's strays are already
+## outside, then sets the charge, backs off 16 m and fights what comes out of the hatch, going after any it can't see.
+## "gun": a teammate also mans the .50 on a 4x4 parked 60 m off the hull. "big": the crew is topped up to the larger
+## crews (grey 4, insectoid 7, reptilian 5, Nordic 3) with extra hostiles waiting inside the hull. Prints kills by
+## the player / team / other (insectoid burnout), the player's share, team rounds fired and how soon the team opened
+## fire after each fight began (-1: no team round in that phase).
+func _killshare_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var mode: String = a[3] if a.size() > 3 else "foot"
+	var sd: int = int(a[4]) if a.size() > 4 else 1
+	seed(sd)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(20)
+	if c.summon > 0: c.arrive()
+	await _step(20)
+	c.disable()
+	var k := 0
+	while c.state != "wrecked" and k < 3000:
+		await _step(1); k += 1
+	await _step(30)
+	var W: Vector3 = G.wreck.pos
+	var R: float = G.wreck.R
+	if a.size() > 5 and a[5] == "big":
+		var want: int = {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}[sp_sel]
+		var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "plead"}[sp_sel]
+		var n0: int = G.aliens.size()
+		for j in maxi(0, want - n0):
+			var al := Char.new()
+			world.add_child(al)
+			var o := {"beh": beh, "hidden": true, "inside": true, "hostile": sp_sel != "nordic", "delay": 1.0 + j * 1.2}
+			if sp_sel == "insectoid": o["life"] = randf_range(16, 30)
+			al.setup(sp_sel, W, o)
+			al.visible = false
+			G.aliens.append(al)
+		print("killshare: crew %d -> %d" % [n0, G.aliens.size()])
+	var away: Vector3 = Vector3(M.fob.spawn.x - W.x, 0, M.fob.spawn.z - W.z).normalized()
+	var start: Vector3 = W + away * (R + 110.0)
+	start.y = Core.height_at(start.x, start.z)
+	P.spawn_at(start, Core.yaw_to(-away.x, -away.z))
+	for tm in G.team:
+		if tm.dead: continue
+		tm.in_vehicle = null; tm.visible = true
+		var f: Array = M.FORM.get(tm.role, [0, 6])
+		tm.pos = P.pos + Core.right_of(P.yaw) * f[0] - Core.fwd_of(P.yaw) * f[1]
+		tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	if mode == "gun":
+		var v = M.trucks[0]
+		var gp: Vector3 = W + away.rotated(Vector3.UP, 0.5) * (R + 60.0)
+		v.pos = Vector3(gp.x, Core.height_at(gp.x, gp.z), gp.z); v.yaw = Core.yaw_to(W.x - gp.x, W.z - gp.z); v.speed = 0.0
+		var gc: Char = G.team[1]
+		gc.in_vehicle = v; v.gun_crew = gc; v.gun50.crew = gc
+	P.select(0)
+	var cur: Char = null
+	var react := 0.0; var err := Vector3.ZERO; var err_t := 0.0; var burst_t := 0.0
+	var delays := []
+	var fight_t := -1.0
+	var dt := 1.0 / 30.0
+	for phase in ["approach", "breach"]:
+		var t0: float = G.t
+		var ts0: int = G.stats.get("team_shots", 0)
+		var first := -1.0
+		if phase == "breach":
+			P.held[KEY_W] = false
+			var hp_: Vector3 = c.hatch_p
+			P.spawn_at(hp_ + c.hatch_n * 3.0, Core.yaw_to(-c.hatch_n.x, -c.hatch_n.z))
+			M.interact()
+			var back: Vector3 = hp_ + c.hatch_n * 16.0
+			P.spawn_at(Vector3(back.x, Core.height_at(back.x, back.z), back.z), Core.yaw_to(-c.hatch_n.x, -c.hatch_n.z))
+			fight_t = -1.0
+		var i := 0
+		while true:
+			var live := []
+			for al in M.live_aliens():
+				if al.hostile and not al.inside and not al.hidden: live.append(al)
+			var pending := false
+			for al in M.live_aliens(): if al.hostile and (al.inside or al.delay > 0): pending = true
+			if phase == "approach":
+				var dw := Vector2(P.pos.x - W.x, P.pos.z - W.z).length()
+				if (dw < R + 25.0 and live.is_empty()) or G.t - t0 > 120.0: break
+			else:
+				if (live.is_empty() and not pending and M.hatch_open) or G.t - t0 > 150.0: break
+			if fight_t < 0 and (cur != null or (phase == "breach" and not live.is_empty())): fight_t = G.t
+			if fight_t >= 0 and first < 0 and G.stats.get("team_shots", 0) > ts0: first = G.t - fight_t
+			# pick: nearest hostile in sight within 140 m
+			var eye: Vector3 = P.pos + Vector3(0, 1.6, 0)
+			var best: Char = null; var bd := 140.0
+			var near: Char = null; var nd := 150.0
+			for al in live:
+				var d: float = al.pos.distance_to(P.pos)
+				if d < nd: nd = d; near = al
+				var to_al: Vector3 = al.center() - eye
+				if d < bd and Core.terrain_los(eye, al.center()) and G.wreck_ray(eye, to_al.normalized(), to_al.length()) > to_al.length() - 0.5: bd = d; best = al
+			if best != cur:
+				cur = best; react = G.t + randf_range(0.5, 0.9)
+			if cur:
+				if G.t > err_t:
+					err_t = G.t + 0.4
+					err = Vector3(randf_range(-0.15, 0.15), randf_range(-0.15, 0.15), randf_range(-0.15, 0.15))
+				var lead: Vector3 = (cur.pos - cur.get_meta("lp", cur.pos)) * 1.5   # lead it by about a frame and a half
+				cur.set_meta("lp", cur.pos)
+				var tp: Vector3 = cur.center() + err + lead
+				eye = P.cam.global_position
+				P.yaw = Core.yaw_to(tp.x - eye.x, tp.z - eye.z) - P.rec_y
+				P.pitch = atan2(tp.y - eye.y, Vector2(tp.x - eye.x, tp.z - eye.z).length()) - P.rec_p
+				P._rmb = true
+				P.held[KEY_W] = false
+				burst_t += dt
+				P._lmb = G.t > react and fmod(burst_t, 0.45) < 0.15   # 2-3 round taps, letting the kick settle
+			elif near and nd > 10.0:
+				# one out of sight (round the hull): go after it
+				P._lmb = false; P._rmb = false
+				P.yaw = Core.yaw_to(near.pos.x - P.pos.x, near.pos.z - P.pos.z); P.pitch = 0.0
+				P.held[KEY_W] = true
+			else:
+				P._lmb = false; P._rmb = false
+				P.held[KEY_W] = false
+				if phase == "approach":
+					P.yaw = Core.yaw_to(W.x - P.pos.x, W.z - P.pos.z); P.pitch = 0.0
+					P.held[KEY_W] = Vector2(P.pos.x - W.x, P.pos.z - W.z).length() > R + 22.0
+			if OS.has_environment("BB_DBG") and i % 30 == 0: print("  t %.0f live %d cur %s d %.0f lmb %s shots %d pos %.0f m off" % [G.t - t0, live.size(), cur != null, bd, P._lmb, G.stats.get("shots", 0), Vector2(P.pos.x - W.x, P.pos.z - W.z).length()])
+			_tick1(dt); i += 1
+			if i % 15 == 0: await get_tree().process_frame
+		delays.append(first)
+		print("killshare %s: %s done in %.0f s, kills player %d team %d other %d" % [map_sel, phase, G.t - t0, G.stats.get("kills_player", 0), G.stats.get("kills_team", 0), G.stats.get("kills_other", 0)])
+	P._lmb = false; P._rmb = false; P.held[KEY_W] = false
+	var kp: int = G.stats.get("kills_player", 0); var kt: int = G.stats.get("kills_team", 0)
+	var left := 0
+	for al in M.live_aliens(): if al.hostile: left += 1
+	print("KILLSHARE %s %s %s seed %d: player %d team %d other %d left %d share %.0f%% team rounds %d player rounds %d hits %d first team shot after %s s" % [map_sel, sp_sel, mode, sd, kp, kt, G.stats.get("kills_other", 0), left, 100.0 * kp / maxf(1, kp + kt), G.stats.get("team_shots", 0), G.stats.get("shots", 0), G.stats.get("hits", 0), delays.map(func(x): return "%.1f" % x)])
 	get_tree().quit()
