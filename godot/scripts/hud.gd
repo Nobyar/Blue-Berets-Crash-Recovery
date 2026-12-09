@@ -431,13 +431,13 @@ func _gun_button(p, W: float, H: float) -> void:
 ## On the way to a 4x4 with a free .50: an M2 icon, a chevron and the distance over the nearest tailgate in view.
 func _mount_marker(p, W: float, H: float) -> void:
 	var m = G.mission
-	if m == null or p.gun or p.veh or not G.wreck.has("pos") or p.dead: return
+	if m == null or p.gun or p.veh or p.dead: return
 	var cam: Camera3D = p.cam
 	var best = null
 	var bd := MOUNT_MARK_R
 	var sp := Vector2.ZERO
 	for v in m.trucks:
-		if v.gun50 == null or v.ai or v.run != null: continue
+		if not m.gun_free(v): continue
 		var d: float = p.pos.distance_to(v.rear_step())
 		var wp: Vector3 = v.rear_step() + Vector3(0, 3.0, 0)
 		if d >= bd or cam.is_position_behind(wp): continue

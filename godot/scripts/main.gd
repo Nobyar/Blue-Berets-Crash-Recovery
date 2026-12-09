@@ -82,6 +82,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncircle": await _guncircle_test(args); return
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
+	if args.size() > 0 and args[0] == "--gunwalk": await _gunwalk_test(args); return
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
@@ -2733,4 +2734,79 @@ func _gunsights_test(a: Array) -> void:
 	if P.ads > 0.01: fails.append("did not come off the sights")
 	if res.sights_300 >= res.hip_300: fails.append("sights no tighter at 300 m")
 	print("GUNSIGHTS %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## Walking up to each 4x4's tailgate as a player would (colliders on, from 10 m out behind, behind-left and
+## behind-right), before the crash and after it, with the team's truck parked after a convoy: does the .50 option
+## show? Then a tap mounts before the crash, and the driver takes the wheel once the wreck is down.
+## run.sh [--resolution WxH] -- --gunwalk <map> [out]
+func _gunwalk_test(a: Array) -> void:
+	map_sel = a[1]
+	var out: String = a[2] if a.size() > 2 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player; var H = G.hud
+	G.craft.visible = false; G.craft.set_process(false)
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	var fails := []
+	var walk := func(v: Node3D, side: float) -> bool:
+		var fwd: Vector3 = Core.fwd_of(v.yaw); var rt: Vector3 = Core.right_of(v.yaw)
+		var st: Vector3 = v.rear_step() - fwd * 10.0 * cos(side) + rt * 10.0 * sin(side)
+		st.y = Core.height_at(st.x, st.z)
+		P.spawn_at(st, 0.0)
+		var shown := false
+		for i in 150:
+			var dv: Vector3 = v.rear_step() - P.pos
+			P.yaw = Core.yaw_to(dv.x, dv.z)
+			P.held[KEY_W] = Vector2(dv.x, dv.z).length() > 0.6
+			_tick1(1.0 / 30.0)
+			if H.gun_truck(P) == v: shown = true; break
+		P.held[KEY_W] = false
+		print("gunwalk:   from %+.0f deg: %s, %.1f m from the tailgate step" % [rad_to_deg(side), "button shows" if shown else "NO BUTTON", P.pos.distance_to(v.rear_step())])
+		return shown
+	for phase in ["before the crash", "team truck after a convoy, wreck down"]:
+		if phase != "before the crash":
+			var v0 = M.trucks[0]
+			var W: Vector3 = v0.pos + Core.fwd_of(v0.yaw) * 300.0; W.y = Core.height_at(W.x, W.z)
+			G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+			# the team rode in truck 0 behind the player and parked
+			for c in G.team: c.in_vehicle = v0; c.visible = false
+			M.team_mounted = true; v0.ai = true
+		for i in M.trucks.size():
+			var v = M.trucks[i]
+			print("gunwalk: %s, truck %d (team drives it: %s)" % [phase, i, v.ai])
+			for side in [0.0, 0.6, -0.6]:
+				if not walk.call(v, side): fails.append("%s, truck %d, %+.0f deg" % [phase, i, rad_to_deg(side)])
+			if phase == "before the crash" and i == 1 and out != "":
+				H.queue_redraw(); await _save(out + "/1_fob_tailgate.png")
+		if phase == "before the crash":
+			# mount before the crash with a tap: no driver yet, the truck stays put
+			var v = M.trucks[1]
+			walk.call(v, 0.0)
+			H.queue_redraw()
+			for i in 3: await get_tree().process_frame
+			var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = H.gun_rect.get_center(); ev.pressed = true
+			G.controls.touch_on()
+			Input.parse_input_event(ev); await get_tree().process_frame
+			var up: InputEventScreenTouch = ev.duplicate(); up.pressed = false; Input.parse_input_event(up)
+			for i in 4: await get_tree().process_frame
+			var p0: Vector3 = v.pos
+			for i in 60: _tick1(1.0 / 30.0)
+			print("gunwalk: tapped before the crash: on the gun %s, run %s, truck moved %.2f m" % [P.gun == v, v.run != null, v.pos.distance_to(p0)])
+			if P.gun != v or v.run != null or v.pos.distance_to(p0) > 0.3: fails.append("pre-crash mount")
+			# the craft comes down: a teammate takes the wheel
+			var W2: Vector3 = v.pos + Core.fwd_of(v.yaw) * 300.0; W2.y = Core.height_at(W2.x, W2.z)
+			G.wreck = {"pos": W2, "R": 15.0, "species": "grey"}
+			for i in 30: _tick1(1.0 / 30.0)
+			print("gunwalk: wreck down: run %s, driver %s" % [v.run.state if v.run else "none", v.run.driver.role if v.run and v.run.driver else "none"])
+			if v.run == null: fails.append("no run after the crash")
+			M.gun_off()
+			var t0 := G.t
+			while v.run and G.t - t0 < 20.0: _tick1(1.0 / 30.0)
+			G.wreck = {}
+			for c in G.team: c.in_vehicle = null; c.visible = true
+	print("GUNWALK %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
 	get_tree().quit()

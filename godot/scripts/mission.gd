@@ -623,6 +623,7 @@ func _aliens(dt: float) -> void:
 
 # ---------------------------------------------------------------- team
 func _team(dt: float) -> void:
+	if player.gun and player.gun.run == null and G.wreck.has("pos") and not player.dead: _gun_run(player.gun)
 	for v in trucks:
 		if v.run: _gun_crew(v, dt)
 		if v.gun_crew: _crew_gun(v, dt)
@@ -718,10 +719,13 @@ func _drives_gun(c: Char) -> bool:
 		if v.run and v.run.driver == c: return true
 	return false
 
-## The player can take the .50 on a parked 4x4 once there is a wreck to work.
+## The player can take the .50 on any 4x4 standing still with nobody on its gun: before the crash as well as after
+## (it was wreck-only, and only on the player's own truck, so behind the team's truck or at the FOB nothing showed).
+func gun_free(v: Node3D) -> bool:
+	return v.gun50 != null and v.run == null and v.gun_crew == null and absf(v.speed) < 0.5 and not v.driver
+
 func can_gun(v: Node3D) -> bool:
-	return v.gun50 != null and not v.ai and v.run == null and G.wreck.has("pos") and not player.dead and G.phase != "done" \
-		and player.veh == null and player.gun == null and at_tailgate(v)
+	return gun_free(v) and not player.dead and G.phase != "done" and player.veh == null and player.gun == null and at_tailgate(v)
 
 ## Standing behind the 4x4: within GUN_REACH of the tailgate step and not beside the cab (where F drives).
 const GUN_REACH := 3.0
@@ -731,12 +735,21 @@ func at_tailgate(v: Node3D) -> bool:
 	return player.pos.distance_to(v.rear_step()) < GUN_REACH and along < -(v.half_l - 0.4)
 
 func gun_on(v: Node3D) -> void:
+	# the team's own truck: whoever rides in it climbs out first, and it stops following the player
+	if v.ai:
+		if team_mounted and G.team.any(func(c): return c.in_vehicle == v): _dismount_team(v)
+		v.ai = false
 	var others: Array = trucks.filter(func(t): return t != v and t.ai)
 	if team_mounted and others.size() > 0: _dismount_team(others[0])
 	player.gun = v
 	player.vel = Vector3.ZERO; player.stance = 0
 	player.yaw = v.yaw; player.pitch = 0.0
 	v.gun50.crew = "player"
+	if G.wreck.has("pos"): _gun_run(v)
+	else: G.radio("lead", "Six is on the fifty. We roll the moment that thing is down.", {"pri": 2})
+
+## A teammate takes the wheel for the gun run (at once if there is a wreck, else as soon as the craft is down).
+func _gun_run(v: Node3D) -> void:
 	v.run = GunRun.new(v)
 	var best: Char = null
 	var bd := INF
