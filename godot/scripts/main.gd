@@ -3667,7 +3667,8 @@ func _gunextract_test(a: Array) -> void:
 
 ## Occupants leaving the blown hatch: brings the craft down at the crash site, blows the hatch and follows each
 ## occupant that comes out for 8 s. Reports where it first appears (metres from the hatch), how far its feet ever sit
-## below or above the ground it stands on (terrain and crash-scar furrow), and whether it ever ends up inside the hull.
+## below or above the ground it stands on once out (terrain and crash-scar furrow), whether it ever ends up inside the
+## hull once out, when each Nordic stands, and the lines put on the air (the Nordics' telepathic scolding).
 ## Run: ./run.sh -- --exit <map> <species> <outdir>
 func _exit_test(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
@@ -3701,14 +3702,19 @@ func _exit_test(a: Array) -> void:
 	var t0: float = G.t
 	var seen := {}
 	var worst_sink := 0.0; var worst_float := 0.0; var inside := 0; var samples := 0
-	var shots := {6: "1_blown", 45: "2_early", 105: "3_mid", 180: "4_out", 239: "5_end"}
-	for f in 240:
+	var shots := {6: "1_blown", 45: "2_early", 105: "3_mid", 180: "4_out", 300: "5_stand", 599: "6_end"}
+	for f in 600:
 		await _step(1)
 		for al: Char in G.aliens:
 			if al.dead or al.hidden or not al.visible: continue
 			if not seen.has(al):
 				seen[al] = true
 				print("exit: %s visible at t+%.2f s, %.1f m from the hatch, pose %s" % [al.kind, G.t - t0, Vector2(al.pos.x - hp.x, al.pos.z - hp.z).length(), al.pose])
+			if al.has_meta("was_emerging") and al.emerge.is_empty() and not al.has_meta("stood"):
+				al.set_meta("stood", true)
+				print("exit: %s standing at t+%.2f s, %.1f m out from the hatch, pose %s" % [al.kind, G.t - t0, (al.pos - hp).dot(c.hatch_n), al.pose])
+			if not al.emerge.is_empty(): al.set_meta("was_emerging", true)
+			if not al.emerge.is_empty(): continue   # still on its way out: inside the hull it walks the craft's floor
 			var g := Core.height_at(al.position.x, al.position.z)
 			var dy: float = al.position.y - g
 			worst_sink = minf(worst_sink, dy); worst_float = maxf(worst_float, dy)
@@ -3728,6 +3734,15 @@ func _exit_test(a: Array) -> void:
 			cc.current = true
 			await _save(out + "/exit_" + shots[f] + "_close.png")
 			cc.queue_free(); P.cam.current = true
+	var outs: Array = G.aliens.filter(func(x): return not x.dead and not x.hidden and x.emerge.is_empty())
+	var sep := INF; var door_d := INF
+	for i in outs.size():
+		for j in range(i + 1, outs.size()): sep = minf(sep, Vector2(outs[i].pos.x - outs[j].pos.x, outs[i].pos.z - outs[j].pos.z).length())
+		if M.get("hatch") and M.hatch and "door" in M.hatch and is_instance_valid(M.hatch.door):
+			door_d = minf(door_d, Vector2(outs[i].pos.x - M.hatch.door.global_position.x, outs[i].pos.z - M.hatch.door.global_position.z).length())
+	print("exit: standing apart by at least %.1f m, %.1f m from the blown door" % [sep, door_d])
+	for e in G.talk_log:
+		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s: %s" % [e.role, e.text])
 	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
 	# a frag crater on the furrow next to the hatch: the strip has to follow the ground down
 	var fp: Vector3 = c.scar_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0] if c.get("scar_mesh") else hp
