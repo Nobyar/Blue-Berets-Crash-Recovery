@@ -417,7 +417,7 @@ func _crash_scar() -> void:
 			var o := (u - 0.5) * 2.0 * hw * (1.0 + 0.08 * sin(j * 0.7 + k))
 			var x: float = pts[j].x + sd.x * o
 			var z: float = pts[j].z + sd.y * o
-			verts.append(Vector3(x, Core.height_at(x, z) + 0.12, z))
+			verts.append(Vector3(x, Core.height_at(x, z) + SCAR_LIFT, z))
 			norms.append(Core.normal_at(x, z))
 			tans.append_array([1.0, 0.0, 0.0, 1.0])
 			var gi := clampi(roundi((x + Core.HALF) / Core.CELL), 0, Core.N)
@@ -442,11 +442,48 @@ func _crash_scar() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "CrashScar"
 	G.world.add_child(mi)
+	scar_mesh = mi; scar_arr = arr
+	scar_box = Rect2(verts[0].x, verts[0].z, 0, 0)
+	for v in verts: scar_box = scar_box.expand(Vector2(v.x, v.z))
 	scar_len = tot
 	if G.world.plants and G.world.plants.has_method("refill_near"): G.world.plants.refill_near()
 	# a real crash (not a wreck placed by a test): brush fires along the furrow and smoke plumes over the site
 	if hit_once and G.mission: fires = BrushFires.spawn(G.world, pts, hws, pos, R)
 	print("crash scar %.0f m, %d banks" % [tot, nb])
+
+## The furrow strip floats this far over the ground, so it never z-fights the terrain under it. Characters stand on
+## Core.height_at, so anything that lowers the ground under the strip must drape it again (drape_scar) or they look
+## sunk into it: the wreck's crater used to be dug after the strip was laid, leaving the strip up to 0.8 m over the
+## ground the occupants walked on at the hatch, and a frag on the furrow did the same.
+const SCAR_LIFT := 0.12
+var scar_mesh: MeshInstance3D
+var scar_arr := []
+var scar_box := Rect2()
+
+## Lays the furrow strip back onto the ground (heights and normals) after the ground under it changed.
+## World.refresh_rect calls it for any rect that overlaps the strip.
+func drape_scar(r: Rect2i = Rect2i()) -> void:
+	if scar_mesh == null or not is_instance_valid(scar_mesh): return
+	if r.size != Vector2i.ZERO:
+		var wr := Rect2(r.position.x * Core.CELL - Core.HALF, r.position.y * Core.CELL - Core.HALF, (r.size.x + 1) * Core.CELL, (r.size.y + 1) * Core.CELL)
+		if not wr.grow(1.0).intersects(scar_box): return
+	var verts: PackedVector3Array = scar_arr[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = scar_arr[Mesh.ARRAY_NORMAL]
+	for i in verts.size():
+		var v := verts[i]
+		verts[i] = Vector3(v.x, Core.height_at(v.x, v.z) + SCAR_LIFT, v.z)
+		norms[i] = Core.normal_at(v.x, v.z)
+	scar_arr[Mesh.ARRAY_VERTEX] = verts; scar_arr[Mesh.ARRAY_NORMAL] = norms
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, scar_arr)
+	scar_mesh.mesh = m
+
+## Worst gap between the drawn furrow and the ground characters stand on (test hook).
+func scar_gap() -> float:
+	if scar_mesh == null: return 0.0
+	var worst := 0.0
+	for v: Vector3 in scar_arr[Mesh.ARRAY_VERTEX]: worst = maxf(worst, absf(v.y - SCAR_LIFT - Core.height_at(v.x, v.z)))
+	return worst
 
 const WRECK_SINK := 0.4        # this share of the underside (by area) ends up below ground
 const WRECK_DIG := 0.3         # ...by this much, metres
@@ -464,9 +501,10 @@ func _settle() -> void:
 	var yaw := randf() * TAU
 	var b := Basis(Vector3.UP, yaw)
 	b = Basis(Quaternion(Vector3.UP, n)) * b
-	_crash_scar()
+	# dig the wreck's crater before the furrow is laid, so the strip drapes the finished ground
 	var rect := Core.deform(pos.x, pos.z, R * 1.3, 0.7, 0.5)
 	G.world.refresh_rect(rect, pos, R * 1.3)
+	_crash_scar()
 	basis = b
 	# seatWreck: rest the hull on the ground, then sink it until WRECK_SINK of its underside (by area, 1 m cells) is
 	# WRECK_DIG below ground, never more than WRECK_SINK_MAX * R. Measured on the hull's own vertices. Before, the

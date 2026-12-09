@@ -259,6 +259,7 @@ func refresh_rect(r: Rect2i, scorch_at := Vector3.INF, scorch_r := 0.0) -> void:
 					var c := Core.COLMAP.get_pixel(i, j)
 					var s := 1.0 - 0.55 * (1.0 - k / 1.3)
 					Core.COLMAP.set_pixel(i, j, Color(c.r * s, c.g * s, c.b * s))
+	if G.craft and is_instance_valid(G.craft) and G.craft.has_method("drape_scar"): G.craft.drape_scar(r)
 	for ch in chunks:
 		if ch.cx * CS <= r.end.x + 1 and (ch.cx + 1) * CS >= r.position.x - 1 and ch.cz * CS <= r.end.y + 1 and (ch.cz + 1) * CS >= r.position.y - 1:
 			_fill_chunk(ch)
