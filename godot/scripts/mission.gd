@@ -548,11 +548,13 @@ const EMERGE_DEPTH := 2.4      # metres inside the hull each one starts, in the 
 const EMERGE_SPEED := 0.85     # m/s: an unhurried, deliberate walk
 const EMERGE_OUT := 3.8        # metres out from the hatch where each one stops and stands
 const EMERGE_SPREAD := 1.7     # metres between them, side by side, facing the player
+const DOOR_CLEAR := 1.8       # metres kept between a Nordic and the middle of the blown-off door on the ground
 const STEP_DOWN := 0.35       # a sill higher than this over the ground is stepped off, not walked down
 const DOOR_H := 2.0            # opening height when the hatch has no CraftHatch.OPEN size
 const SCOLD := ["You reached into the sky and tore us out of it.", "We came only to watch. We meant you no harm.", "You burned us for looking at you.", "Is this how your kind greets a guest?", "You have broken something you cannot understand.", "We will remember this. We will remember you."]
 
 var scolded := false
+var emerge_spots: Array[Vector3] = []   # where the Nordics out so far have stopped
 
 ## Builds the walk out for one Nordic: from the dark inside the hull, through the middle of the opening, down to the
 ## ground, then out to its own spot. Inside the hull it walks on the floor level of the opening's sill; past the hatch
@@ -573,21 +575,47 @@ func _emerge_start(a: Char) -> void:
 		if o.kind == "nordic" and (not o.emerge.is_empty() or (not o.hidden and not o.inside)): idx += 1
 	var lane: float = [0.0, -1.0, 1.0, -2.0, 2.0][idx % 5] * EMERGE_SPREAD
 	var stand := Vector3(hp_.x, 0, hp_.z) + n * EMERGE_OUT + side * lane
+	var mid := Vector3(hp_.x, 0, hp_.z) + n * 1.6 + side * lane * 0.4
+	# the blown door lies on the ground in front of the hatch: stand clear of it, and walk round it, not through it
+	var door: Variant = hatch.door if hatch and "door" in hatch and is_instance_valid(hatch.door) else null
+	if door != null:
+		var dp: Vector3 = (door as Node3D).global_position
+		for k in 2:
+			var q: Vector3 = stand if k == 0 else mid
+			var dv := Vector2(q.x - dp.x, q.z - dp.z)
+			if dv.length() < DOOR_CLEAR:
+				var away := dv.normalized() if dv.length() > 0.05 else Vector2(side.x, side.z) * (1.0 if lane >= 0 else -1.0)
+				q.x = dp.x + away.x * DOOR_CLEAR; q.z = dp.z + away.y * DOOR_CLEAR
+			if k == 0: stand = q
+			else: mid = q
+	# never on top of one already standing out there (the door push can bring two lanes together)
+	var dir := Vector2(side.x, side.z) * (1.0 if lane >= 0 else -1.0)
+	for tries in 6:
+		var clash := false
+		for o: Vector3 in emerge_spots:
+			if Vector2(stand.x - o.x, stand.z - o.z).length() < EMERGE_SPREAD * 0.85: clash = true; break
+		if door != null and Vector2(stand.x - (door as Node3D).global_position.x, stand.z - (door as Node3D).global_position.z).length() < DOOR_CLEAR: clash = true
+		if not clash: break
+		stand.x += dir.x * EMERGE_SPREAD * 0.8; stand.z += dir.y * EMERGE_SPREAD * 0.8
 	if G.has_method("wreck_push"): stand = G.wreck_push(stand, 0.6)
 	stand.y = Core.height_at(stand.x, stand.z)
+	emerge_spots.append(stand)
 	var path: Array[Vector3] = [
 		Vector3(hp_.x, sill, hp_.z) - n * EMERGE_DEPTH,
 		Vector3(hp_.x, sill, hp_.z) + n * 0.4,
-		Vector3(hp_.x, 0, hp_.z) + n * 1.6 + side * lane * 0.4,
+		mid,
 		stand]
 	# a walkable chamber behind the hatch (when there is one) gives its own route from the room out through the door
 	var ch: Variant = get("chamber")
-	if ch != null and is_instance_valid(ch) and ch.has_method("exit_path"):
-		var cp: Array = ch.exit_path(path[0])
+	var use_ch := false
+	if ch != null and is_instance_valid(ch) and ch.has_method("exit_path") and ch.has_method("ground") and ch.has_method("claims"):
+		var from: Vector3 = a.pos if (not a.hidden and ch.claims(a.pos)) else path[0]
+		var cp: Array = ch.exit_path(from, float(a.get("exit_lane") if "exit_lane" in a else lane))
 		if cp.size() >= 2:
-			path.assign(cp); path.append(stand)
-			if "floor_y" in ch: sill = maxf(float(ch.floor_y), g_door)
+			path.assign([from] + cp); path.append(stand)
+			use_ch = true
 	a.emerge = {"path": path, "i": 1, "sill": sill, "hp": hp_, "n": n}
+	if use_ch: a.emerge.ch = ch
 	a.hidden = false; a.visible = true
 	a.pose = "stand"
 	a.pos = path[0]
@@ -609,6 +637,9 @@ func _emerge_y(a: Char, p: Vector3, dt: float) -> float:
 	var e: Dictionary = a.emerge
 	var out_d: float = (p - (e.hp as Vector3)).dot(e.n as Vector3)
 	var g := Core.height_at(p.x, p.z)
+	if e.has("ch"):   # the chamber's own floor, stairs and ramp inside it, the ground outside
+		var ch = e.ch
+		return ch.ground(p.x, p.z) if is_instance_valid(ch) and ch.claims(p) else g
 	if e.has("fall_t"):
 		e.fall_t += dt
 		return maxf(g, float(e.sill) - 0.5 * 9.81 * float(e.fall_t) * float(e.fall_t))
@@ -650,9 +681,9 @@ func _emerge_tick(a: Char, dt: float) -> void:
 func _scold(a: Char) -> void:
 	if scolded: return
 	scolded = true
-	var lines: Array = SCOLD.duplicate()
+	var lines: Array = SCOLD.slice(0, SCOLD.size() - 1)
 	lines.shuffle()
-	var pick: Array = [lines[0], lines[1], SCOLD[5]] if lines[0] != SCOLD[5] and lines[1] != SCOLD[5] else [lines[0], lines[1], lines[2]]
+	var pick: Array = [lines[0], lines[1], SCOLD[-1]]   # two of the reproaches, then always the warning last
 	if G.amb: G.amb.play("h_whisper", 1.4)
 	for k in pick.size():
 		later(0.3 + k * 0.2, func(): if not a.dead: G.radio("mind", pick[k], {"pri": 3}))

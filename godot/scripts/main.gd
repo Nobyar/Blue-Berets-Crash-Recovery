@@ -3295,6 +3295,13 @@ func _exit_test(a: Array) -> void:
 			cc.current = true
 			await _save(out + "/exit_" + shots[f] + "_close.png")
 			cc.queue_free(); P.cam.current = true
+	var outs: Array = G.aliens.filter(func(x): return not x.dead and not x.hidden and x.emerge.is_empty())
+	var sep := INF; var door_d := INF
+	for i in outs.size():
+		for j in range(i + 1, outs.size()): sep = minf(sep, Vector2(outs[i].pos.x - outs[j].pos.x, outs[i].pos.z - outs[j].pos.z).length())
+		if M.get("hatch") and M.hatch and "door" in M.hatch and is_instance_valid(M.hatch.door):
+			door_d = minf(door_d, Vector2(outs[i].pos.x - M.hatch.door.global_position.x, outs[i].pos.z - M.hatch.door.global_position.z).length())
+	print("exit: standing apart by at least %.1f m, %.1f m from the blown door" % [sep, door_d])
 	for e in G.talk_log:
 		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s: %s" % [e.role, e.text])
 	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
