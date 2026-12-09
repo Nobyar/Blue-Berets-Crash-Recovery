@@ -224,7 +224,8 @@ static func merge_static(root: Node3D, skip: Array = [], classify: Callable = Ca
 		var tag: String = classify.call(mi, xf) if classify.is_valid() else ""
 		for si in mi.mesh.get_surface_count():
 			var m := mi.get_active_material(si)
-			var fmt: int = mi.mesh.surface_get_format(si) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
+			var fmt: int = (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0
+			fmt &= (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 			var key := "%d|%d|%d|%s|%s" % [m.get_instance_id() if m else 0, fmt, mi.cast_shadow, cell, tag]
 			if not groups.has(key):
 				var st := SurfaceTool.new()
