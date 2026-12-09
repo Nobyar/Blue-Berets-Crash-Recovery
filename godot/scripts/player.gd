@@ -356,7 +356,7 @@ func _move(dt: float) -> void:
 	stamina = clampf(stamina + (-9.0 if sprinting else (7.0 if moving else 14.0)) * dt, 0, 100)
 	lean = lerpf(lean, (1.0 if key(KEY_E) else 0.0) - (1.0 if key(KEY_Q) else 0.0), 1.0 - exp(-dt * 9))
 	var b0 := bob
-	bob += spd * dt * (1.4 if sprinting else 1.9)
+	bob += spd * dt * lerpf(1.9, 1.4, sp_e)
 	if on_ground and G.amb: G.amb.player_steps(self, b0)
 
 func ground_at(x: float, z: float, _y: float) -> float:
@@ -394,26 +394,58 @@ func _place_cam(dt: float, roll: float) -> void:
 	rec_p = lerpf(rec_p, 0.0, 1.0 - exp(-dt * 9))
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
-	var bb := sin(bob * PI) * 0.03 * minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
+	_sprint_ease(dt)
+	var hb := _head_bob(spd)
+	var bb := hb.y
 	# as the JS: the kick grows with the square of the shake, so small knocks stay small and a blast throws the view
 	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
 	var sh := Vector3(randf_range(-sk, sk), randf_range(-sk, sk), randf_range(-sk, sk) * 0.5)
-	var lean_off := Core.right_of(yaw) * lean * 0.35
+	var lean_off := Core.right_of(yaw) * (lean * 0.35 + hb.x)
 	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
 	# concussed: the head lolls in a slow sway and dips with each heartbeat
 	var tt := Time.get_ticks_msec() / 1000.0
 	var sway := Vector3(sin(tt * 0.9) * 0.012 - beat * 0.012, sin(tt * 0.63) * 0.02, sin(tt * 0.77) * 0.04) * ear * float(G.settings.get("shake", 1.0))
-	cam.rotation = Vector3(pitch + rec_p + sh.x + sway.x, yaw + rec_y + sh.y + sway.y, -lean * 0.12 + roll + sh.z + sway.z)
+	cam.rotation = Vector3(pitch + rec_p + sh.x + sway.x + hb.z, yaw + rec_y + sh.y + sway.y, -lean * 0.12 + roll + sh.z + sway.z + hb.w)
 	var br := _breath(dt)
 	cam.rotation.x += br.y; cam.rotation.y += br.x
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
 	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
+	if veh == null: tfov += SPRINT_FOV * sp_e * (1.0 - ads) * float(G.settings.get("bob", 1.0))
 	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
 	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
+
+## Sprint feel. sp_k runs 0..1 as the player eases into a sprint (SPRINT_IN per second, about a third of a second) and
+## back out (SPRINT_OUT, a little quicker so the gun is up soon after the run ends); sp_e is that eased with a
+## smoothstep, so the gun, the head and the field of view never start or stop with a jolt.
+const SPRINT_IN := 3.0
+const SPRINT_OUT := 4.0
+const SPRINT_FOV := 5.0   # degrees the view widens at a full sprint, for a sense of speed (off with head bob 0)
+var sp_e := 0.0
+func _sprint_ease(dt: float) -> void:
+	var tgt := 1.0 if sprinting and veh == null and gun == null else 0.0
+	sp_k = move_toward(sp_k, tgt, dt * (SPRINT_IN if tgt > sp_k else SPRINT_OUT))
+	sp_e = sp_k * sp_k * (3.0 - 2.0 * sp_k)
+
+## Head motion while moving, locked to the footsteps (ambience.gd plays a step each time bob passes PI * (n + 0.5)):
+## the head dips as each foot lands and rises mid-stride, drifts a little toward the planted foot over each stride,
+## and at a sprint adds a slight roll and nod. HEAD_BOB rows are [walk, sprint]: rise/dip m, side m, nod rad, roll rad.
+## Kept small (a sprint rolls the view under 0.6 degrees) for comfort; scaled by the Head bob setting and mostly
+## damped when aiming. Returns (side m, height m, nod rad, roll rad).
+const HEAD_BOB := [[0.03, 0.012, 0.002, 0.0015], [0.05, 0.026, 0.005, 0.0095]]
+func _head_bob(spd: float) -> Vector4:
+	var k := minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
+	if not on_ground or k <= 0.0: return Vector4.ZERO
+	var e := sp_e
+	var up := lerpf(HEAD_BOB[0][0], HEAD_BOB[1][0], e)
+	var sd := lerpf(HEAD_BOB[0][1], HEAD_BOB[1][1], e)
+	var nd := lerpf(HEAD_BOB[0][2], HEAD_BOB[1][2], e)
+	var rl := lerpf(HEAD_BOB[0][3], HEAD_BOB[1][3], e)
+	var st := cos(2.0 * bob)   # -1 as a foot lands, +1 mid-stride
+	return Vector4(sin(bob) * sd, st * up * 0.5, -st * nd, -sin(bob) * rl) * k
 
 ## Marksman scope: a slow figure-eight of breathing that the reticle drifts through when scoped in, smaller crouched and
 ## smallest prone (SCOPE_BREATH, radians per stance), larger while moving or winded. Returns [yaw, pitch] offsets.
@@ -430,19 +462,27 @@ func _breath(dt: float) -> Vector2:
 func scope_eye() -> Vector2:
 	var spd := minf(1.0, Vector2(vel.x, vel.z).length() / 4.0)
 	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 5.0)
-	var o := Vector2(-swx * 4.0 + cos(bob * PI) * 0.1 * spd, -swy * 4.0 + absf(sin(bob * PI)) * 0.14 * spd + kick * 0.18)
+	var o := Vector2(-swx * 4.0 + sin(bob) * 0.1 * spd, -swy * 4.0 + (0.5 - 0.5 * cos(2.0 * bob)) * 0.14 * spd + kick * 0.18)
 	return o.limit_length(0.35)
 
 ## Weapon pose: hip / aimed position, bob, sway, sprint, swap, kick, reload and knife swing, as updateViewmodel() in
 ## 04_chars.js, with the magazine change from reloadMag().
 const ADS_SWAY := 0.15
+## Sprint carry per weapon, at a full sprint: [position offset m, rotation rad (pitch, yaw, roll)]. Long guns drop to
+## a low ready with the muzzle down and turned in across the chest, canted onto their side; the pistol tucks low and in
+## by the chest, muzzle down; the knife rides low in a loose fist.
+const SPRINT_POSE := {
+	"rifle": [Vector3(-0.03, -0.1, 0.02), Vector3(-0.5, 0.5, 0.5)],
+	"dmr": [Vector3(-0.03, -0.1, 0.02), Vector3(-0.5, 0.5, 0.5)],
+	"pistol": [Vector3(-0.06, -0.05, 0.04), Vector3(-0.45, 0.35, 0.3)],
+	"knife": [Vector3(-0.02, -0.06, 0.04), Vector3(-0.3, 0.2, 0.15)],
+}
 func _viewmodel(dt: float, wd: Dictionary) -> void:
 	vm_t += dt
 	var g: Node3D = vms[w]
 	var a := ads
 	var ad: Vector3 = g.get_meta("ads")
 	for r in Viewmodel.parts(g, "rear"): r.visible = a < 0.72
-	sp_k = lerpf(sp_k, 1.0 if sprinting else 0.0, minf(1.0, dt * 8.0))
 	var rt: float = wd.get("rt", 1.0)
 	var ru := clampf(1.0 - reload_t / rt, 0.0, 1.0) if reload_t > 0 else -1.0
 	var rl := sin(minf(1.0, ru / 0.85) * PI) * 0.7 if ru >= 0 else 0.0
@@ -451,18 +491,24 @@ func _viewmodel(dt: float, wd: Dictionary) -> void:
 	var spd := Vector2(vel.x, vel.z).length()
 	var bk := minf(1.0, spd / 4.0)
 	var idle := sin(vm_t * 1.4) * 0.003
-	var bobx := cos(bob * PI) * 0.008 * (1.0 - a) * bk
-	var boby := absf(sin(bob * PI)) * 0.008 * (1.0 - a) * bk
+	# the gun swings with the stride: across and back once per two steps, down as each foot lands (as the head)
+	var bobx := sin(bob) * lerpf(0.008, 0.02, sp_e) * (1.0 - a) * bk
+	var boby := (0.5 - 0.5 * cos(2.0 * bob)) * lerpf(0.008, 0.016, sp_e) * (1.0 - a) * bk
+	var sp: Array = SPRINT_POSE.get(wd.id, SPRINT_POSE.rifle)
+	var spp: Vector3 = sp[0] * sp_e
+	var spr: Vector3 = sp[1] * sp_e
+	# at a run the hands rock the gun about its grip in step with the feet
+	var rock := sin(bob) * sp_e * bk
 	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 9.0)
 	var swk := 1.0 - a * (1.0 - ADS_SWAY)
 	var mel := throw_t
 	var ks := _knife_swing(dt) if wd.get("melee", false) else []
-	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk - sp_k * 0.07,
-		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 - sp_k * 0.05 - sin(land * PI) * 0.03,
-		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25)
-	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) - sp_k * 0.25 + mel * 0.5,
-		swx * 2.0 * swk + sp_k * 0.75 + rl * 0.3,
-		rl * 0.5 + swx * 1.5 * swk - mel * 0.8)
+	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk + spp.x,
+		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 + spp.y - sin(land * PI) * 0.03,
+		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25 + spp.z)
+	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) + spr.x + mel * 0.5 + absf(rock) * 0.05,
+		swx * 2.0 * swk + spr.y + rl * 0.3 + rock * 0.07,
+		rl * 0.5 + swx * 1.5 * swk - mel * 0.8 + spr.z + rock * 0.1)
 	if ks.size() > 0:
 		# the arm turns about the elbow, then the hand about the grip (the model's origin)
 		var eb := Basis.from_euler(ks[1])

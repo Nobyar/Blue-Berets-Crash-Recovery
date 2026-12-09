@@ -68,6 +68,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
+	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -75,6 +76,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
+	if args.size() > 0 and args[0] == "--escorts": await _escort_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
@@ -90,6 +92,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
+	if args.size() > 0 and args[0] == "--killshare": await _killshare_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1329,7 +1332,7 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
-	for c in cs.slice(0, 1 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+	for c in cs.slice(0, 4 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
 		var tri := 0
 		var sf := 0
 		for mi in c.find_children("*", "MeshInstance3D", true, false):
@@ -1339,7 +1342,11 @@ func _ops(a: Array, aliens := false) -> void:
 				var ar := m.surface_get_arrays(si)
 				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
 				sf += 1
-		print("figure %s: %d triangles, %d surfaces" % [roles[cs.find(c)], tri, sf])
+		var top := -INF
+		for mi in c.find_children("*", "MeshInstance3D", true, false):
+			var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+			top = maxf(top, bb.end.y)
+		print("figure %s: %d triangles, %d surfaces, stands %.2f m (%.1f ft)" % [roles[cs.find(c)], tri, sf, top - c.global_position.y, (top - c.global_position.y) / 0.3048])
 	for k in 30:
 		await get_tree().process_frame
 		cs[5].animate(1.0 / 30.0)
@@ -1806,6 +1813,78 @@ func _grass_test(a: Array) -> void:
 ## of its slide on the real terrain (then the ground is put back). Clearance = the closest any building footprint (over 2 m
 ## across) comes to the hull's path from first touch to rest, less the hull's radius; negative means it hit one.
 ##   run.sh -- --landing <map> <species> [n]
+## --escorts <map> <out>: knock the insectoid mothership down and follow its escorts: shoots them tumbling after it,
+## diving in, and the ring of burning wrecks from the air, the ground and at night, and reports where each came to
+## rest (distance from the main wreck's centre, height of its belly off the ground) and what is burning.
+## Run with --fixed-fps 30 so the particles keep game time.
+func _escort_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = "insectoid"
+	var out: String = a[2]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var c = G.craft
+	if c.summon > 0: c.arrive()
+	for i in 30: await get_tree().process_frame
+	var nodes: Array = c.drones.duplicate()
+	c.disable()
+	var es = c.get("escorts")
+	var g: Vector3 = c.fall_goal
+	var back := Vector2(Core.LM.fob.x - g.x, Core.LM.fob.z - g.z).normalized()
+	var stand := Vector3(g.x + back.x * 300.0, 0, g.z + back.y * 300.0); stand.y = Core.height_at(stand.x, stand.z)
+	P.spawn_at(stand, 0.0)
+	var cc := Camera3D.new(); cc.far = 4000; cc.fov = 55; add_child(cc)
+	var shoot := func(from: Vector3, to: Vector3, name: String) -> void:
+		cc.look_at_from_position(from, to, Vector3.UP); cc.current = true
+		await _save(out + "/" + name + ".png")
+	var k := 0
+	var shot_fall := false
+	while k < 1800:
+		G.t += 1.0 / 30.0
+		await get_tree().process_frame
+		k += 1
+		if not shot_fall and k == 45:
+			shot_fall = true
+			var cp: Vector3 = c.pos
+			var fp := Vector3(cp.x + back.x * 140.0, 0, cp.z + back.y * 140.0); fp.y = cp.y - 10.0
+			await shoot.call(fp, cp, "e1_following")
+		if c.state == "wrecked" and es and es.down_n == 0 and es.esc[0].phase == "dive" and not FileAccess.file_exists(out + "/e2_diving.png"):
+			var w: Vector3 = c.pos
+			var dp := Vector3(w.x + back.x * 120.0, 0, w.z + back.y * 120.0); dp.y = Core.height_at(dp.x, dp.z) + 25.0
+			await shoot.call(dp, w + Vector3(0, 12, 0), "e2_diving")
+		if c.state == "wrecked" and (not es or es.down_n == es.esc.size()): break
+	for i in 240: G.t += 1.0 / 30.0; await get_tree().process_frame   # 8 s: flames up, smoke climbing
+	var W: Vector3 = c.pos
+	var gw := Core.height_at(W.x, W.z)
+	var ds := []; var hs := []
+	for dn in nodes:
+		var n3: Node3D = dn
+		var p := n3.global_position
+		ds.append(snappedf(Vector2(p.x - W.x, p.z - W.z).length(), 0.1))
+		hs.append(snappedf(p.y - 0.75 - Core.height_at(p.x, p.z), 0.1))
+	print("escorts: %d, distance from the wreck centre %s m, belly above ground %s m" % [nodes.size(), ds, hs])
+	if es:
+		var np := 0
+		for ch in es.get_children(): if ch is CPUParticles3D: np += ch.amount
+		print("escorts: %d burning, %d lights, %d particles, push circles %d" % [es.burning(), es.lights.size(), np, G.wreck.get("escorts", []).size()])
+	var air := Vector3(W.x + back.x * 70.0, gw + 75.0, W.z + back.y * 70.0)
+	await shoot.call(air, Vector3(W.x, gw, W.z), "e3_ring_air")
+	# on the ground just outside the ring, beside the escort nearest the camp side, the main wreck behind it
+	var e0: Vector3 = (nodes[0] as Node3D).global_position
+	for dn in nodes: if Vector2((dn as Node3D).global_position.x - air.x, (dn as Node3D).global_position.z - air.z).length() < Vector2(e0.x - air.x, e0.z - air.z).length(): e0 = (dn as Node3D).global_position
+	var od := Vector2(e0.x - W.x, e0.z - W.z).normalized()
+	var lo := Vector3(W.x + od.x * 58.0 - od.y * 12.0, 0, W.z + od.y * 58.0 + od.x * 12.0); lo.y = Core.height_at(lo.x, lo.z) + 2.2
+	await shoot.call(lo, Vector3(W.x, gw + 4.0, W.z), "e4_ground")
+	world.tod = 21.5; world.update_time(0.0)
+	if es: es._retint()
+	for i in 30: await get_tree().process_frame
+	await shoot.call(lo, Vector3(W.x, gw + 4.0, W.z), "e5_night")
+	await shoot.call(air, Vector3(W.x, gw, W.z), "e6_night_air")
+	print("ESCORTS DONE")
+	get_tree().quit()
+
 func _landing_test(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var n: int = int(a[3]) if a.size() > 3 else 60
@@ -2134,6 +2213,74 @@ func _scope_test(a: Array) -> void:
 	await _save(out + "/overlay_hurt.png")
 	P.hp = 100.0
 	print("SCOPE DONE")
+	get_tree().quit()
+
+## Sprint motion: the player stands, walks, sprints, then drops back to a walk and stops (own tick at 60 Hz, W and
+## Shift held through P.held), saving a still every STEP ticks as sprint_<n>.png and printing how the view moves: head
+## rise/dip, side drift and roll over a stride, steps per second, field of view, and how long the gun takes to settle
+## into and out of the sprint carry. ./run.sh -- --sprint <out> [weapon slot 0-6] [step] [tod]
+func _sprint_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/sprint"
+	var slot := int(a[2]) if a.size() > 2 else 0
+	var step := int(a[3]) if a.size() > 3 else 3
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	for tm in G.team: tm.pos = Vector3(F.x - 200, 0, F.z - 200)
+	world.tod = float(a[4]) if a.size() > 4 else 10.0
+	world.update_time(0.0)
+	hud.visible = false
+	P.select(slot)
+	await _step(45)
+	playing = false
+	P.pitch = -0.02
+	# phases [seconds, W, Shift]
+	var plan := [[0.3, false, false], [0.8, true, false], [2.2, true, true], [0.9, true, false], [0.6, false, false]]
+	var n := 0; var f := 0; var t := 0.0
+	var stats := {}
+	var ease_in := [-1.0, -1.0]; var ease_out := [-1.0, -1.0]; var t_sp0 := -1.0; var t_sp1 := -1.0
+	var steps := 0; var last_b: float = P.bob
+	for ph in plan.size():
+		var phase: Array = plan[ph]
+		P.held[KEY_W] = phase[1]; P.held[KEY_SHIFT] = phase[2]
+		var tt := 0.0
+		while tt < phase[0]:
+			P.tick(1.0 / 60.0)
+			tt += 1.0 / 60.0; t += 1.0 / 60.0
+			var k: float = P.sp_e if "sp_e" in P else P.sp_k
+			if ph == 2 and t_sp0 < 0: t_sp0 = t
+			if ph == 3 and t_sp1 < 0: t_sp1 = t
+			if ph == 2 and k >= 0.1 and ease_in[0] < 0: ease_in[0] = t - t_sp0
+			if ph == 2 and k >= 0.9 and ease_in[1] < 0: ease_in[1] = t - t_sp0
+			if ph == 3 and k <= 0.9 and ease_out[0] < 0: ease_out[0] = t - t_sp1
+			if ph == 3 and k <= 0.1 and ease_out[1] < 0: ease_out[1] = t - t_sp1
+			var tag := ""
+			if ph == 1 and tt > 0.3: tag = "walk"
+			if ph == 2 and tt > 0.8: tag = "sprint"
+			if tag != "":
+				if floori(P.bob / PI + 0.5) != floori(last_b / PI + 0.5): steps += 1 if tag == "sprint" else 0
+				var cy: float = P.cam.global_position.y - (P.pos.y + P.eye)
+				var side: float = (P.cam.global_position - Vector3(P.pos.x, 0, P.pos.z)).dot(Core.right_of(P.yaw))
+				var row: Dictionary = stats.get(tag, {"y0": 1e9, "y1": -1e9, "x0": 1e9, "x1": -1e9, "r0": 1e9, "r1": -1e9, "fov": 0.0, "n": 0, "t": 0.0})
+				row.y0 = minf(row.y0, cy); row.y1 = maxf(row.y1, cy)
+				row.x0 = minf(row.x0, side); row.x1 = maxf(row.x1, side)
+				row.r0 = minf(row.r0, P.cam.rotation.z); row.r1 = maxf(row.r1, P.cam.rotation.z)
+				row.fov = P.cam.fov; row.n += 1; row.t += 1.0 / 60.0
+				stats[tag] = row
+			last_b = P.bob
+			if f % step == 0:
+				await _save(out + "/sprint_%03d.png" % n); n += 1
+			f += 1
+	for tag in stats:
+		var r: Dictionary = stats[tag]
+		print("SPRINT %s: head rise/dip %.1f cm, side drift %.1f cm, roll %.2f deg, fov %.1f" % [tag, (r.y1 - r.y0) * 100.0, (r.x1 - r.x0) * 100.0, rad_to_deg(r.r1 - r.r0), r.fov])
+	print("SPRINT steps/s %.2f" % (steps / stats.sprint.t))
+	print("SPRINT ease in 10%%->90%% %.2f-%.2f s, ease out %.2f-%.2f s" % [ease_in[0], ease_in[1], ease_out[0], ease_out[1]])
+	print("SPRINT DONE frames=%d" % n)
 	get_tree().quit()
 
 ## Knife swing frames: three attacks in a row (the player's own tick at 60 Hz, nothing else moving), one still every
@@ -3331,3 +3478,141 @@ func _census(cam: Camera3D) -> void:
 	print("census total nodes %d surfaces %d tris %d" % tot)
 	for k in keys.slice(0, 25):
 		print("census %-40s nodes %5d  surfaces %5d  tris %8d  shadow %s" % [k, groups[k][0], groups[k][1], groups[k][2], groups[k][3]])
+
+## Who lands the kills: --killshare <map> <species> [foot|gun] [seed] [big]. A real crash; a scripted player
+## (reaction 0.5-0.9 s, aim off by up to ~0.15 m and held against the recoil, ADS taps from the carbine, leading a
+## moving target) walks in from 110 m off the hull with the team in formation while the craft's strays are already
+## outside, then sets the charge, backs off 16 m and fights what comes out of the hatch, going after any it can't see.
+## "gun": a teammate also mans the .50 on a 4x4 parked 60 m off the hull. "big": the crew is topped up to the larger
+## crews (grey 4, insectoid 7, reptilian 5, Nordic 3) with extra hostiles waiting inside the hull. Prints kills by
+## the player / team / other (insectoid burnout), the player's share, team rounds fired and how soon the team opened
+## fire after each fight began (-1: no team round in that phase).
+func _killshare_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var mode: String = a[3] if a.size() > 3 else "foot"
+	var sd: int = int(a[4]) if a.size() > 4 else 1
+	seed(sd)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(20)
+	if c.summon > 0: c.arrive()
+	await _step(20)
+	c.disable()
+	var k := 0
+	while c.state != "wrecked" and k < 3000:
+		await _step(1); k += 1
+	await _step(30)
+	var W: Vector3 = G.wreck.pos
+	var R: float = G.wreck.R
+	if a.size() > 5 and a[5] == "big":
+		var want: int = {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}[sp_sel]
+		var beh: String = {"grey": "stare", "insectoid": "swarm", "reptilian": "stalk", "nordic": "plead"}[sp_sel]
+		var n0: int = G.aliens.size()
+		for j in maxi(0, want - n0):
+			var al := Char.new()
+			world.add_child(al)
+			var o := {"beh": beh, "hidden": true, "inside": true, "hostile": sp_sel != "nordic", "delay": 1.0 + j * 1.2}
+			if sp_sel == "insectoid": o["life"] = randf_range(16, 30)
+			al.setup(sp_sel, W, o)
+			al.visible = false
+			G.aliens.append(al)
+		print("killshare: crew %d -> %d" % [n0, G.aliens.size()])
+	var away: Vector3 = Vector3(M.fob.spawn.x - W.x, 0, M.fob.spawn.z - W.z).normalized()
+	var start: Vector3 = W + away * (R + 110.0)
+	start.y = Core.height_at(start.x, start.z)
+	P.spawn_at(start, Core.yaw_to(-away.x, -away.z))
+	for tm in G.team:
+		if tm.dead: continue
+		tm.in_vehicle = null; tm.visible = true
+		var f: Array = M.FORM.get(tm.role, [0, 6])
+		tm.pos = P.pos + Core.right_of(P.yaw) * f[0] - Core.fwd_of(P.yaw) * f[1]
+		tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	if mode == "gun":
+		var v = M.trucks[0]
+		var gp: Vector3 = W + away.rotated(Vector3.UP, 0.5) * (R + 60.0)
+		v.pos = Vector3(gp.x, Core.height_at(gp.x, gp.z), gp.z); v.yaw = Core.yaw_to(W.x - gp.x, W.z - gp.z); v.speed = 0.0
+		var gc: Char = G.team[1]
+		gc.in_vehicle = v; v.gun_crew = gc; v.gun50.crew = gc
+	P.select(0)
+	var cur: Char = null
+	var react := 0.0; var err := Vector3.ZERO; var err_t := 0.0; var burst_t := 0.0
+	var delays := []
+	var fight_t := -1.0
+	var dt := 1.0 / 30.0
+	for phase in ["approach", "breach"]:
+		var t0: float = G.t
+		var ts0: int = G.stats.get("team_shots", 0)
+		var first := -1.0
+		if phase == "breach":
+			P.held[KEY_W] = false
+			var hp_: Vector3 = c.hatch_p
+			P.spawn_at(hp_ + c.hatch_n * 3.0, Core.yaw_to(-c.hatch_n.x, -c.hatch_n.z))
+			M.interact()
+			var back: Vector3 = hp_ + c.hatch_n * 16.0
+			P.spawn_at(Vector3(back.x, Core.height_at(back.x, back.z), back.z), Core.yaw_to(-c.hatch_n.x, -c.hatch_n.z))
+			fight_t = -1.0
+		var i := 0
+		while true:
+			var live := []
+			for al in M.live_aliens():
+				if al.hostile and not al.inside and not al.hidden: live.append(al)
+			var pending := false
+			for al in M.live_aliens(): if al.hostile and (al.inside or al.delay > 0): pending = true
+			if phase == "approach":
+				var dw := Vector2(P.pos.x - W.x, P.pos.z - W.z).length()
+				if (dw < R + 25.0 and live.is_empty()) or G.t - t0 > 120.0: break
+			else:
+				if (live.is_empty() and not pending and M.hatch_open) or G.t - t0 > 150.0: break
+			if fight_t < 0 and (cur != null or (phase == "breach" and not live.is_empty())): fight_t = G.t
+			if fight_t >= 0 and first < 0 and G.stats.get("team_shots", 0) > ts0: first = G.t - fight_t
+			# pick: nearest hostile in sight within 140 m
+			var eye: Vector3 = P.pos + Vector3(0, 1.6, 0)
+			var best: Char = null; var bd := 140.0
+			var near: Char = null; var nd := 150.0
+			for al in live:
+				var d: float = al.pos.distance_to(P.pos)
+				if d < nd: nd = d; near = al
+				var to_al: Vector3 = al.center() - eye
+				if d < bd and Core.terrain_los(eye, al.center()) and G.wreck_ray(eye, to_al.normalized(), to_al.length()) > to_al.length() - 0.5: bd = d; best = al
+			if best != cur:
+				cur = best; react = G.t + randf_range(0.5, 0.9)
+			if cur:
+				if G.t > err_t:
+					err_t = G.t + 0.4
+					err = Vector3(randf_range(-0.15, 0.15), randf_range(-0.15, 0.15), randf_range(-0.15, 0.15))
+				var lead: Vector3 = (cur.pos - cur.get_meta("lp", cur.pos)) * 1.5   # lead it by about a frame and a half
+				cur.set_meta("lp", cur.pos)
+				var tp: Vector3 = cur.center() + err + lead
+				eye = P.cam.global_position
+				P.yaw = Core.yaw_to(tp.x - eye.x, tp.z - eye.z) - P.rec_y
+				P.pitch = atan2(tp.y - eye.y, Vector2(tp.x - eye.x, tp.z - eye.z).length()) - P.rec_p
+				P._rmb = true
+				P.held[KEY_W] = false
+				burst_t += dt
+				P._lmb = G.t > react and fmod(burst_t, 0.45) < 0.15   # 2-3 round taps, letting the kick settle
+			elif near and nd > 10.0:
+				# one out of sight (round the hull): go after it
+				P._lmb = false; P._rmb = false
+				P.yaw = Core.yaw_to(near.pos.x - P.pos.x, near.pos.z - P.pos.z); P.pitch = 0.0
+				P.held[KEY_W] = true
+			else:
+				P._lmb = false; P._rmb = false
+				P.held[KEY_W] = false
+				if phase == "approach":
+					P.yaw = Core.yaw_to(W.x - P.pos.x, W.z - P.pos.z); P.pitch = 0.0
+					P.held[KEY_W] = Vector2(P.pos.x - W.x, P.pos.z - W.z).length() > R + 22.0
+			if OS.has_environment("BB_DBG") and i % 30 == 0: print("  t %.0f live %d cur %s d %.0f lmb %s shots %d pos %.0f m off" % [G.t - t0, live.size(), cur != null, bd, P._lmb, G.stats.get("shots", 0), Vector2(P.pos.x - W.x, P.pos.z - W.z).length()])
+			_tick1(dt); i += 1
+			if i % 15 == 0: await get_tree().process_frame
+		delays.append(first)
+		print("killshare %s: %s done in %.0f s, kills player %d team %d other %d" % [map_sel, phase, G.t - t0, G.stats.get("kills_player", 0), G.stats.get("kills_team", 0), G.stats.get("kills_other", 0)])
+	P._lmb = false; P._rmb = false; P.held[KEY_W] = false
+	var kp: int = G.stats.get("kills_player", 0); var kt: int = G.stats.get("kills_team", 0)
+	var left := 0
+	for al in M.live_aliens(): if al.hostile: left += 1
+	print("KILLSHARE %s %s %s seed %d: player %d team %d other %d left %d share %.0f%% team rounds %d player rounds %d hits %d first team shot after %s s" % [map_sel, sp_sel, mode, sd, kp, kt, G.stats.get("kills_other", 0), left, 100.0 * kp / maxf(1, kp + kt), G.stats.get("team_shots", 0), G.stats.get("shots", 0), G.stats.get("hits", 0), delays.map(func(x): return "%.1f" % x)])
+	get_tree().quit()

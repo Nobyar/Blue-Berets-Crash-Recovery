@@ -8,7 +8,9 @@ static var _meta := {}
 static var _merged := {}
 
 static func meta() -> Dictionary:
-	if _meta.is_empty(): _meta = Core.read_json("res://models/alien.json")
+	if _meta.is_empty():
+		_meta = Core.read_json("res://models/alien.json")
+		if _meta.has("reptilian"): ReptBody.tune(_meta.reptilian)   # the rebuilt reptilian's leaner frame
 	return _meta
 
 static func has(kind: String) -> bool:
@@ -78,6 +80,7 @@ static func _template(k: String) -> Dictionary:
 				x.transform = xf
 				for sub in x.find_children("*", "MeshInstance3D", true, false) + ([x] if x is MeshInstance3D else []):
 					(sub as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+					if k == "reptilian": (sub as MeshInstance3D).mesh = ReptBody.reskin((sub as MeshInstance3D).mesh, float(Mk_.head))
 				for sub in x.find_children("*", "", true, false): sub.owner = x
 				var ps := PackedScene.new()
 				ps.pack(x)
@@ -85,6 +88,7 @@ static func _template(k: String) -> Dictionary:
 				keep.append(ps)
 		out[nm] = {"mesh": OpRig._merge(n), "keep": keep}
 	scn.free()
+	if k == "reptilian": ReptBody.rebuild(out, Mk_)
 	return out
 
 ## Build every species' parts ahead (during loading), so no alien is the first of its kind mid-mission.
@@ -263,6 +267,6 @@ func draw(c: Char, dt: float) -> void:
 			var aq := ap + (fw * -cos(pitch) + Vector3.UP * sin(pitch) + lf * sw).normalized() * 0.1 * h * (1 - t * 0.2)
 			var y3 := aq - ap
 			var ln3 := maxf(y3.length(), 1e-4)
-			var rad := h * lerpf(0.064, 0.011, pow(t, 0.8))
+			var rad := h * lerpf(0.048 if kind == "reptilian" else 0.064, 0.011, pow(t, 0.8))
 			_place("tail%d" % i, ap + y3 * 0.5, OpRig.basis_y(y3 / ln3, Vector3.UP), Vector3(rad, ln3, rad))
 			ap = aq
