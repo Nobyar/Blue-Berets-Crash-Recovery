@@ -277,6 +277,12 @@ func _animate_joints(dt: float) -> void:
 ## Fall over: the body tips to the ground and stays there.
 func fall_over(dir: Vector3) -> void:
 	dead = true
+	if rig is AlienRig:
+		# aliens go down as a ragdoll (AlienRig.ragdoll), stepped here every frame until the body lies still
+		speed_now = 0.0; vel = Vector3.ZERO
+		rig.ragdoll(self, dir)
+		set_process(true)
+		return
 	var tw := create_tween()
 	# fall along the flat part of the push; a straight-up one (a swarm drone burning out) falls backwards
 	var h := Vector3(dir.x, 0, dir.z)
@@ -364,4 +370,12 @@ func ray_hit(from: Vector3, dir: Vector3, max_d: float) -> Array:
 	return best
 
 func center() -> Vector3:
+	if dead and rig is AlienRig and not rig.rag.is_empty(): return to_global(rig.pts[1])   # the chest, wherever it fell
 	return pos + Vector3(0, height * 0.6, 0)
+
+## Only a falling alien (see fall_over) uses this; everyone else is animated by the game loop.
+func _process(dt: float) -> void:
+	if dead and rig is AlienRig and rig.rag_on():
+		rig.draw(self, dt)
+	else:
+		set_process(false)

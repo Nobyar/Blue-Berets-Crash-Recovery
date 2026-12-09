@@ -220,8 +220,12 @@ func _arms(c: Char, hy: bool, sx: float, mv: float) -> void:
 
 # ---------------------------------------------------------------- draw
 func draw(c: Char, dt: float) -> void:
-	if c.dead: return
-	pose(c)
+	if c.dead:
+		if rag.is_empty() or rag.done: return   # gone, or already lying still
+		_rag_tick(c, dt)
+	else:
+		if not rag.is_empty(): rag = {}   # back on its feet (a reptilian that was playing dead)
+		pose(c)
 	var p := pts
 	var h: float = M.h
 	var alive := not c.dead
@@ -252,6 +256,7 @@ func draw(c: Char, dt: float) -> void:
 		var y2: Vector3 = (p[e[1]] - p[e[0]]).normalized()
 		var b: Basis
 		if not e[3]: b = OpRig.basis_y(y2, ref)
+		elif not alive: b = OpRig.basis_y(-y2, fw)   # lying: the sole stays square to the shin, as when standing
 		else: b = OpRig.basis_y(Vector3.UP, Vector3(fw.x, 0, fw.z).normalized())
 		_place(e[2], p[e[1]], b, _sc(e[2]))
 	if jaw:
@@ -261,7 +266,7 @@ func draw(c: Char, dt: float) -> void:
 		var o := 0.2 + 0.3 * absf(sin(G.t * 7 + c.seed)) if alive else 0.5
 		mand[0].rotation.z = o; mand[1].rotation.z = -o
 	if wings.size() == 2:
-		var lift := clampf((c.speed_now - 4.5) / 3, 0, 1) * 0.6
+		var lift := clampf((c.speed_now - 4.5) / 3, 0, 1) * 0.6 if alive else 0.0
 		var vib := sin(G.t * 95 + c.seed) * 0.12 if lift > 0.05 else 0.0
 		wings[0].rotation = Vector3(0.04 + lift * 0.6 + vib, -(0.05 + lift * 0.55), 0)
 		wings[1].rotation = Vector3(0.04 + lift * 0.6 - vib, 0.05 + lift * 0.55, 0)
@@ -271,6 +276,9 @@ func draw(c: Char, dt: float) -> void:
 	var nt := int(M.ntail)
 	if nt > 0:
 		var ap: Vector3 = p[2] - fw * 0.05 * h - up * 0.03 * h
+		if not alive:
+			_dead_tail(c, ap, fw, up, lf, nt)
+			return
 		for i in nt:
 			var t := float(i) / (nt - 1)
 			var pitch := lerpf(ReptBody.TAIL.pitch0, ReptBody.TAIL.pitch1, t) if kind == "reptilian" else -0.62 + 0.95 * t
@@ -281,3 +289,140 @@ func draw(c: Char, dt: float) -> void:
 			var rad := h * (lerpf(ReptBody.TAIL.r0, ReptBody.TAIL.r1, pow(t, ReptBody.TAIL.curve)) if kind == "reptilian" else lerpf(0.064, 0.011, pow(t, 0.8)))
 			_place("tail%d" % i, ap + y3 * 0.5, OpRig.basis_y(y3 / ln3, Vector3.UP), Vector3(rad, ln3, rad))
 			ap = aq
+
+# ---------------------------------------------------------------- death
+## Killed: the 15 joint points become a ragdoll (Verlet points held at their bone lengths, braced torso, gravity, the
+## ground under each point). The shot pushes the upper body, the knees give, and the body folds and drops; it slides
+## to a stop with friction and is then left lying exactly as it landed.
+const RAG := {
+	"push": 1.9,      # m/s given to the head by the shot (less lower down: the hips barely move)
+	"buckle": 1.3,    # m/s the knees are thrown the way they bend, so the legs fold under it
+	"g": 9.8,
+	"damp": 0.992,    # air drag per step
+	"fric": 0.6,      # share of a grounded point's sideways motion lost per step
+	"iters": 8,       # constraint passes per step
+	"step": 1.0 / 60.0,
+	"rest": 0.04,     # m/s: under this everywhere (after 1 s) it is lying still
+	"max_t": 4.0,     # stop simulating by then whatever happens
+}
+## Bones held at their length: limbs, then the torso box (shoulders, hips, chest, pelvis and its diagonals).
+const RAG_BONES := [[3, 5], [5, 7], [4, 6], [6, 8], [9, 11], [11, 13], [10, 12], [12, 14],
+	[0, 1], [1, 2], [1, 3], [1, 4], [3, 4], [2, 9], [2, 10], [9, 10],
+	[3, 9], [4, 10], [3, 10], [4, 9], [1, 9], [1, 10], [2, 3], [2, 4]]
+## Points kept at least this share of their standing distance apart: legs and arms can fold but not through themselves,
+## the two legs and the two feet do not cross into one.
+const RAG_MIN := [[9, 13, 0.45], [10, 14, 0.45], [3, 7, 0.35], [4, 8, 0.35], [11, 12, 0.6], [13, 14, 0.5], [7, 8, 0.3]]
+var rag := {}
+
+func ragdoll(c: Char, dir: Vector3) -> void:
+	if (pts[1] as Vector3).is_equal_approx(pts[2]): pose(c)   # never drawn yet (a body put down as it is placed)
+	var h: float = M.h
+	var dl := c.basis.inverse() * Vector3(dir.x, 0, dir.z)
+	if dl.length() < 0.01: dl = Vector3(0, 0, 1)   # straight up (a drone burning out): it goes over backwards
+	dl = dl.normalized()
+	var cur: Array = pts.duplicate()
+	var prev: Array = []
+	var st: float = RAG.step
+	var side := Vector3(-dl.z, 0, dl.x) * randf_range(-0.25, 0.25)   # never quite straight over
+	for i in 15:
+		var q: Vector3 = cur[i]
+		var k := clampf(q.y / h, 0.0, 1.0)
+		var v := (dl + side) * float(RAG.push) * k * k
+		if i == 11 or i == 12:
+			var hip: Vector3 = cur[i - 2]; var ft: Vector3 = cur[i + 2]
+			var bend: Vector3 = q - (hip + ft) * 0.5
+			bend.y = 0
+			if bend.length() < 1e-3: bend = Vector3(0, 0, -1)
+			v += bend.normalized() * float(RAG.buckle) * randf_range(0.8, 1.2)
+		prev.append(q - v * st)
+	var links: Array = []
+	for b in RAG_BONES: links.append([b[0], b[1], (cur[b[0]] as Vector3).distance_to(cur[b[1]])])
+	var mins: Array = []
+	for m in RAG_MIN: mins.append([m[0], m[1], (cur[m[0]] as Vector3).distance_to(cur[m[1]]) * float(m[2])])
+	var w: float = M.w
+	var rad: Array = []
+	for i in 15:
+		# how far each point sits off the ground when the body lies on it (part thickness)
+		rad.append(h * (0.07 if i == 0 else (0.075 * w if i == 1 or i == 2 else (0.05 if i in [3, 4, 9, 10] else 0.028))))
+	rag = {"cur": cur, "prev": prev, "links": links, "mins": mins, "rad": rad, "t": 0.0, "acc": 0.0, "done": false,
+		"curl": randf_range(-0.6, 0.6)}
+
+func rag_on() -> bool:
+	return not rag.is_empty() and not rag.done
+
+## Ground under a point of the body (Char frame) in that frame: the chamber floor where there is one, else the terrain.
+func _rag_ground(c: Char, q: Vector3) -> float:
+	var wp: Vector3 = c.transform * q
+	var g := NAN
+	if G.mission and "chamber" in G.mission and G.mission.chamber: g = G.mission.chamber.ground(wp.x, wp.z)
+	if is_nan(g): g = Core.height_at(wp.x, wp.z)
+	return g - c.position.y
+
+func _rag_tick(c: Char, dt: float) -> void:
+	var st: float = RAG.step
+	rag.acc = minf(float(rag.acc) + dt, st * 8)
+	var cur: Array = rag.cur
+	var prev: Array = rag.prev
+	var rad: Array = rag.rad
+	var moved := 0.0
+	while rag.acc >= st:
+		rag.acc -= st
+		rag.t += st
+		moved = 0.0
+		var gy: Array = []
+		for i in 15:
+			var q: Vector3 = cur[i]
+			var v: Vector3 = (q - prev[i]) * float(RAG.damp)
+			prev[i] = q
+			cur[i] = q + v + Vector3(0, -float(RAG.g) * st * st, 0)
+			gy.append(_rag_ground(c, cur[i]) + float(rad[i]))
+		for it in int(RAG.iters):
+			for l in rag.links:
+				var a: Vector3 = cur[l[0]]; var b: Vector3 = cur[l[1]]
+				var d := b - a
+				var L := d.length()
+				if L < 1e-6: continue
+				var corr := d * ((L - float(l[2])) / L * 0.5)
+				cur[l[0]] = a + corr; cur[l[1]] = b - corr
+			for l in rag.mins:
+				var a: Vector3 = cur[l[0]]; var b: Vector3 = cur[l[1]]
+				var d := b - a
+				var L := d.length()
+				if L >= float(l[2]) or L < 1e-6: continue
+				var corr := d * ((L - float(l[2])) / L * 0.5)
+				cur[l[0]] = a + corr; cur[l[1]] = b - corr
+			for i in 15:
+				var q: Vector3 = cur[i]
+				if q.y < gy[i]: cur[i] = Vector3(q.x, gy[i], q.z)
+		for i in 15:
+			var q: Vector3 = cur[i]
+			if q.y <= float(gy[i]) + 0.005:
+				# on the ground: it scrapes to a stop instead of sliding on
+				var pv: Vector3 = prev[i]
+				pv.x = lerpf(pv.x, q.x, float(RAG.fric)); pv.z = lerpf(pv.z, q.z, float(RAG.fric))
+				prev[i] = pv
+			moved = maxf(moved, (q - prev[i]).length() / st)
+		if rag.t > 1.0 and moved < float(RAG.rest) or rag.t > float(RAG.max_t):
+			rag.done = true
+			break
+	for i in 15: pts[i] = cur[i]
+
+## A dead reptilian's tail: laid out on the ground behind the hips, carrying on from the spine, with a slight curl.
+func _dead_tail(c: Char, ap: Vector3, fw: Vector3, up: Vector3, lf: Vector3, nt: int) -> void:
+	var h: float = M.h
+	var back: Vector3 = pts[2] - pts[1]
+	back.y = 0
+	if back.length() < 0.05 * h: back = -fw; back.y = 0
+	back = back.normalized()
+	var curl: float = rag.get("curl", 0.0)
+	var side := Vector3(-back.z, 0, back.x)
+	for i in nt:
+		var t := float(i) / (nt - 1)
+		var rad := h * (lerpf(ReptBody.TAIL.r0, ReptBody.TAIL.r1, pow(t, ReptBody.TAIL.curve)) if kind == "reptilian" else lerpf(0.064, 0.011, pow(t, 0.8)))
+		var dir := (back + side * curl * t).normalized()
+		var aq := ap + dir * 0.1 * h * (1 - t * 0.2)
+		aq.y = maxf(_rag_ground(c, aq) + rad, aq.y - 0.1 * h)   # droops to the ground and rests on it
+		var y3 := aq - ap
+		var ln3 := maxf(y3.length(), 1e-4)
+		_place("tail%d" % i, ap + y3 * 0.5, OpRig.basis_y(y3 / ln3, Vector3.UP), Vector3(rad, ln3, rad))
+		ap = aq
