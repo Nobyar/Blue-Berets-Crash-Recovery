@@ -74,6 +74,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
+	if args.size() > 0 and args[0] == "--exit": await _exit_test(args); return
 	if args.size() > 0 and args[0] == "--landing": await _landing_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
@@ -3080,4 +3081,80 @@ func _gunextract_test(a: Array) -> void:
 	print("gunextract: extract run started %s; after %.1f s: %.1f m from the LZ, sortie %s; top %.1f m/s, mean %.1f m/s, hardest speed change %.1f m/s2" % ["at %.1f s" % t_go if t_go >= 0 else "never", G.t - t0, d, "ended (debrief)" if G.phase == "done" else "still on", vmax, vsum / maxf(1, n), jerk])
 	var ok: bool = G.phase == "done" and t_go >= 0
 	print("GUNEXTRACT %s" % ["PASS" if ok else "FAIL"])
+	get_tree().quit()
+
+## Occupants leaving the blown hatch: brings the craft down at the crash site, blows the hatch and follows each
+## occupant that comes out for 8 s. Reports where it first appears (metres from the hatch), how far its feet ever sit
+## below or above the ground it stands on (terrain and crash-scar furrow), and whether it ever ends up inside the hull.
+## Run: ./run.sh -- --exit <map> <species> <outdir>
+func _exit_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var out: String = a[3]
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 14.0; world.update_time(0.0)
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(30)
+	c.disable()
+	var k := 0
+	while c.state != "wrecked" and k < 4000:
+		await _step(1); k += 1
+	await _step(30)
+	var hp: Vector3 = c.hatch_p
+	var hs: Vector3 = c.hatch_stand_p if c.hatch_stand_p != Vector3.ZERO else hp + c.hatch_n * 3.0
+	P.spawn_at(hs, Core.yaw_to(hp.x - hs.x, hp.z - hs.z))
+	M.interact()
+	var side := Vector3.UP.cross(c.hatch_n).normalized()
+	var back: Vector3 = hp + c.hatch_n * 16.0 + side * 7.0
+	P.spawn_at(back, Core.yaw_to(hp.x - back.x, hp.z - back.z))
+	P.pitch = -0.12
+	k = 0
+	while not M.hatch_open and k < 600:
+		await _step(1); k += 1
+	var t0: float = G.t
+	var seen := {}
+	var worst_sink := 0.0; var worst_float := 0.0; var inside := 0; var samples := 0
+	var shots := {6: "1_blown", 45: "2_early", 105: "3_mid", 180: "4_out", 239: "5_end"}
+	for f in 240:
+		await _step(1)
+		for al: Char in G.aliens:
+			if al.dead or al.hidden or not al.visible: continue
+			if not seen.has(al):
+				seen[al] = true
+				print("exit: %s visible at t+%.2f s, %.1f m from the hatch, pose %s" % [al.kind, G.t - t0, Vector2(al.pos.x - hp.x, al.pos.z - hp.z).length(), al.pose])
+			var g := Core.height_at(al.position.x, al.position.z)
+			var dy: float = al.position.y - g
+			worst_sink = minf(worst_sink, dy); worst_float = maxf(worst_float, dy)
+			if G.has_method("wreck_push"):
+				var q: Vector3 = G.wreck_push(al.pos, 0.0)
+				if Vector2(q.x - al.pos.x, q.z - al.pos.z).length() > 0.05: inside += 1
+			samples += 1
+		if shots.has(f):
+			await _save(out + "/exit_" + shots[f] + ".png")
+			# close, low look at the doorway: feet against the ground
+			var cc := Camera3D.new(); cc.fov = 50; cc.near = 0.05; add_child(cc)
+			var foot: Vector3 = hp + c.hatch_n * 2.0
+			foot.y = Core.height_at(foot.x, foot.z)
+			cc.position = foot + c.hatch_n * 6.0 + side * 2.5
+			cc.position.y = Core.height_at(cc.position.x, cc.position.z) + 1.2
+			cc.look_at(foot + Vector3(0, 0.8, 0), Vector3.UP)
+			cc.current = true
+			await _save(out + "/exit_" + shots[f] + "_close.png")
+			cc.queue_free(); P.cam.current = true
+	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
+	# a frag crater on the furrow next to the hatch: the strip has to follow the ground down
+	var fp: Vector3 = c.scar_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0] if c.get("scar_mesh") else hp
+	var best := INF
+	if c.get("scar_mesh"):
+		for v: Vector3 in c.scar_arr[Mesh.ARRAY_VERTEX]:
+			var dd := Vector2(v.x - hp.x, v.z - hp.z).length()
+			if dd < best: best = dd; fp = v
+	world.refresh_rect(Core.deform(fp.x, fp.z, 9.0, 0.5, 0.5), fp, 4.0)
+	var gap1: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
+	print("EXIT %s %s: %d out, feet vs ground %.2f .. %.2f m, %d/%d samples inside the hull footprint; drawn furrow off the ground by %.2f m, %.2f m after a frag crater on it" % [map_sel, sp_sel, seen.size(), worst_sink, worst_float, inside, samples, gap0, gap1])
 	get_tree().quit()
