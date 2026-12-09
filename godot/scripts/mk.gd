@@ -191,3 +191,67 @@ static func _collect(n: Node, xf: Transform3D, by_mat: Dictionary, is_root: bool
 			(by_mat[m] as SurfaceTool).append_from(mi.mesh, s, t)
 	for c in n.get_children():
 		if c is Node3D: _collect(c, t, by_mat, false)
+
+## Draw-call merge for a built model that does not move in parts: every visible MeshInstance3D under root (except under
+## the nodes in skip) is baked into one mesh per material (and shadow setting, and CELL-metre block, so a model spread
+## over the map still culls by area), and the separate parts are freed. Each part was one draw call per surface per
+## pass (plus one per shadow split); a 4x4 was 100+ of them. classify(part, transform in root) can name a group a part
+## belongs to (kept apart, set as the merged node's "tag" meta). Returns [parts before, merged surfaces after].
+const MERGE_CELL := 48.0
+static func merge_static(root: Node3D, skip: Array = [], classify: Callable = Callable()) -> Array:
+	var skip_set := {}
+	for n in skip: if n: skip_set[n] = true
+	var groups := {}   # key -> [SurfaceTool, material, cast_shadow, cell]
+	var done: Array = []
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var it: Array = stack.pop_back()
+		var n: Node = it[0]
+		var xf: Transform3D = it[1]
+		if skip_set.has(n): continue
+		if n is Node3D and n != root and not (n as Node3D).visible: continue
+		for ch in n.get_children():
+			if ch is Node3D: stack.append([ch, xf * (ch as Node3D).transform])
+		if not (n is MeshInstance3D): continue
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or mi.skin != null: continue
+		var ok := true
+		for si in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES: ok = false
+		if not ok: continue
+		var c := xf.origin
+		var cell := Vector2i(floori(c.x / MERGE_CELL), floori(c.z / MERGE_CELL))
+		var tag: String = classify.call(mi, xf) if classify.is_valid() else ""
+		for si in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(si)
+			var fmt: int = (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0
+			fmt &= (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
+			var key := "%d|%d|%d|%s|%s" % [m.get_instance_id() if m else 0, fmt, mi.cast_shadow, cell, tag]
+			if not groups.has(key):
+				var st := SurfaceTool.new()
+				groups[key] = [st, m, mi.cast_shadow, cell, 0, tag]
+			var g: Array = groups[key]
+			(g[0] as SurfaceTool).append_from(mi.mesh, si, xf)
+			g[4] += 1
+		done.append(mi)
+	var by_mi := {}   # one MeshInstance3D per (shadow setting, cell)
+	var after := 0
+	for k in groups:
+		var g: Array = groups[k]
+		var mk := "%d|%s|%s" % [g[2], g[3], g[5]]
+		if not by_mi.has(mk):
+			var nm := MeshInstance3D.new(); nm.mesh = ArrayMesh.new(); nm.cast_shadow = g[2]; nm.name = "merged"
+			nm.set_meta("tag", g[5])
+			root.add_child(nm)
+			by_mi[mk] = nm
+		var mi2: MeshInstance3D = by_mi[mk]
+		var am: ArrayMesh = mi2.mesh
+		(g[0] as SurfaceTool).commit(am)
+		am.surface_set_material(am.get_surface_count() - 1, g[1])
+		after += 1
+	for mi in done:
+		if mi.get_child_count() > 0: (mi as MeshInstance3D).mesh = null   # other parts hang off it: keep it as their pivot
+		else:
+			mi.get_parent().remove_child(mi)
+			mi.queue_free()
+	return [done.size(), after]
