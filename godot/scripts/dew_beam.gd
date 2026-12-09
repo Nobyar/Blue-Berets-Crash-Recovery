@@ -17,8 +17,15 @@ const ARCS := 2             # filaments of current along the beam
 const ARC_SEG := 22
 const ARC_DT := 0.06
 const ARC_AMP := 0.05       # metres they stray from the beam (was 0.25, a tangle round the gun)
-const MUZZLE_R := 0.13      # muzzle glow radius, metres: wider than the dish, so it rims the barrel end
-const TIP_LIGHT := 2.2      # energy of the light at the barrel tip
+const MUZZLE_R := 0.24      # muzzle blast radius, metres (was 0.13): a flare that swallows the barrel end
+const TIP_LIGHT := 4.5      # energy of the light at the barrel tip (was 2.2)
+const TIP_RANGE := 4.5      # its reach, metres (was 2.6): the blast lights the ground round the player
+## Beam size (Raybon, Dec 9: "increase the size... a more powerful blast out of the weapon"): radii in metres near the
+## gun, growing with range so it still reads as a heavy beam far off. Was core 0.04 / glow 0.12, no sheath.
+const CORE_R := 0.10
+const GLOW_R := 0.32
+const SHEATH_R := 0.75      # a faint wide haze round the glow, so the beam has body
+const SURGE := 0.35         # how strongly the surges of power racing down the beam brighten it
 
 const BEAM_SH := """shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
@@ -27,14 +34,23 @@ uniform float t = 0.0;
 uniform float len = 100.0;
 uniform float k = 1.0;
 uniform float core = 1.0;
+uniform float surge = 0.35;
+uniform float fade_in = 0.0;
+varying float along;
+void vertex() { along = VERTEX.y + 0.5; }   // 0 at the emitter, 1 at the target
 void fragment() {
 	float f = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
 	float y = UV.y * len;
 	// a faint shimmer running toward the target; the beam itself holds steady
 	float shim = 0.93 + 0.07 * sin(y * 0.12 - t * 38.0);
-	float prof = core > 0.5 ? pow(f, 2.0) : pow(f, 1.8) * 0.55;
-	vec3 c = mix(col, vec3(1.0), core * pow(f, 3.0));
-	ALBEDO = c * prof * shim * k * (core > 0.5 ? 3.0 : 1.0);
+	// surges of power racing out of the gun toward the target: soft bands of extra brightness, the beam stays straight
+	float sg = 1.0 + surge * pow(0.5 + 0.5 * sin(y * 0.05 - t * 22.0), 6.0);
+	// core: white-hot; glow (core 0): cyan; sheath (core < 0): a faint wide haze
+	float prof = core > 0.5 ? pow(f, 2.0) : (core < -0.5 ? pow(f, 2.5) * 0.16 : pow(f, 1.6) * 0.7);
+	vec3 c = mix(col, vec3(1.0), max(core, 0.0) * pow(f, 3.0));
+	// the wide layers fade in over their first metres: seen from behind the gun, their open end drew a hard polygon
+	float fin = fade_in > 0.0 ? smoothstep(0.0, fade_in, along * len) : 1.0;
+	ALBEDO = c * prof * shim * sg * k * fin * (core > 0.5 ? 3.2 : 1.0);
 }
 """
 
@@ -77,6 +93,8 @@ var core: MeshInstance3D
 var glow: MeshInstance3D
 var core_m: ShaderMaterial
 var glow_m: ShaderMaterial
+var sheath: MeshInstance3D
+var sheath_m: ShaderMaterial
 var arcs: MeshInstance3D
 var arc_mesh: ImmediateMesh
 var muzzle: MeshInstance3D
@@ -103,7 +121,10 @@ func _ready() -> void:
 	# out of the barrel); the glow starts narrow, or seen from behind the gun its open end filled the view.
 	core_m = ShaderMaterial.new(); core_m.shader = _shader(BEAM_SH); core_m.set_shader_parameter("core", 1.0)
 	glow_m = ShaderMaterial.new(); glow_m.shader = _shader(BEAM_SH); glow_m.set_shader_parameter("core", 0.0)
-	core = _mi(_cone(0.35), core_m); glow = _mi(_cone(0.08), glow_m)
+	sheath_m = ShaderMaterial.new(); sheath_m.shader = _shader(BEAM_SH); sheath_m.set_shader_parameter("core", -1.0)
+	core = _mi(_cone(0.35), core_m); glow = _mi(_cone(0.12), glow_m); sheath = _mi(_cone(0.05), sheath_m)
+	for m in [core_m, glow_m, sheath_m]: m.set_shader_parameter("surge", SURGE)
+	glow_m.set_shader_parameter("fade_in", 2.5); sheath_m.set_shader_parameter("fade_in", 8.0)
 	arc_mesh = ImmediateMesh.new()
 	var am := ShaderMaterial.new(); am.shader = _shader(ARC_SH)
 	arcs = _mi(arc_mesh, am)
@@ -111,7 +132,7 @@ func _ready() -> void:
 	var q := QuadMesh.new(); q.size = Vector2(2, 2)
 	muzzle_m = ShaderMaterial.new(); muzzle_m.shader = _shader(MUZZLE_SH)
 	muzzle = _mi(q, muzzle_m); muzzle.extra_cull_margin = 4.0
-	tip_light = OmniLight3D.new(); tip_light.light_color = COL; tip_light.omni_range = 2.6; tip_light.omni_attenuation = 1.6
+	tip_light = OmniLight3D.new(); tip_light.light_color = COL; tip_light.omni_range = TIP_RANGE; tip_light.omni_attenuation = 1.6
 	tip_light.shadow_enabled = false; tip_light.light_cull_mask = 1 | 2   # the world and the gun itself
 	add_child(tip_light)
 	hit_fx = DewHit.new()
@@ -120,7 +141,7 @@ func _ready() -> void:
 
 func _cone(start: float) -> CylinderMesh:
 	var cyl := CylinderMesh.new(); cyl.top_radius = 1.0; cyl.bottom_radius = start; cyl.height = 1.0
-	cyl.radial_segments = 12; cyl.rings = 1; cyl.cap_top = false; cyl.cap_bottom = false
+	cyl.radial_segments = 20; cyl.rings = 1; cyl.cap_top = false; cyl.cap_bottom = false
 	return cyl
 
 func _mi(m: Mesh, mat: Material) -> MeshInstance3D:
@@ -146,7 +167,7 @@ func set_gun(g: Node3D) -> void:
 
 func hide_beam() -> void:
 	on_k = 0.0
-	for n in [core, glow, arcs, muzzle]: n.visible = false
+	for n in [core, glow, sheath, arcs, muzzle]: n.visible = false
 	tip_light.visible = false
 	if hit_fx: hit_fx.stop()
 
@@ -169,7 +190,7 @@ func tick_gun(dt: float, firing: bool) -> void:
 func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3, n := Vector3.ZERO, R := 20.0) -> void:
 	t += dt
 	on_k = minf(1.0, on_k + dt * 6.0)
-	var flash := 1.0 + (1.0 - on_k) * 1.5   # the first instant is brightest
+	var flash := 1.0 + (1.0 - on_k) * 2.5   # the first instant is a blast, brightest and widest
 	var L := o.distance_to(e)
 	if L < 0.1: return
 	var dir := (e - o) / L
@@ -177,18 +198,21 @@ func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3, n := 
 	var basis := Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, -PI / 2)   # the cylinder's +Y along the beam
 	var mid := (o + e) * 0.5
 	var hum := 1.0 + 0.03 * sin(t * 90.0)   # steady: a faint hum, not a random wobble
-	var rc := 0.04 * (1.0 + L / 200.0)
-	var rg := 0.12 * (1.0 + L / 110.0)
+	var burst := 1.0 + (1.0 - on_k) * 0.6   # and the beam punches out fat, then settles
+	var rc := CORE_R * (1.0 + L / 200.0) * burst
+	var rg := GLOW_R * (1.0 + L / 110.0) * burst
+	var rs := SHEATH_R * (1.0 + L / 120.0) * burst
 	core.global_transform = Transform3D(basis.scaled_local(Vector3(rc, L, rc)), mid)
 	glow.global_transform = Transform3D(basis.scaled_local(Vector3(rg, L, rg)), mid)
-	for m in [core_m, glow_m]:
+	sheath.global_transform = Transform3D(basis.scaled_local(Vector3(rs, L, rs)), mid)
+	for m in [core_m, glow_m, sheath_m]:
 		m.set_shader_parameter("t", t); m.set_shader_parameter("len", L); m.set_shader_parameter("k", flash * hum)
-	core.visible = true; glow.visible = true
+	core.visible = true; glow.visible = true; sheath.visible = true
 	# the muzzle: a glow just in front of the emitter dish (o is its core, set back inside the dish), seen from behind
 	# as a bright rim round the barrel end, and a light that plays over the metal
 	muzzle.global_position = o + dir * 0.05
 	muzzle.scale = Vector3.ONE * MUZZLE_R * (0.9 + 0.25 * flash) * hum
-	muzzle_m.set_shader_parameter("t", t); muzzle_m.set_shader_parameter("k", 1.1 * hum)
+	muzzle_m.set_shader_parameter("t", t); muzzle_m.set_shader_parameter("k", 1.3 * hum)
 	muzzle.visible = true
 	tip_light.global_position = o + dir * 0.06
 	tip_light.light_energy = TIP_LIGHT * flash * hum
