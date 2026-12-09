@@ -424,6 +424,11 @@ func _flares() -> void:
 			fx.append({"kind": "flare", "light": fl, "t": 0.0}))
 
 # ---------------------------------------------------------------- occupants
+## Occupants per craft (Raybon, Dec 9): greys 4, insectoids 7, reptilians 5, Nordics 3. INSIDE of them stay in the
+## hull and come out after the breach; the rest are already out round the wreck when the team arrives.
+const OCCUPANTS := {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}
+const INSIDE := {"grey": 1, "insectoid": 3, "reptilian": 2, "nordic": 1}
+
 func _spawn_occupants(c: Node3D) -> void:
 	var sp: String = c.species
 	var wp: Vector3 = c.pos
@@ -450,19 +455,24 @@ func _spawn_occupants(c: Node3D) -> void:
 		a.yaw = Core.yaw_to(player.pos.x - a.pos.x, player.pos.z - a.pos.z)
 		a.visible = true
 		return a
+	# OCCUPANTS aboard in all; INSIDE of them stay in the hull until the breach, the rest are out round the wreck
+	var n_out: int = OCCUPANTS[sp] - INSIDE[sp]
 	match sp:
 		"grey":
-			out.call("stare", {"hostile": true}); mk.call("stare", {"hostile": true, "delay": 1.5}); mk.call("flee", {})
+			# two starers and one playing dead outside; the runner bolts from the hatch
+			for i in n_out - 1: out.call("stare", {"hostile": true})
+			mk.call("flee", {})
 			var d: Char = out.call("playdead", {}); d.pose = "down"; d.fall_over(Vector3.RIGHT)
 		"insectoid":
-			for i in 2: out.call("swarm", {"hostile": true, "life": randf_range(20, 34)})
-			for i in 4: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
+			for i in n_out: out.call("swarm", {"hostile": true, "life": randf_range(20, 34)})
+			for i in INSIDE[sp]: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
 		"reptilian":
-			out.call("stalk", {"hostile": true}); mk.call("stalk", {"hostile": true, "delay": 1.0})
+			for i in n_out - 1: out.call("stalk", {"hostile": true})
+			for i in INSIDE[sp]: mk.call("stalk", {"hostile": true, "delay": 1.0 + i * randf_range(1.6, 2.6)})
 			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
 		"nordic":
-			out.call("plead", {})
-			for i in 2: mk.call("plead", {"delay": i * 1.5})
+			for i in n_out: out.call("plead", {})
+			for i in INSIDE[sp]: mk.call("plead", {"delay": i * 1.5})
 
 func _release_occupants() -> void:
 	for a in G.aliens:
