@@ -52,6 +52,9 @@ var drones: Array = []
 var hatch_p := Vector3.ZERO
 var hatch_stand_p := Vector3.ZERO   # where the player stands to work the hatch (hatch_stand)
 var hatch_n := Vector3.ZERO
+var hatch_sn := Vector3.ZERO   # the skin's own normal at the hatch (hatch_n is its level part): the hatch model sits on it
+var hatch_how := ""   # how the hatch spot was found: fit (whole door on skin), loose (skin at its centre), edge (fallback)
+var wreck_tm: TriangleMesh     # the wreck's skin as found by the hatch search, for bending the hatch model onto it
 var smoke: CPUParticles3D
 var fire: CPUParticles3D
 var trail: CPUParticles3D
@@ -651,12 +654,20 @@ func _hatch_on_skin(side: Vector3) -> void:
 	tm.create_from_faces(faces)
 	# first pass wants an upright patch of side; the second takes the curve of a belly too (a long hull lying on the
 	# ground shows mostly underside at standing height)
-	for flat in [0.75, 0.92]:
-		if _hatch_rays(side, tm, flat): return
-	print("hatch: no reachable skin on the FOB side, footprint edge fallback (", species, ")")
+	# and first of all a patch big enough for the species' hatch (CraftHatch.SIZE): no door on a thin rim or a corner
+	wreck_tm = tm
+	# tiers: 2 = whole door on skin and in the open, 1 = in the open, 0 = any reachable skin (the old rule)
+	for tier in [2, 1, 0]:
+		for flat in [0.75, 0.92]:
+			if _hatch_rays(side, tm, flat, tier):
+				hatch_how = ["loose", "open", "fit"][tier]
+				return
+	print("hatch: no reachable skin, footprint edge fallback (", species, ")")
+	hatch_how = "edge"
 	var e := _foot_edge(side)
 	hatch_p = pos + side * maxf(1.0, e - 0.4)
-	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + 1.2
+	hatch_p.y = Core.height_at(hatch_p.x, hatch_p.z) + maxf(1.2, (CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) as Vector2).y + 0.1)
+	hatch_sn = side
 
 ## How far from the centre the wreck's footprint ends along horizontal unit dir (wreckEdge).
 func _foot_edge(dir: Vector3) -> float:
@@ -761,12 +772,36 @@ func _seg_hits_foot(a: Vector3, b: Vector3, foot: Array) -> bool:
 func near_hatch(p: Vector3) -> bool:
 	return p.distance_to(hatch_p) < 4.5 or Vector2(p.x - hatch_stand_p.x, p.z - hatch_stand_p.z).length() < 2.5
 
-func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float) -> bool:
+## Is there skin under the whole hatch fitting round hit (normal nrm)? Rays from just outside, parallel to nrm, at
+## the corners and edge middles of CraftHatch.SIZE must all meet skin within HATCH_FIT metres of the hatch plane.
+const HATCH_FIT := 0.6
+func _hatch_fits(tm: TriangleMesh, hit: Vector3, nrm: Vector3) -> bool:
+	var x := Vector3.UP.cross(nrm)
+	if x.length() < 0.1: return false
+	x = x.normalized()
+	var y := nrm.cross(x).normalized()
+	var sz: Vector2 = CraftHatch.SIZE.get(species, CraftHatch.SIZE.grey) * 0.9
+	for q in [Vector2(-1, -1), Vector2(0, -1), Vector2(1, -1), Vector2(-1, 0), Vector2(1, 0), Vector2(-1, 1), Vector2(0, 1), Vector2(1, 1)]:
+		var o: Vector3 = hit + x * q.x * sz.x + y * q.y * sz.y + nrm * 1.5
+		var r := tm.intersect_ray(o, -nrm)
+		if r.is_empty(): return false
+		if absf(1.5 - o.distance_to(r.position)) > HATCH_FIT: return false
+		if (r.position as Vector3).y < Core.height_at((r.position as Vector3).x, (r.position as Vector3).z) - 0.1: return false
+	return _hatch_open(tm, hit, nrm)
+
+## In the open: not tucked in under a saucer's rim, where it would sit in the dark out of sight.
+func _hatch_open(tm: TriangleMesh, hit: Vector3, nrm: Vector3) -> bool:
+	var hz := Vector3(nrm.x, 0, nrm.z).normalized()
+	var look := tm.intersect_ray(hit + nrm * 0.15, (hz * 0.6 + Vector3.UP).normalized())
+	return look.is_empty() or hit.distance_to(look.position) >= 3.0
+
+func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float, tier := 0) -> bool:
 	var foot := footprint()
-	for turn in [0.0, 0.35, -0.35, 0.7, -0.7]:
+	# the FOB side first; then anywhere round the hull (the compass leads the player round to it) before giving up
+	for turn in [0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.75, -1.75, 2.1, -2.1, 2.45, -2.45, 2.8, -2.8, PI]:
 		var dir := -side.rotated(Vector3.UP, turn)
 		var o := pos - dir * R * 2.5
-		for hh in [1.3, 1.7, 1.0, 2.2, 0.7]:
+		for hh in ([1.3, 1.7, 1.0, 2.2, 2.6, 3.0, 0.7] if tier > 0 else [1.3, 1.7, 1.0, 2.2, 0.7]):
 			var from := Vector3(o.x, Core.height_at(pos.x - dir.x * R, pos.z - dir.z * R) + hh, o.z)
 			var r := tm.intersect_ray(from, dir)
 			if not r.is_empty():
@@ -775,13 +810,19 @@ func _hatch_rays(side: Vector3, tm: TriangleMesh, flat: float) -> bool:
 				if nrm.dot(dir) > 0: nrm = -nrm
 				if absf(nrm.y) > flat: continue   # a near-flat patch of roof or belly: no door there
 				var ground := Core.height_at(hit.x, hit.z)
-				if hit.y - ground < 0.4 or hit.y - ground > 2.4: continue
+				if hit.y - ground < 0.4 or hit.y - ground > (2.8 if tier > 0 else 2.4): continue
 				# skin deep under a raised edge (a hull resting on a slope) can be out of the player's reach
 				var hn := Vector3(nrm.x, 0, nrm.z).normalized()
 				var st := _stand_for(hit, hn, foot)
 				if Vector2(st.x - hit.x, st.z - hit.z).length() > 3.0: continue
+				if tier == 2 and not _hatch_fits(tm, hit, nrm): continue
+				if tier == 1 and not _hatch_open(tm, hit, nrm): continue
+				# seen from where the player stands to work it (not on top of a rim, above eye level)
+				var eye := st + Vector3(0, 1.7, 0)
+				if tier > 0 and (nrm.dot((eye - hit).normalized()) < 0.3 or not tm.intersect_segment(eye, hit + nrm * 0.25).is_empty()): continue
 				hatch_p = hit
 				hatch_n = hn
+				hatch_sn = nrm
 				return true
 	return false
 
