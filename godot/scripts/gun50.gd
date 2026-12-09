@@ -178,11 +178,13 @@ func tick(dt: float) -> void:
 const AI_RANGE := 260.0
 const AI_SLEW := 1.3          # rad/s
 const AI_ON := 0.035          # rad: on target, fire
+const AI_HIT := 0.15          # share of bursts aimed on the target itself; the rest are near misses
 var ai_tgt: Char
 var burst := 0
 var burst_n := 8
 var pause := 0.0
 var think := 0.0
+var miss := Vector3.ZERO      # where this burst walks: a near miss beside, over or at the feet of the target (or on it)
 
 static func fair_game(a: Char) -> bool:
 	return a != null and is_instance_valid(a) and not a.dead and a.hostile and not a.hidden and not a.inside and not a.captured
@@ -197,10 +199,12 @@ func crew_tick(c: Char, dt: float) -> void:
 	think -= dt
 	if think <= 0.0:
 		think = 0.4
+		var was := ai_tgt
 		ai_tgt = _pick()
+		if ai_tgt != was: _new_miss()
 	if not (fair_game(ai_tgt) and ai_tgt.pos.distance_to(v.pos) < AI_RANGE): ai_tgt = null
 	var want: Vector3 = Core.fwd_of(v.yaw)
-	if ai_tgt: want = (ai_tgt.center() - tip.global_position).normalized()
+	if ai_tgt: want = (ai_tgt.center() + miss - tip.global_position).normalized()
 	aim_world(want, dt, AI_SLEW)
 	pause -= dt
 	if ai_tgt and G.hostile_enabled() and pause <= 0.0 and barrel_dir().angle_to(want) < AI_ON:
@@ -208,6 +212,16 @@ func crew_tick(c: Char, dt: float) -> void:
 			burst += 1
 			if burst >= burst_n:
 				burst = 0; burst_n = randi_range(6, 10); pause = randf_range(0.7, 1.4)
+				_new_miss()
+
+## Each burst from a teammate on the gun is mostly a near miss (the player is meant to land the kills; see
+## mission TEAM_*): a metre or two beside or over the target, or into the dirt at its feet. On an alien the team
+## may finish (mission.team_may_kill) every burst goes on it.
+func _new_miss() -> void:
+	if ai_tgt == null or randf() < (1.0 if G.mission and G.mission.team_may_kill(ai_tgt) else AI_HIT): miss = Vector3.ZERO; return
+	var d: Vector3 = (ai_tgt.center() - v.pos).normalized()
+	var side: Vector3 = d.cross(Vector3.UP).normalized()
+	miss = side * randf_range(1.2, 2.8) * (1.0 if randf() < 0.5 else -1.0) + Vector3(0, randf_range(-1.2, 1.4), 0)
 
 func _pick() -> Char:
 	if not G.hostile_enabled(): return null
@@ -338,6 +352,8 @@ func trigger(from: Vector3, dir: Vector3, by_player: bool, sights := 0.0) -> boo
 	_sound_on(by_player)
 	_eject()
 	if by_player and G.stats: G.stats.shots = G.stats.get("shots", 0) + 1
+	if by_player and G.player: G.player.last_shot = G.t
+	if not by_player and G.stats: G.stats.team_shots = G.stats.get("team_shots", 0) + 1
 	var res: Dictionary = G.player.shoot_ray(from, d, RANGE)
 	var M = G.mission
 	if M == null: return true
