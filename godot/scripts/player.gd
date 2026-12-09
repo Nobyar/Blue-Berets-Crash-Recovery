@@ -160,6 +160,7 @@ func select(i: int) -> void:
 	reload_t = 0.0
 	swing_t = -1.0
 	beam_on = false
+	cancel_aim()   # a new weapon comes up at the hip (toggle / touch AIM; a held button or trigger keeps aiming)
 
 # ---------------------------------------------------------------- input
 func _unhandled_input(e: InputEvent) -> void:
@@ -175,12 +176,28 @@ func _unhandled_input(e: InputEvent) -> void:
 			_lmb = e.pressed
 			if e.pressed: _lmb_pressed = true
 		elif e.button_index == MOUSE_BUTTON_RIGHT:
-			if G.settings.get("adsMode", "hold") == "toggle": _rmb = (not _rmb) if e.pressed else _rmb
+			if aim_toggle(): _rmb = (not _rmb) if e.pressed else _rmb
 			else: _rmb = e.pressed
 		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP: select((w + WEAPONS.size() - 1) % WEAPONS.size())
 		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_DOWN: select((w + 1) % WEAPONS.size())
 	elif e is InputEventKey and e.pressed and not e.echo:
 		_pressed[e.physical_keycode] = true
+
+## Aim mode (setting "adsMode", Settings.default_ads_mode): "hold" keeps the sights up while the right button is down,
+## "toggle" flips them with each right click so the left button fires while aimed. Mac trackpads right-click with a
+## two-finger click, which can't be held while clicking to fire, so Macs start on toggle.
+static func aim_toggle() -> bool:
+	return G.settings != null and G.settings.get("adsMode", "hold") == "toggle"
+
+## Drop the sights where the aim was latched: the right-button toggle and the touch AIM button (both toggles). A held
+## right button in hold mode and a held controller trigger stay with the player's hand. all = true also drops a held
+## right button (death, a vehicle, the .50 cal), so the sights come up only when pressed again.
+func cancel_aim(all := false) -> void:
+	if all or aim_toggle(): _rmb = false
+	var c = G.controls
+	if c != null and c.aim and not c._pad_aim: c.aim = false
+
+var _aim_ctx := []   # [vehicle, .50 cal, dead] last frame: a change drops the aim
 
 var held := {}   # keys held down by a test script
 ## Key k is the default key of an action (Controls.ACTIONS); the player's own binding, the controller and the touch
@@ -198,6 +215,10 @@ func hit(k: Key) -> bool:
 # ---------------------------------------------------------------- update
 func tick(dt: float) -> void:
 	_ears(dt)
+	var ctx := [veh, gun, dead]
+	if ctx != _aim_ctx:
+		if not _aim_ctx.is_empty(): cancel_aim(true)
+		_aim_ctx = ctx
 	var bf: float = G.settings.get("fov", BASE_FOV)
 	var afov: float = (bf / Gun50.ADS_ZOOM) if gun else wdef().ads_fov
 	var sens: float = 0.0022 * G.settings.sens * (lerpf(1.0, afov / bf * float(G.settings.get("adsSens", 1.0)), ads))
@@ -242,6 +263,7 @@ func tick(dt: float) -> void:
 		# the weapon stays on the camera, so in the chase view it filled the screen as a black shape: put it away
 		vm_root.visible = false
 		muzzle_flash.visible = false
+		ads = move_toward(ads, 0.0, dt * 6.0)   # no sights from the seat (look speed and field of view at the hip)
 		_beam_stop()
 		if hit(KEY_F): veh.exit_vehicle()
 		_pressed.clear()
@@ -317,6 +339,9 @@ func _move(dt: float) -> void:
 	var moving := absf(f) + absf(s) > 0.1
 	if stamina <= 2: winded = true
 	elif stamina > 22: winded = false
+	# a sprint started while aimed on a toggle (right click or touch AIM) lowers the sights and runs, as a held aim
+	# would be let go; in hold mode the held button still wins
+	if hit(KEY_SHIFT) and f > 0.5 and stance == 0 and not winded: cancel_aim()
 	sprinting = key(KEY_SHIFT) and f > 0.5 and stance == 0 and not winded and ads < 0.5
 	var mx: float = 7.6 if sprinting else [4.4, 2.3, 0.9][stance]
 	if ads > 0.5: mx *= 0.6

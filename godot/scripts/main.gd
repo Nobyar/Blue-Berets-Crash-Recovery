@@ -67,6 +67,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
 	if args.size() > 0 and args[0] == "--pad": await _pad_test(args); return
+	if args.size() > 0 and args[0] == "--aimmode": await _aimmode_test(args); return
 	if args.size() > 0 and args[0] == "--sound": await _sound_test(args); return
 	if args.size() > 0 and args[0] == "--headlights": await _headlights_test(args); return
 	if args.size() > 0 and args[0] == "--sled": await _sled_rider_test(args); return
@@ -1115,6 +1116,109 @@ func _controls_test(a: Array) -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
 	print("CONTROLS ", "PASS" if fails.is_empty() else "FAIL " + "; ".join(fails))
 	get_tree().quit()
+
+## Aim mode (Hold / Toggle, for Mac trackpads that right-click with two fingers): the device default and the saved
+## pick, then in play with real mouse events: a right click latches the sights, a left click fires while aimed, and the
+## aim drops on a weapon swap, a sprint, the .50 cal (which toggles the same way), a 4x4 and death; the Mk11 scope comes
+## up on a toggle; hold mode and a held controller trigger are left alone. run.sh -- --aimmode. Prints AIMMODE PASS / FAIL.
+func _aimmode_test(_a: Array) -> void:
+	var fails: Array = []
+	Settings.path = "user://test_aim_settings.json"
+	var fp := ProjectSettings.globalize_path(Settings.path)
+	var setf := func(d) -> void:
+		if d == null: DirAccess.remove_absolute(fp)
+		else:
+			var f := FileAccess.open(Settings.path, FileAccess.WRITE); f.store_string(JSON.stringify(d)); f.close()
+	# [platform is Mac, saved file, expected mode]
+	for c in [[true, null, "toggle"], [false, null, "hold"], [true, {"adsMode": "hold"}, "toggle"],
+			[false, {"adsMode": "toggle"}, "toggle"], [true, {"adsMode": "hold", "adsPicked": true}, "hold"],
+			[false, {"adsMode": "toggle", "adsPicked": true}, "toggle"], [false, {"adsMode": "hold", "adsPicked": true}, "hold"]]:
+		OS.set_environment("BB_MAC", "1" if c[0] else "0")
+		setf.call(c[1])
+		var m: String = Settings.defaults().adsMode
+		print("aim default mac=%s file=%s -> %s" % [c[0], JSON.stringify(c[1]), m])
+		if m != c[2]: fails.append("default mac=%s file=%s gave %s, want %s" % [c[0], JSON.stringify(c[1]), m, c[2]])
+	OS.set_environment("BB_MAC", "1")
+	setf.call(null)
+	G.settings = Settings.defaults()
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true
+	var P = G.player; var M = G.mission; var C = G.controls
+	await _step(10)
+	var click := func(btn: int, down: bool) -> void:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		var e := InputEventMouseButton.new(); e.button_index = btn; e.pressed = down; e.device = 0
+		P._unhandled_input(e)
+	var rclick := func() -> void:
+		click.call(MOUSE_BUTTON_RIGHT, true); await _step(1); click.call(MOUSE_BUTTON_RIGHT, false); await _step(20)
+	var check := func(what: String, want_ads: bool) -> void:
+		var up: bool = P.ads > 0.9
+		print("aim %-32s ads %.2f rmb %s" % [what, P.ads, P._rmb])
+		if up != want_ads: fails.append("%s: ads %.2f, want %s" % [what, P.ads, "up" if want_ads else "down"])
+	P.select(0); await _step(15)
+	await rclick.call()
+	check.call("right click (toggle)", true)
+	var am: int = P.ammo[0]
+	click.call(MOUSE_BUTTON_LEFT, true); await _step(6); click.call(MOUSE_BUTTON_LEFT, false); await _step(2)
+	print("aim left click while aimed: ammo %d -> %d" % [am, P.ammo[0]])
+	if P.ammo[0] >= am: fails.append("left click did not fire while aimed")
+	check.call("after firing", true)
+	await rclick.call()
+	check.call("second right click", false)
+	await rclick.call()
+	P.select(2); await _step(20)
+	check.call("weapon swap", false)
+	# the Mk11 scope comes up on the toggle
+	P.select(1); await _step(15)
+	await rclick.call()
+	check.call("Mk11 toggled", true)
+	if P.ads <= G.hud.SCOPE_UP[1]: fails.append("Mk11 scope not up (ads %.2f)" % P.ads)
+	# sprint lowers a toggled aim
+	P.held[KEY_W] = true; P.held[KEY_SHIFT] = true; P._pressed[KEY_SHIFT] = true
+	await _step(20)
+	print("aim sprinting %s" % P.sprinting)
+	if not P.sprinting: fails.append("sprint did not start from a toggled aim")
+	check.call("sprint", false)
+	P.held.clear(); await _step(10)
+	# the .50 cal: aim dropped on mounting, right click toggles its sights, off again on climbing down
+	await rclick.call()
+	var v = M.trucks[0]
+	P.spawn_at(v.rear_step(), v.yaw); M.gun_on(v); await _step(3)
+	check.call("mounting the .50 cal", false)
+	await rclick.call()
+	check.call(".50 cal toggled", true)
+	M.gun_off(); await _step(20)
+	check.call("off the .50 cal", false)
+	# a 4x4
+	await rclick.call()
+	P.veh = v; v.enter(true); await _step(20)
+	check.call("into a 4x4", false)
+	v.exit_vehicle(); await _step(20)
+	check.call("out of the 4x4", false)
+	# death
+	await rclick.call()
+	G.god = false; P.hurt(1000.0); await _step(2); G.god = true
+	if P._rmb: fails.append("death left the aim latched")
+	await _step(150)
+	check.call("after respawn", false)
+	# touch AIM (a toggle) drops on a swap too; a held controller trigger does not
+	C.aim = true; P.select(0); await _step(3)
+	if C.aim: fails.append("weapon swap left touch AIM on")
+	C.aim = true; C._pad_aim = true; P.select(2); await _step(20)
+	check.call("held trigger through a swap", true)
+	C.aim = false; C._pad_aim = false; await _step(20)
+	# hold mode: press and release, and a swap with the button held keeps the aim
+	G.settings.adsMode = "hold"
+	click.call(MOUSE_BUTTON_RIGHT, true); await _step(20)
+	check.call("hold: button down", true)
+	P.select(0); await _step(20)
+	check.call("hold: swap with button down", true)
+	click.call(MOUSE_BUTTON_RIGHT, false); await _step(20)
+	check.call("hold: button up", false)
+	DirAccess.remove_absolute(fp)
+	print("AIMMODE ", "PASS" if fails.is_empty() else "FAIL " + "; ".join(fails))
+	get_tree().quit(0 if fails.is_empty() else 1)
 
 ## Controller, end to end on a stand-in pad (Controls.fake_b / fake_a): the main menu (d-pad site and contact, LB / RB
 ## graphics, X controls card, Y briefing, B closes, A deploys), then on foot (stick walk and look, RT fire, LT aim,
