@@ -378,9 +378,15 @@ window.bbFetchPack = function (id) {
         s.total = Number(r.headers.get('content-length')) || 0;
         let buf;
         if (r.body && r.body.getReader) {
-          const rd = r.body.getReader(), parts = []; s.got = 0;
-          for (;;) { const c = await rd.read(); if (c.done) break; parts.push(c.value); s.got += c.value.length; }
-          buf = new Uint8Array(s.got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+          /* streamed straight into one buffer of the right size: no second full copy held while it is joined up */
+          const rd = r.body.getReader(); s.got = 0;
+          let big = new Uint8Array(s.total || (16 << 20));
+          for (;;) {
+            const c = await rd.read(); if (c.done) break;
+            if (s.got + c.value.length > big.length) { const nb = new Uint8Array(Math.max(big.length * 2, s.got + c.value.length)); nb.set(big.subarray(0, s.got)); big = nb; }
+            big.set(c.value, s.got); s.got += c.value.length;
+          }
+          buf = s.got === big.length ? big : big.slice(0, s.got);
         } else { buf = new Uint8Array(await r.arrayBuffer()); s.got = buf.length; }
         if (!buf.length) throw new Error('empty download');
         await window.bbEngineUp;
@@ -424,7 +430,9 @@ window.bbFetchPack = function (id) {
   if (missing.length !== 0) { fail('This browser is missing features the game needs:\n' + missing.join(', ')); return; }
   const mb = (b) => (b / 1048576).toFixed(0);
   /* Download speed and time left from the last few seconds; the last map site picked (main.gd remembers it in
-     localStorage) starts downloading the moment the game itself is in, so DEPLOY rarely waits. */
+     localStorage) starts downloading once the engine has started, so DEPLOY rarely waits. Not before: while a phone
+     is compiling the engine and unpacking the game, memory is at its peak, and the extra map download on top of
+     that is what can get the tab killed on the first loading screen. */
   const t0 = performance.now(), hist = [];
   let mapGo = false;
   function prefetchMap() {
@@ -445,7 +453,7 @@ window.bbFetchPack = function (id) {
           if (rate > 0) { const left = Math.ceil((tot - cur) / rate); tail = ' · ' + (rate / 1048576).toFixed(1) + ' MB/s · ' + (left > 90 ? Math.ceil(left / 60) + ' MIN' : left + ' S') + ' LEFT'; }
         }
         str.textContent = mb(cur) + ' / ' + mb(tot) + ' MB' + tail;
-        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; str.textContent = mb(tot) + ' MB'; prefetchMap(); }
+        if (cur >= tot) { stl.textContent = 'STARTING ENGINE'; str.textContent = mb(tot) + ' MB'; }
       } else { bar.classList.add('busy'); }
     },
   }).then(() => {
