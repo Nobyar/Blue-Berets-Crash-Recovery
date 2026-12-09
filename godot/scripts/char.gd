@@ -13,6 +13,8 @@ var captured := false
 var hostile := false
 var hidden := false
 var inside := false      # still inside the wreck until the breach
+var exit_path: Array[Vector3] = []   # walking out of the chamber after the breach (mission._walk_out)
+var exit_lane := 0.0     # sideways offset of the last step out, so occupants don't end on one spot
 var delay := 0.0
 var life := -1.0
 var pos := Vector3.ZERO
@@ -36,6 +38,7 @@ var in_vehicle: Node3D = null
 var static_spot := false
 var stun := 0.0          # seconds dazed by a flashbang
 var emerge := {}         # stepping out of the blown hatch (mission._emerge_tick): path, floor, progress
+var brute := false       # reptilian only: the 12 ft brute (ReptBody.BRUTE), taller, heavier, BRUTE.hp_x the hit points
 
 # joints
 var hips: Node3D
@@ -66,6 +69,10 @@ func setup(k: String, p: Vector3, o: Dictionary = {}) -> Char:
 		"nordic": height = 1.95; hp = 70
 	hp_max = hp
 	if kind != "soldier" and AlienRig.has(kind): height = float(AlienRig.meta()[kind].h)   # the browser game's sizes
+	brute = brute and kind == "reptilian" and AlienRig.has("reptilian_brute")
+	if brute:
+		height = float(AlienRig.meta()["reptilian_brute"].h)
+		hp *= float(ReptBody.BRUTE.hp_x); hp_max = hp
 	_build()
 	position = pos
 	return self
@@ -184,7 +191,7 @@ func _build() -> void:
 		rig = OpRig.new(); rig.build(self, role, fa, sl)
 	elif kind != "soldier" and AlienRig.has(kind):
 		for mi in find_children("*", "MeshInstance3D", true, false): mi.free()
-		rig = AlienRig.new(); rig.build(self, kind)
+		rig = AlienRig.new(); rig.build(self, kind + ("_brute" if brute else ""))
 
 # ---------------------------------------------------------------- animation
 var rig = null   # OpRig (team) or AlienRig (occupants)

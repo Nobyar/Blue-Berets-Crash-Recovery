@@ -64,6 +64,7 @@ var ping_cd := 0.0
 var lz := Vector3.INF
 var lz_node: Node3D
 var item: Node3D
+var chamber: Chamber   # the room behind the hatch (chamber.gd): built while the team drives in, opened by the breach
 var hatch_mark: Node3D
 var hatch: CraftHatch     # the species' hatch model on the wreck (craft_hatch.gd)
 var charge_t := -1.0
@@ -154,7 +155,7 @@ func start(w: Node3D, sp: String) -> void:
 	G.craft = craft
 	# build now, under the loading cover, what would otherwise be built mid-mission: the occupants' rigs (they come out
 	# at the crash), the horror ghost's, and the second craft of the "second" ending
-	AlienRig.warm([sp, "grey"] if sp == "nordic" else [sp])
+	AlienRig.warm([sp, "grey"] if sp == "nordic" else ([sp, "reptilian_brute"] if sp == "reptilian" else [sp]))
 	horror.prepare(sp)
 	craft.prep_wreck()   # the dented hull for after the crash, built now under the loading cover
 	craft.skin_ray(Vector3.ZERO, Vector3.UP)   # and the skin the DEW strike sits on, so the first hit doesn't hitch
@@ -306,12 +307,12 @@ func _phase(dt: float) -> void:
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
-			set_objective("RECOVER THE TECH", "One piece worth taking, close to the hull. Find it and tag it (F)")
+			set_objective("RECOVER THE TECH", "One piece worth taking, in the chamber past the hatch. Find it and tag it (F)" if chamber else "One piece worth taking, close to the hull. Find it and tag it (F)")
 			G.radio("lead", "Site is secure. Salvage, you are up. Six, tag anything that matters. Clock is running.")
 			later(6.0, func(): G.radio("tech", "Kit is down. Work light on the hull. Bring me what you tag."))
 			_place_item()
 	elif G.phase == "recover":
-		objsub = "Find the piece of tech by the hull and tag it"
+		objsub = "Go in through the hatch, find the tech and tag it" if chamber else "Find the piece of tech by the hull and tag it"
 	elif G.phase == "extract":
 		var d := Vector2(player.pos.x - lz.x, player.pos.z - lz.z).length()
 		objsub = "LZ %d m" % d
@@ -408,7 +409,7 @@ func _gust(dir: Vector3, pw: float) -> void:
 	c.emitting = true
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
-func on_wreck_settled(c: Node3D) -> void:
+func on_wreck_settled(c: Node3D, staged := false) -> void:
 	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
@@ -425,8 +426,29 @@ func on_wreck_settled(c: Node3D) -> void:
 	# the species' hatch on the hull (craft_hatch.gd), and the team's marking on it: a thin paint line and a
 	# chemlight, only noticeable up close (hatch_mark.gd)
 	if hatch: hatch.queue_free()
+	if chamber and is_instance_valid(chamber): chamber.queue_free()
+	chamber = null
+	if staged: _hatch_staged(c); return
 	hatch = CraftHatch.build(world, c)
 	hatch_mark = HatchMark.build(world, c, hatch)
+	_prepare_chamber(c)
+
+## The room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd).
+func _prepare_chamber(c: Node3D) -> void:
+	if chamber and is_instance_valid(chamber): chamber.queue_free()
+	chamber = Chamber.new()
+	world.add_child(chamber)
+	chamber.prepare(c, hatch)
+
+## The hatch model a step a frame (CraftHatch.build_staged); until it is up, the charge goes on craft.hatch_p.
+func _hatch_staged(c: Node3D) -> void:
+	hatch = null
+	var h: CraftHatch = await CraftHatch.build_staged(world, c)
+	if not is_instance_valid(h): return
+	if c != craft or not is_inside_tree(): h.queue_free(); return
+	hatch = h
+	hatch_mark = HatchMark.build(world, c, hatch)
+	_prepare_chamber(c)
 
 func _flares() -> void:
 	var wp: Vector3 = G.wreck.pos
@@ -450,6 +472,11 @@ func _flares() -> void:
 ## the exception: all of them stay in and step out of the blown hatch (_emerge_start).
 const OCCUPANTS := {"grey": 4, "insectoid": 7, "reptilian": 5, "nordic": 3}
 const INSIDE := {"grey": 1, "insectoid": 3, "reptilian": 2, "nordic": 1}
+## Reptilian craft also carry one brute (ReptBody.BRUTE), on top of OCCUPANTS: he comes out of the hatch this many
+## seconds after the last of the others, bent double under the 2.7 m door frame, and straightens up BRUTE_RISE seconds
+## later as he steps clear of the hull.
+const BRUTE_AFTER := 3.5
+const BRUTE_RISE := 1.6
 
 func _spawn_occupants(c: Node3D) -> void:
 	var sp: String = c.species
@@ -490,17 +517,51 @@ func _spawn_occupants(c: Node3D) -> void:
 			for i in INSIDE[sp]: mk.call("swarm", {"hostile": true, "delay": i * randf_range(0.5, 1.4), "life": randf_range(16, 30)})
 		"reptilian":
 			for i in n_out - 1: out.call("stalk", {"hostile": true})
-			for i in INSIDE[sp]: mk.call("stalk", {"hostile": true, "delay": 1.0 + i * randf_range(1.6, 2.6)})
+			var last := 0.0
+			for i in INSIDE[sp]:
+				last = 1.0 + i * randf_range(1.6, 2.6)
+				mk.call("stalk", {"hostile": true, "delay": last})
+			# and the brute: 12 ft, ten times the rounds to put down, the last one out of the hatch
+			mk.call("stalk", {"hostile": true, "brute": true, "delay": last + BRUTE_AFTER})
 			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
 		"nordic":
 			# all of them wait in the dark behind the hatch and step out one after another once it is blown
 			for i in OCCUPANTS[sp]: mk.call("plead", {"delay": i * NORDIC_GAP})
 
 func _release_occupants() -> void:
+	var i := 0
 	for a in G.aliens:
 		if a.inside:
 			a.inside = false
 			a.delay = maxf(0.05, a.delay)
+			# each waits at its own spot in the dark of the chamber, then walks out (_alien_ai)
+			# (not the brute: too tall for the room, he waits out of sight and comes out crouched)
+			if chamber and chamber.spots.size() > 0 and not a.brute:
+				a.pos = chamber.spots[i % chamber.spots.size()]
+				a.yaw = Core.yaw_to(-chamber.transform.basis.z.x, -chamber.transform.basis.z.z)
+				a.visible = true
+				a.exit_lane = (-1.0 if i % 2 else 1.0) * (0.5 + 0.5 * (i >> 1))
+			i += 1
+
+## An occupant leaving the chamber: walks its exit path (out of the room, up the passage, over the sill and down the
+## ramp), on the chamber's floor, then goes about its behaviour. A stun stops it where it is.
+func _walk_out(a: Char, dt: float) -> void:
+	if a.stun > 0:
+		a.stun -= dt; a.vel = Vector3.ZERO; a.speed_now = 0.0
+		return
+	var goal: Vector3 = a.exit_path[0]
+	var d := Vector3(goal.x - a.pos.x, 0, goal.z - a.pos.z)
+	var sp: float = 1.1 if a.beh == "plead" else (2.6 if a.beh == "swarm" else 1.7)
+	if d.length() < 0.25:
+		a.exit_path.pop_front()
+		if a.exit_path.is_empty(): a.vel = Vector3.ZERO
+		return
+	a.vel = a.vel.lerp(d.normalized() * sp, minf(1.0, dt * 5.0))
+	a.pos += a.vel * dt
+	var g := chamber.ground(a.pos.x, a.pos.z) if chamber else NAN
+	a.pos.y = g if not is_nan(g) else Core.height_at(a.pos.x, a.pos.z)
+	a.speed_now = Vector2(a.vel.x, a.vel.z).length()
+	a.yaw = lerp_angle(a.yaw, Core.yaw_to(a.vel.x, a.vel.z), minf(1.0, dt * 8.0))
 
 func _alien_ai(a: Char, dt: float) -> void:
 	if a.dead or a.captured: a.emerge = {}; return
@@ -514,8 +575,31 @@ func _alien_ai(a: Char, dt: float) -> void:
 		if a.delay <= 0:
 			a.hidden = false; a.visible = true
 			var hp_: Vector3 = craft.hatch_p
-			a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
-			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+			if a.brute:
+				# too tall for the door: he comes out crouched, right at the opening
+				a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 0.8
+				a.pose = "crouch"
+				a.yaw = Core.yaw_to(craft.hatch_n.x, craft.hatch_n.z)
+				a.set_meta("rise", BRUTE_RISE)
+				G.radio("a1", "Hatch! Something big coming out. Big! Twelve feet!")
+				a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+			elif chamber and chamber.opened: a.exit_path = chamber.exit_path(a.pos, a.exit_lane)
+			else:
+				a.pos = Vector3(hp_.x, 0, hp_.z) + craft.hatch_n * 2.0
+				a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		return
+	if not a.exit_path.is_empty():
+		_walk_out(a, dt)
+		return
+	if a.has_meta("rise"):
+		# stepping out of the hull, then standing up to his full height
+		var r: float = a.get_meta("rise") - dt
+		var out := Vector3(craft.hatch_n.x, 0, craft.hatch_n.z).normalized()
+		a.pos += out * 1.2 * dt
+		a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+		if r <= BRUTE_RISE * 0.45: a.pose = "stand"
+		if r <= 0: a.remove_meta("rise")
+		else: a.set_meta("rise", r)
 		return
 	if a.stun > 0:  # flashbanged: stands dazed, no moving or shooting
 		a.stun -= dt
@@ -607,6 +691,18 @@ func _emerge_start(a: Char) -> void:
 	var lane: float = [0.0, -1.0, 1.0, -2.0, 2.0][idx % 5] * EMERGE_SPREAD
 	var stand := Vector3(hp_.x, 0, hp_.z) + n * EMERGE_OUT + side * lane
 	var mid := Vector3(hp_.x, 0, hp_.z) + n * 1.6 + side * lane * 0.4
+	# a walkable chamber behind the hatch (when there is one) gives the route from its room, up the passage, over the
+	# sill and down its ramp; they stop a little past the ramp's foot instead
+	var ch: Variant = get("chamber")
+	var cp: Array = []
+	if ch != null and is_instance_valid(ch) and ch.get("opened") and ch.has_method("exit_path") and ch.has_method("ground") and ch.has_method("claims"):
+		var from0: Vector3 = a.pos if ch.claims(a.pos) else Vector3(hp_.x, sill, hp_.z) - n * EMERGE_DEPTH
+		cp = ch.exit_path(from0, float(a.exit_lane))
+		if cp.size() >= 2:
+			cp.push_front(from0)
+			var foot: Vector3 = cp[-1]
+			if (foot - hp_).dot(n) + 1.0 > EMERGE_OUT: stand = Vector3(foot.x, 0, foot.z) + n * 1.0 + side * lane * 0.5
+		else: cp = []
 	# the blown door lies on the ground in front of the hatch: stand clear of it, and walk round it, not through it
 	var door: Variant = hatch.door if hatch and "door" in hatch and is_instance_valid(hatch.door) else null
 	if door != null:
@@ -636,17 +732,10 @@ func _emerge_start(a: Char) -> void:
 		Vector3(hp_.x, sill, hp_.z) + n * 0.4,
 		mid,
 		stand]
-	# a walkable chamber behind the hatch (when there is one) gives its own route from the room out through the door
-	var ch: Variant = get("chamber")
-	var use_ch := false
-	if ch != null and is_instance_valid(ch) and ch.has_method("exit_path") and ch.has_method("ground") and ch.has_method("claims"):
-		var from: Vector3 = a.pos if (not a.hidden and ch.claims(a.pos)) else path[0]
-		var cp: Array = ch.exit_path(from, float(a.get("exit_lane") if "exit_lane" in a else lane))
-		if cp.size() >= 2:
-			path.assign([from] + cp); path.append(stand)
-			use_ch = true
+	if not cp.is_empty():
+		path.assign(cp); path.append(stand)
 	a.emerge = {"path": path, "i": 1, "sill": sill, "hp": hp_, "n": n}
-	if use_ch: a.emerge.ch = ch
+	if not cp.is_empty(): a.emerge.ch = ch
 	a.hidden = false; a.visible = true
 	a.pose = "stand"
 	a.pos = path[0]
@@ -1167,6 +1256,7 @@ func _breach() -> void:
 		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
 	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
 	world.add_child(ember); ember.global_position = p + craft.hatch_n
+	if chamber: chamber.open()
 	_release_occupants()
 	G.radio("lead", "Hatch is open. Move in. Watch the dark.")
 
@@ -1177,6 +1267,9 @@ func _place_item() -> void:
 	world.add_child(item)
 	var p: Vector3 = craft.hatch_p + craft.hatch_n * 4.0 + Core.right_of(randf() * TAU) * 2.0
 	p.y = Core.height_at(p.x, p.z) + 0.25
+	if chamber and chamber.opened:   # in the chamber, where the species' look sets it out
+		p = chamber.tech_p
+		item.rotation.y = chamber.tech_yaw
 	item.global_position = p
 	var col: Color = craft.S.light
 	Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))

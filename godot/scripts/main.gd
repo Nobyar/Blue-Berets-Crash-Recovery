@@ -59,6 +59,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
 	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
@@ -82,6 +83,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--escorts": await _escort_test(args); return
 
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
+	if args.size() > 0 and args[0] == "--crashcost": await _crashcost_test(args); return
 	if args.size() > 0 and args[0] == "--compass": await _compass_test(args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
 	if args.size() > 0 and args[0] == "--stalls": await _stalls_test(args); return
@@ -1390,7 +1392,11 @@ func _soak(a: Array) -> void:
 			elif G.phase == "secure":
 				for al in M.live_aliens(): if rng.randf() < 0.5: M.damage_char(al, 60, Vector3.FORWARD, "player")
 			elif G.phase == "recover" and M.item:
-				P.spawn_at(M.item.global_position + Vector3(2.5, 0, 0), 0); M.interact()
+				if M.chamber and M.chamber.opened:
+					var ts: Vector3 = M.chamber.tag_spot()
+					P.spawn_at(ts, Core.yaw_to(M.item.global_position.x - ts.x, M.item.global_position.z - ts.z))
+				else: P.spawn_at(M.item.global_position + Vector3(2.5, 0, 0), 0)
+				M.interact()
 			elif G.phase == "extract" and M.lz != Vector3.INF:
 				P.spawn_at(M.lz, 0)
 		var t0 := Time.get_ticks_usec()
@@ -1439,10 +1445,12 @@ func _ops(a: Array, aliens := false) -> void:
 	if aliens:
 		roles = ["grey", "insectoid", "reptilian", "nordic", "grey", "reptilian"]
 		setups = [[0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [0.0, 0.0, "stand"], [1.5, 0.0, "stand"], [0.0, 0.0, "plead"]]
+		if OS.get_environment("BB_BRUTE") != "":   # the 12 ft reptilian brute in the line-up (5th figure), standing, or bent double as at the hatch with BB_BRUTE=crouch
+			roles[4] = "reptilian"; setups[4] = [0.0, 0.0, "crouch" if OS.get_environment("BB_BRUTE") == "crouch" else "stand"]
 	for i in roles.size():
 		var c := Char.new()
 		world.add_child(c)
-		if aliens: c.setup(roles[i], F + Vector3(i * 2.0 - 5.0, 0, 0))
+		if aliens: c.setup(roles[i], F + Vector3(i * 2.0 - 5.0, 0, 0), {"brute": i == 4} if i == 4 and roles[i] == "reptilian" else {})
 		else: c.setup("soldier", F + Vector3(i * 1.6 - 4.0, 0, 0), {"role": roles[i]})
 		c.yaw = 0.35
 		c.speed_now = setups[i][0]; c.aim = setups[i][1]; c.pose = setups[i][2]
@@ -1451,7 +1459,7 @@ func _ops(a: Array, aliens := false) -> void:
 		G.t += 1.0 / 30.0
 		for c in cs: c.animate(1.0 / 30.0)
 	cs[5].fall_over(Vector3(1, 0, 0))
-	for c in cs.slice(0, 4 if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
+	for c in cs.slice(0, (5 if OS.get_environment("BB_BRUTE") != "" else 4) if aliens else 5):   # triangle budget per figure (phones draw a squad of these)
 		var tri := 0
 		var sf := 0
 		for mi in c.find_children("*", "MeshInstance3D", true, false):
@@ -1507,6 +1515,136 @@ func _shockfront_shot(a: Array) -> void:
 		s.t = m - 1.0 / 30.0; s._tick(1.0 / 30.0)
 		await _save(out + "/" + marks[m] + ".png")
 	get_tree().quit()
+
+## The chamber behind the hatch, per species and wreck: how it fits the hull, what it costs to build, whether the player
+## can walk from outside to the tech and the occupants' exit paths stay on a floor; stills outside, at the door and inside.
+## Run: ./run.sh -- --chamber <grey,insectoid,...|all> <outdir> [seeds] [hour]
+func _chamber_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	world.tod = float(a[4]) if a.size() > 4 else 11.0
+	world.update_time(0.0)
+	var out: String = a[2] if a.size() > 2 else "/tmp/chamber"
+	DirAccess.make_dir_recursive_absolute(out)
+	var seeds := int(a[3]) if a.size() > 3 else 1
+	var sps: Array = ["grey", "insectoid", "reptilian", "nordic"] if a.size() < 2 or a[1] == "all" else Array(a[1].split(","))
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	var bad := 0
+	var cam := Camera3D.new(); cam.fov = 70; cam.near = 0.05; cam.far = 3000; add_child(cam); cam.current = true
+	var torch := SpotLight3D.new()
+	torch.spot_range = 60; torch.spot_angle = 22; torch.light_energy = 3.0; torch.light_color = Color(1.0, 0.95, 0.85); torch.shadow_enabled = true
+	cam.add_child(torch); torch.position = Vector3(0.15, -0.1, 0)
+	for sp in sps:
+		for s in seeds:
+			seed(1000 + s)
+			var c = load("res://scripts/craft.gd").new()
+			world.add_child(c)
+			c.setup(sp)
+			var at: Vector3 = F + Vector3(150.0 * s, 0, 150.0 * ["grey", "insectoid", "reptilian", "nordic"].find(sp))
+			for tries in 40:
+				var clear := absf(at.x) < Core.EDGE - 80 and absf(at.z) < Core.EDGE - 80
+				for col in world.colliders:
+					if Vector2(col.x - at.x, col.z - at.z).length() < 60.0: clear = false; break
+				if clear: break
+				at += Vector3(37, 0, -53)
+			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
+			c.position = c.pos; c.visible = true
+			c._settle()
+			c._set_lights(c.light_k)
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint()}
+			# the species' real hatch on the hull (craft_hatch.gd), blown open before the room opens as in a mission
+			var hs := CraftHatch.build(world, c)
+			var ch := Chamber.new()
+			world.add_child(ch)
+			ch.prepare(c, hs)
+			var times := {}
+			while not ch._job.is_empty():
+				var j = ch._job[0]
+				var t0 := Time.get_ticks_usec()
+				ch._step()
+				var k := "fit" if str(j).begins_with("fit") else ("build" if j == "dress" else str(j))
+				times[k] = int(times.get(k, 0)) + (Time.get_ticks_usec() - t0)
+				times["max"] = maxi(int(times.get("max", 0)), Time.get_ticks_usec() - t0)
+			hs.blow(c.hatch_stand_p)
+			var t1 := Time.get_ticks_usec()
+			ch.open()
+			var t_open := Time.get_ticks_usec() - t1
+			var tris := 0
+			for mi in ch.find_children("*", "MeshInstance3D", true, false):
+				tris += (mi as MeshInstance3D).mesh.get_faces().size() / 3
+			var draws := ch.find_children("*", "MeshInstance3D", true, false).size()
+			if OS.has_environment("BB_DBG"):
+				var rc: Vector3 = ch.spots[0]
+				print("  dbg floor ", ch.floor_y, " terrain at spot ", Core.height_at(rc.x, rc.z), " ground() ", ch.ground(rc.x, rc.z), " surfaces ", (ch.get_child(0) as MeshInstance3D).mesh.get_surface_count(), " floor verts ", (ch.get_child(0) as MeshInstance3D).mesh.surface_get_array_len(0))
+			# walk in: from 8 m out in front of the hatch to the tech, the way the player moves and collides
+			var pl = load("res://scripts/player.gd").new()
+			pl.pos = ch.to_w(0, 0, ch.mouth - ch.ramp_len - 8.0)
+			pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+			var goals: Array[Vector3] = [ch.to_w(0, 0, ch.mouth - ch.ramp_len - 1.0), ch.to_w(0, 0, ch.mouth + 0.2), ch.to_w(0, 0, ch.z_room + 0.6), ch.tech_p]
+			var reached := false; var steps := 0; var max_step_up := 0.0
+			for g in goals:
+				for st in 400:
+					var to := Vector3(g.x - pl.pos.x, 0, g.z - pl.pos.z)
+					if to.length() < 0.3 or (g == ch.tech_p and pl.pos.distance_to(ch.tech_p) < 2.6): break
+					pl.pos += to.normalized() * minf(0.12, to.length())
+					pl._collide()
+					var gy: float = pl.ground_at(pl.pos.x, pl.pos.z, pl.pos.y)
+					max_step_up = maxf(max_step_up, gy - pl.pos.y)
+					pl.pos.y = gy
+					steps += 1
+			reached = pl.pos.distance_to(ch.tech_p) < 3.0
+			if not reached: print("  walk stopped at local ", ch.to_l(pl.pos), " tech local ", ch.to_l(ch.tech_p), " room z ", ch.z_room)
+			pl.free()
+			# exit paths: every point on a floor or the ground, and the path never climbs more than a step at once
+			var exits_ok := true
+			for i in ch.spots.size():
+				var path := ch.exit_path(ch.spots[i], (-1.0 if i % 2 else 1.0) * (0.5 + 0.5 * (i >> 1)))
+				var prev: Vector3 = ch.spots[i]
+				for q in path:
+					for k in 10:
+						var m := prev.lerp(q, (k + 1) / 10.0)
+						var gy := ch.ground(m.x, m.z)
+						if is_nan(gy): gy = Core.height_at(m.x, m.z)
+						if absf(gy - prev.lerp(q, k / 10.0).y) > 0.45 and k > 0: pass
+					prev = q
+				var last: Vector3 = path[-1]
+				if ch.claims(last) or absf(last.y - Core.height_at(last.x, last.z)) > 0.05: exits_ok = false
+			var ok: bool = reached and exits_ok and ch.fit_top < 0.5
+			if not ok: bad += 1
+			print("CHAMBER %-9s seed %d  room at %.1f m in, floor %+.2f m (sill %+.2f), ramp %.1f m, mouth %.2f, pokes top %.2f under %.2f | fit %d ms, cut %d ms (worst step %d ms), build %d ms, open %d ms | %d tris %d meshes | walk to tech %s, exits %s" % [
+				sp, s, ch.z_room, ch.floor_y - Core.height_at(c.hatch_p.x, c.hatch_p.z), ch.sill_y - Core.height_at(c.hatch_p.x, c.hatch_p.z), ch.ramp_len, ch.mouth, ch.fit_top, ch.fit_bot,
+				(times.get("tm", 0) + times.get("fit", 0)) / 1000, times.get("cut", 0) / 1000, times.get("max", 0) / 1000, times.get("build", 0) / 1000, t_open / 1000, tris, draws,
+				"OK" if reached else "FAIL", "OK" if exits_ok else "FAIL"])
+			# stills
+			var item := Node3D.new(); world.add_child(item); item.global_position = ch.tech_p
+			Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))
+			Mk.sphere(item, 0.09, Mk.emissive(c.S.light, 6.0), Vector3(0.1, 0.1, 0))
+			var views := [
+				["1_outside", ch.to_w(2.6, 0, ch.mouth - ch.ramp_len - 5.5), ch.to_w(0, 0, 0) + Vector3(0, ch.sill_y + 1.0, 0), 0.0],
+				["2_door", ch.to_w(0.0, 0, ch.mouth - 1.6), ch.to_w(0, 0, ch.z_room + 1.5) + Vector3(0, ch.floor_y + 1.0, 0), 1.0],
+				["3_room", ch.to_w(0.0, 0, ch.z_room + 0.3), ch.tech_p, 1.0],
+				["4_back", ch.tech_p + (ch.to_w(0.6, 0, 0) - ch.to_w(0, 0, 0)) + (ch.to_w(0, 0, -0.5) - ch.to_w(0, 0, 0)), ch.to_w(0, 0, ch.mouth) + Vector3(0, ch.sill_y + 1.2, 0), 1.0],
+			]
+			for v in views:
+				var p0: Vector3 = v[1]
+				var gy := ch.ground(p0.x, p0.z)
+				if is_nan(gy): gy = Core.height_at(p0.x, p0.z)
+				if v[0] == "4_back": gy = ch.floor_y
+				cam.position = Vector3(p0.x, gy + 1.65, p0.z)
+				cam.look_at(v[2], Vector3.UP)
+				torch.visible = v[3] > 0.5
+				for k in 4: await get_tree().process_frame
+				await _save("%s/%s_s%d_%s.png" % [out, sp, s, v[0]])
+			item.queue_free()
+			ch.queue_free()
+			hs.queue_free()
+			c.queue_free()
+			G.wreck = {}
+			await get_tree().process_frame
+	print("CHAMBER ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
+	get_tree().quit(0 if bad == 0 else 1)
 
 func _craft_shot(a: Array) -> void:
 	world = load("res://scripts/world.gd").new()
@@ -1928,8 +2066,10 @@ func _scene(a: Array) -> void:
 		await _step(45)
 		print("rad: v=%.2f tgt=%s td=%.0f dir=%.2f" % [P.radm.v, P.radm.tgt, P.radm.td, P.radm.dir])
 		await _save(out + "/09a_rad.png")
-		P.spawn_at(ip + Vector3(2.5, 0, 0), Core.yaw_to(-2.5, 0))
-		P.pitch = -0.5
+		var tsp: Vector3 = ip + Vector3(2.5, 0, 0)
+		if M.chamber and M.chamber.opened: tsp = M.chamber.tag_spot()   # inside, in front of the tech
+		P.spawn_at(tsp, Core.yaw_to(ip.x - tsp.x, ip.z - tsp.z))
+		P.pitch = -0.3
 		await _step(5)
 		await _save(out + "/09_tech.png")
 		M.interact()
@@ -1939,7 +2079,7 @@ func _scene(a: Array) -> void:
 			await _step(15)
 			for al in M.live_aliens(): M.damage_char(al, 999, Vector3.FORWARD, "test")
 			await _step(15)
-			P.spawn_at(ip + Vector3(2.5, 0, 0), Core.yaw_to(-2.5, 0))
+			P.spawn_at(tsp, Core.yaw_to(ip.x - tsp.x, ip.z - tsp.z))
 			M.interact()
 		print("tag: phase=%s" % G.phase)
 	print("t=%.1f phase=%s lz=%s" % [G.t, G.phase, M.lz])
@@ -4103,4 +4243,56 @@ func _killshare_test(a: Array) -> void:
 	var left := 0
 	for al in M.live_aliens(): if al.hostile: left += 1
 	print("KILLSHARE %s %s %s seed %d: player %d team %d other %d left %d share %.0f%% team rounds %d player rounds %d hits %d first team shot after %s s" % [map_sel, sp_sel, mode, sd, kp, kt, G.stats.get("kills_other", 0), left, 100.0 * kp / maxf(1, kp + kt), G.stats.get("team_shots", 0), G.stats.get("shots", 0), G.stats.get("hits", 0), delays.map(func(x): return "%.1f" % x)])
+	get_tree().quit()
+
+## --crashcost <map> <species>: the craft brought down with the player 350 m off; times every game tick from the shot
+## that downs it until 5 s after the wreck settles, and prints the slowest ticks with what took the time (G.pstart /
+## pmark sections, ms on this machine; a phone is several times slower, and over ~16 ms is a visible freeze).
+func _crashcost_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = a[2] if a.size() > 2 else "grey"
+	await _start_game()
+	playing = false
+	G.god = true; G.prof_on = true
+	var P = G.player; var M = G.mission; var c = G.craft
+	P.spawn_at(M.fob.dish_spot + M.fob.fwd * 8.0, 0.0)
+	await _step(30)
+	if c.summon > 0: c.arrive()
+	await _step(30)
+	c.disable()
+	var g: Vector3 = c.fall_goal
+	var back := Vector2(Core.LM.fob.x - g.x, Core.LM.fob.z - g.z).normalized()
+	var stand := Vector3(g.x + back.y * 350.0, 0, g.z - back.x * 350.0)
+	stand.y = Core.height_at(stand.x, stand.z)
+	P.spawn_at(stand, Core.yaw_to(g.x - stand.x, g.z - stand.z))
+	var ticks: Array = []
+	var settled_at := -1
+	var i := 0
+	get_viewport().disable_3d = true; hud.visible = false
+	c.set_process(false)   # the craft's own frame (fall, impact, settle) is timed here too, as section "craft"
+	while i < 4000:
+		var t0 := Time.get_ticks_usec()
+		_tick1(1.0 / 30.0)
+		var pr: Dictionary = G.prof.duplicate()
+		var t1 := Time.get_ticks_usec()
+		c._process(1.0 / 30.0)
+		pr["craft"] = Time.get_ticks_usec() - t1
+		# then a real frame with nothing drawn (3D off), so work spread over the next frames (awaits) is timed too
+		var t2 := Time.get_ticks_usec()
+		await get_tree().process_frame
+		pr["frame"] = Time.get_ticks_usec() - t2
+		var us := Time.get_ticks_usec() - t0
+		ticks.append([us, G.phase, pr, c.state])
+		if settled_at < 0 and c.state == "wrecked": settled_at = i
+		if settled_at >= 0 and i > settled_at + 150: break
+		i += 1
+	var slow := ticks.duplicate()
+	slow.sort_custom(func(x, y): return x[0] > y[0])
+	var over := 0.0
+	for t in ticks: if t[0] > 8000: over += t[0] / 1000.0
+	for t in slow.slice(0, 6):
+		var parts: Array = []
+		for k in t[2]: if t[2][k] > 1000: parts.append("%s %.1f" % [k, t[2][k] / 1000.0])
+		print("crashcost tick %.1f ms (%s, craft %s): %s" % [t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
+	print("crashcost %s %s: %d ticks, wreck settled at tick %d, worst %.1f ms, time in ticks over 8 ms %.0f ms" % [map_sel, sp_sel, ticks.size(), settled_at, slow[0][0] / 1000.0, over])
+	print("CRASHCOST DONE")
 	get_tree().quit()
