@@ -31,6 +31,16 @@ func build(map_id: String) -> void:
 		# rooms are lit by their baked lamps: no sun shadows cast from the underground shell onto the camp
 		if has_col: m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	door_piv = scn.find_child("door_piv", true, false) as Node3D
+	# a part whose top is under the ground round it is one of the rooms
+	var sx := scn.global_transform
+	var below := func(mi: MeshInstance3D, xf: Transform3D) -> String:
+		var ab: AABB = (sx * xf) * mi.mesh.get_aabb()
+		var c := ab.get_center()
+		return "room" if ab.end.y < Core.height_at(c.x, c.z) - 0.2 else ""
+	var mg := Mk.merge_static(scn, [door_piv], below)
+	for n in scn.get_children():
+		if n is MeshInstance3D and n.get_meta("tag", "") == "room": rooms.append(n)
+	print("bunker merge: %d parts -> %d surfaces, %d room meshes" % [mg[0], mg[1], rooms.size()])
 	# the stairwell opening in the ground
 	var h: Array = BK.hole
 	G.world.terrain_mat.set_shader_parameter("hole", Vector4(h[0], h[1], h[2], h[3]))
@@ -86,6 +96,14 @@ func open_door() -> void:
 
 func can_open(p: Vector3) -> bool:
 	return not BK.is_empty() and BK.door and not door_open and p.distance_to(door_pos) < 2.7
+
+## The underground rooms are only drawn while the camera is in the bunker or within ROOMS_SEEN metres of the door
+## (to look down the stairwell). From anywhere else the ground hides them, but the GPU still drew all of them.
+const ROOMS_SEEN := 40.0
+var rooms: Array = []
+func show_rooms(cam_pos: Vector3) -> void:
+	var on: bool = under or cam_pos.distance_to(door_pos) < ROOMS_SEEN or cam_pos.y < float(BK.get("gmin", -1e9))
+	for r in rooms: (r as Node3D).visible = on
 
 func tick(dt: float) -> void:
 	if door_piv == null: return

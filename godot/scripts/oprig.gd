@@ -100,6 +100,8 @@ func _place(name: String, at: Vector3, b: Basis, sc: Vector3) -> void:
 const GAIT := {"run_at": [2.0, 3.0], "cad_walk": [1.25, 0.45], "cad_run": [2.45, 0.12], "duty": [0.62, 0.36], "roll": 0.08,
 	"heel": 0.045, "heel_run": 0.06, "clear": 0.04, "kick": 0.1, "sprint_kick": 0.05, "flex": 0.012, "flex_run": 0.045,
 	"bob_walk": 0.008, "bob_run": 0.012}
+## Riding a snowmobile: boots this far out from the hip line and forward of the pelvis (x height).
+const RIDE := {"foot_out": 0.12, "foot_fwd": 0.1}
 var sp_s := -1.0
 var sp_p := 0.0
 var acc_s := 0.0
@@ -132,6 +134,7 @@ func pose(c: Char, dt: float) -> void:
 	var idle := 1.0 - mv
 	var kneel := c.pose == "kneel"
 	var sit := c.pose == "sit"
+	var ride := c.pose == "ride"   # astride a snowmobile (seatDriver in 05_craft.js)
 	var out := pts
 	var setp := func(i: int, x: float, y: float, z: float) -> void: out[i] = r * x + f * z + Vector3(0, y, 0)
 	var sway := (-sinP * 0.016 * mv + sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh
@@ -142,6 +145,7 @@ func pose(c: Char, dt: float) -> void:
 	var pz := 0.0
 	if kneel: pelY = Hh * 0.3
 	if sit: pelY = Hh * 0.3; lean = 0.02
+	if ride: pelY = Hh * 0.3; lean = 0.09 * Hh
 	var tw := cosP * 0.032 * Hh * mv * (0.3 if c.aim > 0.5 else 1.0)
 	setp.call(2, sway, pelY, pz)
 	setp.call(1, sway * 0.6, pelY + 0.31 * Hh + br, pz + lean)
@@ -157,6 +161,12 @@ func pose(c: Char, dt: float) -> void:
 	if kneel:
 		setp.call(13, -hx, 0.02, pz - 0.26 * Hh); setp.call(14, hx, 0.02, pz - 0.26 * Hh)
 		setp.call(11, -hx, 0.03, pz + 0.12 * Hh); setp.call(12, hx, 0.03, pz + 0.12 * Hh)
+	elif ride:
+		# knees forward and out, boots on the running boards (c.straddle = their height over the Char's origin)
+		var kx := hx + 0.07 * Hh
+		var fx := hx + RIDE.foot_out * Hh
+		setp.call(11, -kx, pelY - 0.05 * Hh, pz + 0.22 * Hh); setp.call(12, kx, pelY - 0.05 * Hh, pz + 0.22 * Hh)
+		setp.call(13, -fx, c.straddle, pz + RIDE.foot_fwd * Hh); setp.call(14, fx, c.straddle, pz + RIDE.foot_fwd * Hh)
 	elif sit:
 		setp.call(13, -hx, 0.02, pz + 0.42 * Hh); setp.call(14, hx, 0.02, pz + 0.42 * Hh)
 		setp.call(11, -hx, pelY + 0.02, pz + 0.25 * Hh); setp.call(12, hx, pelY + 0.02, pz + 0.25 * Hh)
@@ -197,6 +207,8 @@ func pose(c: Char, dt: float) -> void:
 	if kneel:
 		setp.call(8, sx * 0.75, pelY + 0.17 * Hh, nz + 0.11 * Hh)
 		setp.call(7, -sx * 0.35, pelY + 0.2 * Hh, nz + 0.25 * Hh)
+	elif ride and c.grips.size() == 2:
+		out[7] = c.grips[0]; out[8] = c.grips[1]   # gloves on the handlebar grips (Char frame), turning with the bar
 	elif sit:
 		setp.call(7, -sx * 1.1, pelY + 0.05 * Hh, nz + 0.15 * Hh); setp.call(8, sx * 1.1, pelY + 0.05 * Hh, nz + 0.15 * Hh)
 	elif c.aim > 0.5:
@@ -303,7 +315,7 @@ func draw(c: Char, dt: float) -> void:
 		var ft: Vector3 = p[13 + i]
 		var bn := "boot%d" % i
 		var bsc := Vector3.ONE * s if body.has(bn) else _sc(bn)
-		if alive and c.pose == "stand":
+		if alive and (c.pose == "stand" or c.pose == "ride"):
 			var f2 := Vector3(fw.x, 0, fw.z).normalized()
 			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), bsc)
 		else:
@@ -312,6 +324,7 @@ func draw(c: Char, dt: float) -> void:
 	var want := fw
 	if alive and c.stun <= 0:
 		if c.aim > 0.5: want = Vector3(fw.x, 0, fw.z).normalized()
+		elif c.pose == "ride": want = (Vector3(fw.x, 0, fw.z).normalized() + Vector3(0, -0.12, 0)).normalized()   # eyes on the snow ahead
 		else:
 			var a2 := sin(G.t * 0.31 + c.seed) * 0.6 + sin(G.t * 0.13 + c.seed * 2) * 0.3
 			want = fw * cos(a2) + lf * sin(a2); want.y -= 0.05
@@ -331,8 +344,8 @@ func draw(c: Char, dt: float) -> void:
 	# rifle: along the line from the firing hand to the support hand, or straight ahead when aiming
 	var gun: Node3D = parts.get("gun")
 	if gun:
-		gun.visible = alive
-		if alive:
+		gun.visible = alive and c.pose != "ride"   # slung while riding (the JS rider has no rifle in hand)
+		if gun.visible:
 			var d: Vector3 = (p[7] - p[8]).normalized()
 			if c.aim > 0.5: d = Vector3(fw.x, 0, fw.z).normalized()
 			var gx := d.cross(Vector3.UP).normalized()

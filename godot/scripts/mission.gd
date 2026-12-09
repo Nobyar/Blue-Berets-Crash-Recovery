@@ -23,6 +23,23 @@ const SUMMON := {
 const BRIEF := {"grey": "a classic saucer. Silver disc, domed top. One white light underneath, pulsing slow.", "insectoid": "a cluster of saucers — one large, several small, ribbed like shell. Green light along the rim.", "reptilian": "white, smooth, oblong — a tic tac. No wings, no exhaust. A dull orange glow around it. It will come in low.", "nordic": "a boomerang. Wide, silent, a yellow sheen on it. It… it is aware of us."}
 const FORM := {"lead": [-2.5, 3.5], "a1": [3.0, 2.5], "a2": [-5.0, 6.0], "a3": [5.5, 6.5], "tech": [0.5, 8.5]}
 const WRECK_HOLD := 33.0
+const CONVOY_GAP := 70.0   # metres the team's 4x4 keeps behind the player's truck along its track
+const PARK_GAP := 28.0     # once the player is out: stop this far short along the track (within ~33 m of the truck)
+const PARK_R := 34.0       # and dismount once stopped within this of it
+## The team opens up the moment a fight starts and keeps it loud, but leaves the kills to the player (Raybon, Dec 9:
+## the player should land 80-85% of them). Most rounds crack past a metre or two wide or kick dirt at the feet; the
+## few that land wound but stop short of killing, except on the odd alien the team is allowed to finish (TEAM_KILL_P)
+## or one the player has left alone for a long while (a safety net so the team can't be overrun by a sleeping player).
+const TEAM_RANGE := 150.0                 # m: teammates open fire on any hostile in sight this close (was 90)
+const TEAM_HIT := 0.12                    # share of rifle rounds put on the body
+const TEAM_HIT_OWN := 0.35                # on an alien the team may finish (TEAM_KILL_P): the old, true rate
+const TEAM_MISS := Vector2(0.8, 2.2)      # m: how wide of the target a near miss passes
+const TEAM_KILL_P := 0.18                 # share of hostiles the team may finish off themselves (dealt out evenly, not by dice)
+const TEAM_WOUND := 0.35                  # otherwise team hits leave at least this share of its health
+const TEAM_TAKEOVER := 25.0               # s an alien has been in the fight with the player not firing (TEAM_IDLE) before the team finishes it
+const TEAM_IDLE := 8.0
+const TEAM_TAKEOVER_DRIVE := 8.0          # s, instead, while the player is at the wheel (a teammate on the .50 can't wait on him)
+var team_quota := randf()                 # running tally for TEAM_KILL_P: each hostile adds it, a whole one is the team's
 
 var world: Node3D
 var fob: Node3D
@@ -48,6 +65,8 @@ var hatch_mark: Node3D
 var charge_t := -1.0
 var timers: Array = []
 var team_mounted := false
+var convoy: Node3D = null      # the 4x4 the team rides in behind the player
+var last_lead: Node3D = null   # the truck the player last drove or rode the gun of
 var arrived := false
 var visited := false
 var hatch_open := false
@@ -191,6 +210,7 @@ func tick(dt: float) -> void:
 	if world.bunker:
 		world.bunker.tick(dt)
 		world.bunker.ground_for(player.pos.x, player.pos.z, player.pos.y + 0.1)  # refresh .under for the player
+		if player.cam: world.bunker.show_rooms(player.cam.global_position)
 	world.under_k = lerpf(world.under_k, 1.0 if world.bunker and world.bunker.under else 0.0, minf(1.0, dt * 2.5))
 	if G.phase == "intercept" and objective == "INTERCEPT":
 		var want := "Take the stairs up and open the blast door" if world.bunker and world.bunker.under else "Get eyes on the craft: follow the bearing on the compass"
@@ -592,19 +612,35 @@ func _hurt_human(h: Variant, dmg: float) -> void:
 
 func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 	if a.dead: return
+	if _src == "team" and not team_may_kill(a): dmg = minf(dmg, maxf(0.0, a.hp - a.hp_max * TEAM_WOUND))
 	a.hp -= dmg
 	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
 	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
 	if a.beh == "playdead": a.hp = 0
 	if a.hp <= 0:
-		_kill(a, dir, "shot")
+		_kill(a, dir, "shot", _src)
 		if _src == "player" and killcam: killcam.maybe(a, dir)
 
-func _kill(a: Char, dir: Vector3, _how: String) -> void:
+func _kill(a: Char, dir: Vector3, _how: String, by := "") -> void:
 	a.fall_over(dir)
 	a.hostile = false
 	if horror: horror.on_kill(a)
 	G.stats.killed += 1
+	var k: String = by if by in ["player", "team"] else "other"
+	G.stats["kills_" + k] = G.stats.get("kills_" + k, 0) + 1
+
+## May a teammate's round (rifle or .50) finish this hostile? See TEAM_*. The first ask (a teammate opening up on it)
+## deals it its share of the quota and starts its TEAM_TAKEOVER clock.
+func team_may_kill(a: Char) -> bool:
+	if not a.has_meta("team_kill"):
+		team_quota += TEAM_KILL_P
+		a.set_meta("team_kill", team_quota >= 1.0)
+		if team_quota >= 1.0: team_quota -= 1.0
+		a.set_meta("fight_t", G.t)
+	if a.get_meta("team_kill"): return true
+	if player.dead: return true
+	var wait: float = TEAM_TAKEOVER_DRIVE if player.veh else TEAM_TAKEOVER
+	return G.t - float(a.get_meta("fight_t")) > wait and G.t - player.last_shot > TEAM_IDLE
 
 func _aliens(dt: float) -> void:
 	for a in G.aliens:
@@ -615,36 +651,46 @@ func _aliens(dt: float) -> void:
 # ---------------------------------------------------------------- team
 func _team(dt: float) -> void:
 	if player.gun and player.gun.run == null and G.wreck.has("pos") and not player.dead: _gun_run(player.gun)
+	if player.gun and player.gun.run and player.gun.run.state in ["approach", "hold", "lap"] and extract_ready(): _gun_extract(player.gun)
 	for v in trucks:
 		if v.run: _gun_crew(v, dt)
 		if v.gun_crew: _crew_gun(v, dt)
-	var pv: Node3D = player.veh
-	# boarding: once the player drives off in one truck, the team takes the other
-	if pv and not team_mounted:
-		var other: Node3D = trucks[0] if pv == trucks[1] else trucks[1]
+	var L := lead_truck()
+	if L: last_lead = L
+	# boarding: once the player drives a truck or gets on its .50, everyone not driving or gunning it takes the other
+	if L and not team_mounted:
+		var other: Node3D = trucks[0] if L == trucks[1] else trucks[1]
 		var all_in := true
 		for c in G.team:
-			if c.dead or c.in_vehicle: continue
+			if c.dead or c.in_vehicle or _drives_gun(c): continue
 			var door: Vector3 = other.pos + Core.right_of(other.yaw) * 1.8
 			c.pose = "stand"
 			c.move_toward(door, 4.4, dt, 0.8)
 			c.animate(dt)
-			if c.pos.distance_to(door) < 2.0 or pv.pos.distance_to(other.pos) > 120: c.in_vehicle = other; c.visible = false
+			if c.pos.distance_to(door) < 2.0 or L.pos.distance_to(other.pos) > 120: c.in_vehicle = other; c.visible = false
 			else: all_in = false
 		if all_in:
 			team_mounted = true
+			convoy = other
 			other.ai = true
 			other.enter(false)
+			# follow the track from here on
+			L.crumbs = [L.pos]
+			other.trail_i = L.crumb_base
 			G.radio("lead", "Bravo is mounted. Right behind you, Six.")
 		return
 	if team_mounted:
-		var other: Node3D = trucks[0] if (pv == trucks[1] or (pv == null and trucks[1].ai == false and trucks[0].ai)) else trucks[1]
-		var drv: Node3D = trucks[0] if trucks[0].ai else trucks[1]
-		if pv == null and drv.speed < 0.5 and drv.pos.distance_to(player.pos) < 40:
-			_dismount_team(drv)
-			return
-		if pv == null and drv.speed < 0.5:
-			pass
+		if convoy == null:
+			for t in trucks:
+				if G.team.any(func(c): return c.in_vehicle == t): convoy = t
+		# the player is on foot: the team's truck pulls up near the parked one, and they get out and come to him
+		if L == null and convoy and absf(convoy.speed) < 0.5:
+			var ref: Node3D = last_lead if last_lead else convoy
+			var near: bool = ref == convoy or Vector2(convoy.pos.x - ref.pos.x, convoy.pos.z - ref.pos.z).length() < PARK_R
+			if near or convoy.pos.distance_to(player.pos) < PARK_R:
+				_dismount_team(convoy)
+				convoy = null
+				G.radio("lead", "Bravo dismounting. Moving to you, Six.", {"pri": 1})
 		return
 	var at_camp: bool = G.phase in ["intercept", "bringdown"] and player.pos.distance_to(fob.dish_spot) < 60.0 and craft.state == "flying"
 	var hostiles := []
@@ -672,7 +718,7 @@ func _team(dt: float) -> void:
 		var sp := 1.4 if dist < 4 else (4.4 if dist < 15 else 6.8)
 		# engage
 		var tgt: Char = null
-		var bd := 90.0
+		var bd := TEAM_RANGE
 		for a in hostiles:
 			var d = c.pos.distance_to(a.pos)
 			if d < bd and Core.terrain_los(c.center(), a.center()): bd = d; tgt = a
@@ -685,13 +731,40 @@ func _team(dt: float) -> void:
 				c.fire_cd = randf_range(0.15, 0.25)
 				if randf() < 0.18: c.fire_cd = randf_range(0.8, 1.6)
 				var from = c.center() + Vector3(0, 0.3, 0)
-				var to = tgt.center() + Vector3(randf_range(-0.5, 0.5), randf_range(-0.4, 0.4), randf_range(-0.5, 0.5))
+				G.stats.team_shots = G.stats.get("team_shots", 0) + 1
+				var hit := randf() < (TEAM_HIT_OWN if team_may_kill(tgt) else TEAM_HIT)
+				var to: Vector3 = tgt.center() + Vector3(randf_range(-0.3, 0.3), randf_range(-0.3, 0.3), randf_range(-0.3, 0.3))
+				if not hit: to = near_miss(from, tgt)
 				tracer(from + Core.fwd_of(c.yaw) * 0.7, to, Color(1.0, 0.75, 0.4))
 				G.sfx("car" + str(1 + randi() % 3), from, -8, randf_range(0.95, 1.05), 600)
-				if randf() < 0.35: damage_char(tgt, 20.0, (to - from).normalized(), "team")
+				if hit: damage_char(tgt, 20.0, (to - from).normalized(), "team")
 		else:
 			c.move_toward(goal, sp, dt, 1.2)
 		c.animate(dt)
+
+## Where a teammate's near miss ends: a metre or two to the side of / over the target, or in the dirt at its feet,
+## carried on past it, with a puff where it lands in the ground.
+func near_miss(from: Vector3, a: Char) -> Vector3:
+	var c: Vector3 = a.center()
+	var d: Vector3 = (c - from).normalized()
+	var side: Vector3 = d.cross(Vector3.UP).normalized()
+	if side == Vector3.ZERO: side = Vector3.RIGHT
+	var w: float = randf_range(TEAM_MISS.x, TEAM_MISS.y) * (1.0 if randf() < 0.5 else -1.0)
+	var p: Vector3 = c + side * w + Vector3(0, randf_range(-1.4, 1.0), 0)
+	var e: Vector3 = p + (p - from).normalized() * randf_range(2.0, 14.0)
+	var gy: float = Core.height_at(e.x, e.z)
+	if p.y < Core.height_at(p.x, p.z) + 0.05:
+		p.y = Core.height_at(p.x, p.z) + 0.02; e = p
+		impact_fx(p, Vector3.UP)
+	elif e.y < gy + 0.05:
+		e.y = gy + 0.02
+		impact_fx(e, Vector3.UP)
+	return e
+
+## The truck the player is driving or riding the gun of, if any.
+func lead_truck() -> Node3D:
+	if player.veh: return player.veh
+	return player.gun
 
 func _dismount_team(drv: Node3D) -> void:
 	# dismount next to the truck
@@ -730,8 +803,6 @@ func gun_on(v: Node3D) -> void:
 	if v.ai:
 		if team_mounted and G.team.any(func(c): return c.in_vehicle == v): _dismount_team(v)
 		v.ai = false
-	var others: Array = trucks.filter(func(t): return t != v and t.ai)
-	if team_mounted and others.size() > 0: _dismount_team(others[0])
 	player.gun = v
 	player.vel = Vector3.ZERO; player.stance = 0
 	player.yaw = v.yaw; player.pitch = 0.0
@@ -749,6 +820,15 @@ func _gun_run(v: Node3D) -> void:
 		c.set_meta("hold", c.pos)
 		var d: float = c.pos.distance_to(v.driver_door())
 		if d < bd: bd = d; best = c
+	if best == null:
+		# everyone is aboard the team's truck: one climbs out of it to drive
+		for c in G.team:
+			if not c.dead and c.in_vehicle and c.in_vehicle != v and c.in_vehicle.gun_crew != c:
+				best = c
+				var t: Node3D = c.in_vehicle
+				c.in_vehicle = null; c.visible = true
+				c.pos = t.pos + Core.right_of(t.yaw) * 1.8; c.pos.y = Core.height_at(c.pos.x, c.pos.z)
+				break
 	v.run.driver = best
 	if best: G.radio(best.role, "I have the wheel. Get on that gun, Six.", {"pri": 2})
 	else: _gun_go(v)
@@ -756,8 +836,21 @@ func _gun_run(v: Node3D) -> void:
 func _gun_go(v: Node3D) -> void:
 	v.ai = true
 	v.enter(false)
+	if extract_ready(): _gun_extract(v); return
 	v.run.go()
 	G.radio(v.run.driver.role if v.run.driver else "lead", "Moving. Fifty meters off the hull.", {"pri": 2})
+
+## Time to leave: the tech is in hand (extract phase) and no hostile occupant is left on its feet outside the hull.
+func extract_ready() -> bool:
+	if G.phase != "extract" or lz == Vector3.INF: return false
+	for a in live_aliens():
+		if a.hostile and not a.inside: return false
+	return true
+
+## The driver takes the gunner to the LZ.
+func _gun_extract(v: Node3D) -> void:
+	v.run.go_extract(lz)
+	G.radio(v.run.driver.role if v.run.driver else "lead", "Tech's secure and they're down. Hang on, Six, we're going to the LZ!", {"pri": 2})
 
 func _gun_crew(v: Node3D, dt: float) -> void:
 	var r: GunRun = v.run
