@@ -59,6 +59,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--ops": await _ops(args); return
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
 	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
@@ -1399,6 +1400,46 @@ func _craft_shot(a: Array) -> void:
 	cam.current = true
 	for k in 5: await get_tree().process_frame
 	await _save(a[2])
+	get_tree().quit()
+
+## The breach point on each species' wreck as the player walks up to it: --hatch <outdir> [species,...] [seed]
+## Saves <sp>_far (18 m, day), <sp>_near (4 m, day) and <sp>_night (8 m, night) with the mission's marking.
+func _hatch_shots(a: Array) -> void:
+	var out: String = a[1]
+	DirAccess.make_dir_recursive_absolute(out)
+	var sps: Array = (a[2] as String).split(",") if a.size() > 2 else ["grey", "insectoid", "reptilian", "nordic"]
+	seed(int(a[3]) if a.size() > 3 else 7)
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	world.build("desert")
+	var cam := Camera3D.new(); cam.fov = 60; cam.near = 0.05; cam.far = 4000; add_child(cam); cam.current = true
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	for sp in sps:
+		var c = load("res://scripts/craft.gd").new()
+		world.add_child(c)
+		c.setup(sp)
+		G.craft = c
+		c.pos = Vector3(F.x, Core.height_at(F.x, F.z), F.z)
+		c.position = c.pos; c.visible = true
+		c._settle()
+		c._set_lights(c.light_k)
+		var hm: Node3D = HatchMark.build(world, c)
+		var n: Vector3 = c.hatch_n
+		var side := Vector3.UP.cross(n).normalized()
+		var hp: Vector3 = c.hatch_p
+		print("HATCH %-10s at %s n %s height %.2f m" % [sp, hp, n, hp.y - Core.height_at(hp.x, hp.z)])
+		for v in [["far", 18.0, 0.35, 11.0], ["near", 4.0, 0.15, 11.0], ["night", 8.0, 0.25, 23.0]]:
+			world.tod = v[3]; world.update_time(0.0)
+			var cp: Vector3 = hp + n * v[1] + side * v[1] * v[2]
+			cp.y = Core.height_at(cp.x, cp.z) + 1.7
+			cam.look_at_from_position(cp, hp, Vector3.UP)
+			for k in 4: await get_tree().process_frame
+			await _save("%s/%s_%s.png" % [out, sp, v[0]])
+		hm.queue_free()
+		c.queue_free()
+		await get_tree().process_frame
+	print("HATCH SHOTS DONE")
 	get_tree().quit()
 
 ## Loading-screen sprites (web/loader/ufo_<species>.webp, drawn by web/shell.html): each species' craft on a clear
