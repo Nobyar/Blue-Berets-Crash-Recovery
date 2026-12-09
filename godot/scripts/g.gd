@@ -67,7 +67,7 @@ func wreck_foot() -> Array:
 ## Push a body of radius rad at p out of the wreck's footprint; returns p with x and z moved. A few passes, deepest
 ## circle first, so a body between two overlapping circles settles outside both instead of being bounced between them.
 func wreck_push(p: Vector3, rad: float) -> Vector3:
-	var foot := wreck_foot()
+	var foot: Array = wreck_foot() + wreck.get("escorts", [])   # the insectoid's burning escorts round it (escorts.gd)
 	for it in 3:
 		var deep := 0.0; var fi := -1
 		for i in foot.size():
