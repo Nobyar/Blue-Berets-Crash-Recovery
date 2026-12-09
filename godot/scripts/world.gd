@@ -35,6 +35,17 @@ func build(map_id: String) -> void:
 	add_child(bunker)
 	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
 
+## The preset's shadow and plant settings (Settings.QUALITY).
+func apply_quality(q: Dictionary) -> void:
+	if sun:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if int(q.splits) >= 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = float(q.sdist)
+		# two splits: the near one over the first fifth (the player, team and trucks), the far one the rest
+		sun.directional_shadow_split_1 = 0.06 if int(q.splits) >= 4 else 0.2
+	if plants: plants.set_quality(float(q.prange), bool(q.pshadow))
+	for fob in find_children("*", "Node3D", false, false):
+		if fob.has_method("set_light_shadows"): fob.set_light_shadows(bool(q.lshadow))
+
 ## Settings > plant density.
 func set_density(d: float) -> void:
 	if plants: plants.set_density(d)

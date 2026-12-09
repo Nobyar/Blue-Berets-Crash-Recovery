@@ -75,6 +75,11 @@ static func _vertex_colours(m: MeshInstance3D) -> void:
 			d.vertex_color_use_as_albedo = true
 			m.set_surface_override_material(i, d)
 
+## Settings.QUALITY lshadow: the night spotlight's shadow map is redrawn every frame it is on; the lighter presets skip it.
+func set_light_shadows(on: bool) -> void:
+	for e in lights:
+		if e[0] is SpotLight3D: (e[0] as SpotLight3D).shadow_enabled = on
+
 func tick(dt: float, night: bool) -> void:
 	t += dt
 	for e in lights:

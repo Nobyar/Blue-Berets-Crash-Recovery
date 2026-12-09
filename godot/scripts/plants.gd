@@ -92,6 +92,17 @@ func _mat_for(md: Dictionary, cache: Dictionary, fade: float = 0.0) -> Material:
 
 var dens := 1.0          # Settings plant density (preset low 0.35, medium 0.65, high 1, ultra 1.4)
 var far_mms: Array = []   # every far multimesh, thinned by visible_instance_count
+var far_mis: Array = []   # [MultiMeshInstance3D, base draw distance, casts shadow] per far tile
+
+## The preset's plant draw distance factor and whether far plants cast shadows (Settings.QUALITY prange / pshadow).
+## The near dressing round the player keeps its own reach and shadows.
+func set_quality(prange: float, pshadow: bool) -> void:
+	for e in far_mis:
+		var mi: MultiMeshInstance3D = e[0]
+		mi.visibility_range_end = float(e[1]) * prange
+		mi.visibility_range_end_margin = float(e[1]) * prange * 0.1
+		# trees keep theirs on every preset (a tree without a shadow floats); bushes and grass only on the full ones
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if e[2] and (pshadow or float(e[1]) >= 1100.0) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 ## The density setting (buildScatter(dens) in 02_world.js): far placements were baked at density 1 in random order, so
 ## showing the first dens-share of each tile thins them evenly; near scatter uses min(dens, 1.15) of its rate.
@@ -113,8 +124,11 @@ func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> 
 	var m := _floats(buf, base, s.m, n * 16)
 	var cols := PackedFloat32Array()
 	if s.c >= 0: cols = _floats(buf, base, s.c, n * 3)
-	# split into 4x4 map tiles so each tile is culled by distance on its own
-	var G := 4
+	# split into map tiles so each tile is culled by distance (and left out of the shadow cascades) on its own; a tile
+	# is about half the set's draw distance across. Whole map quarters (4x4) drew every bush in a quarter once any
+	# corner of it was in range, and cast all of them into each shadow split.
+	var vis := 260.0 if h < 0.8 else (520.0 if h < 2.5 else (1100.0 if h < 8.0 else 2400.0))
+	var G := clampi(ceili(2.0 * Core.HALF / (vis * 0.5)), 4, 16)
 	var tiles := {}
 	for i in n:
 		var o := i * 16
@@ -122,7 +136,6 @@ func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> 
 		var key := clampi(int((x + Core.HALF) / (2.0 * Core.HALF) * G), 0, G - 1) + G * clampi(int((z + Core.HALF) / (2.0 * Core.HALF) * G), 0, G - 1)
 		if not tiles.has(key): tiles[key] = []
 		tiles[key].append(i)
-	var vis := 260.0 if h < 0.8 else (520.0 if h < 2.5 else (1100.0 if h < 8.0 else 2400.0))
 	for key in tiles:
 		var ids: Array = tiles[key]
 		var mm := MultiMesh.new()
@@ -145,6 +158,7 @@ func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> 
 		mi.visibility_range_end_margin = vis * 0.1
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if s.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far_mis.append([mi, vis, bool(s.shadow)])
 		add_child(mi)
 
 # ---------------------------------------------------------------- near scatter
