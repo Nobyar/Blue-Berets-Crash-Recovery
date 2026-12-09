@@ -1571,15 +1571,26 @@ func _hatch_shots(a: Array) -> void:
 		world.add_child(c)
 		c.setup(sp)
 		G.craft = c
-		c.pos = Vector3(F.x, Core.height_at(F.x, F.z), F.z)
+		# a fresh patch of ground for each wreck (each digs its own crater), clear of buildings
+		var at: Vector3 = F + Vector3(0, 0, 160.0 * sps.find(sp))
+		for tries in 40:
+			var clear := absf(at.x) < Core.EDGE - 80 and absf(at.z) < Core.EDGE - 80
+			for col in world.colliders:
+				if Vector2(col.x - at.x, col.z - at.z).length() < 60.0: clear = false; break
+			if clear: break
+			at += Vector3(37, 0, -53)
+		c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
 		c.position = c.pos; c.visible = true
 		c._settle()
 		c._set_lights(c.light_k)
-		var hm: Node3D = HatchMark.build(world, c)
+		var tb := Time.get_ticks_usec()
+		var ch: CraftHatch = null if OS.has_environment("BB_NO_HATCH") else CraftHatch.build(world, c)
+		print("HATCH %-10s built in %.1f ms" % [sp, (Time.get_ticks_usec() - tb) / 1000.0])
+		var hm: Node3D = HatchMark.build(world, c, ch)
 		var n: Vector3 = c.hatch_n
 		var side := Vector3.UP.cross(n).normalized()
 		var hp: Vector3 = c.hatch_p
-		print("HATCH %-10s at %s n %s height %.2f m" % [sp, hp, n, hp.y - Core.height_at(hp.x, hp.z)])
+		print("HATCH %-10s at %s n %s height %.2f m  spot %s" % [sp, hp, n, hp.y - Core.height_at(hp.x, hp.z), c.hatch_how])
 		for v in [["far", 18.0, 0.35, 11.0], ["near", 4.0, 0.15, 11.0], ["night", 8.0, 0.25, 23.0]]:
 			world.tod = v[3]; world.update_time(0.0)
 			var cp: Vector3 = hp + n * v[1] + side * v[1] * v[2]
@@ -1587,7 +1598,15 @@ func _hatch_shots(a: Array) -> void:
 			cam.look_at_from_position(cp, hp, Vector3.UP)
 			for k in 4: await get_tree().process_frame
 			await _save("%s/%s_%s.png" % [out, sp, v[0]])
+		if ch and a.size() > 4 and a[4] == "blown":   # after the charge: the door thrown off, the frame left
+			ch.blow(c.hatch_stand_p)
+			world.tod = 11.0; world.update_time(0.0)
+			var cp2: Vector3 = hp + n * 7.0 + side * 2.5; cp2.y = Core.height_at(cp2.x, cp2.z) + 1.7
+			cam.look_at_from_position(cp2, hp - Vector3(0, 0.8, 0), Vector3.UP)
+			await _save("%s/%s_blown.png" % [out, sp])
+			ch.door.queue_free()
 		hm.queue_free()
+		if ch: ch.queue_free()
 		c.queue_free()
 		await get_tree().process_frame
 	print("HATCH SHOTS DONE")
@@ -2502,6 +2521,7 @@ func _reach_test(a: Array) -> void:
 	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
 	for sp in (a[2].split(",") if a.size() > 2 else ["grey", "insectoid", "reptilian", "nordic"]):
 		var ok := 0; var n := 0; var dsum := 0.0; var cov_in := 0; var cov_n := 0; var wrecks_ok := 0
+		var how := {"fit": 0, "open": 0, "loose": 0, "edge": 0}
 		for s in seeds:
 			seed(1000 + s)
 			var c = load("res://scripts/craft.gd").new()
@@ -2518,6 +2538,7 @@ func _reach_test(a: Array) -> void:
 			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
 			c.position = c.pos; c.visible = true
 			c._settle()
+			how[c.hatch_how] = how.get(c.hatch_how, 0) + 1
 			G.wreck = {"pos": c.pos, "R": c.R, "species": sp}
 			if c.has_method("footprint"): G.wreck.foot = c.footprint()
 			var pl = load("res://scripts/player.gd").new()
@@ -2561,7 +2582,7 @@ func _reach_test(a: Array) -> void:
 			c.queue_free()
 			await get_tree().process_frame
 		var pct := 100.0 * cov_in / maxf(1.0, cov_n)
-		print("REACH %-10s wrecks with a reachable hatch %d/%d  straight walks that got there %d/%d  mean closest %.1f m  low hull covered %.0f%%" % [sp, wrecks_ok, seeds, ok, n, dsum / n, pct])
+		print("REACH %-10s wrecks with a reachable hatch %d/%d  straight walks that got there %d/%d  mean closest %.1f m  low hull covered %.0f%%  hatch spot %s" % [sp, wrecks_ok, seeds, ok, n, dsum / n, pct, how])
 		if wrecks_ok < seeds: bad += 1
 	print("REACH DONE ", "PASS" if bad == 0 else "FAIL")
 	get_tree().quit(bad)
