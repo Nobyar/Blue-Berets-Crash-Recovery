@@ -38,6 +38,8 @@ func build() -> void:
 		_vertex_colours(m)
 	windmill = scn.find_child("windmill", true, false) as Node3D
 	turbine = scn.find_child("turbine", true, false) as Node3D
+	var mg := Mk.merge_static(scn, [windmill, turbine])   # the camp's fixed kit, one mesh per material per block
+	print("fob merge: %d parts -> %d surfaces" % mg)
 	for c in W.cols:
 		G.world.colliders.append({"x": c[0], "z": c[1], "hw": c[2], "hd": c[3], "cs": cos(c[4]), "sn": sin(c[4]), "rad": Vector2(c[2], c[3]).length(), "y0": c[5], "y1": c[6]})
 	if W.dish:
