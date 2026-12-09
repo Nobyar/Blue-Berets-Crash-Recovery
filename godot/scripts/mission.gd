@@ -462,8 +462,8 @@ func _spawn_occupants(c: Node3D) -> void:
 			out.call("stalk", {"hostile": true}); mk.call("stalk", {"hostile": true, "delay": 1.0})
 			var d: Char = out.call("playdead", {"hostile": false}); d.pose = "down"; d.fall_over(Vector3.FORWARD)
 		"nordic":
-			out.call("plead", {})
-			for i in 2: mk.call("plead", {"delay": i * 1.5})
+			# all three wait in the dark behind the hatch and step out one after another once it is blown
+			for i in 3: mk.call("plead", {"delay": i * NORDIC_GAP})
 
 func _release_occupants() -> void:
 	for a in G.aliens:
@@ -472,10 +472,14 @@ func _release_occupants() -> void:
 			a.delay = maxf(0.05, a.delay)
 
 func _alien_ai(a: Char, dt: float) -> void:
-	if a.dead or a.captured: return
+	if a.dead or a.captured: a.emerge = {}; return
 	if a.inside: return
+	if not a.emerge.is_empty(): _emerge_tick(a, dt); return
 	if a.delay > 0:
 		a.delay -= dt
+		if a.delay <= 0 and a.kind == "nordic":
+			_emerge_start(a)
+			return
 		if a.delay <= 0:
 			a.hidden = false; a.visible = true
 			var hp_: Vector3 = craft.hatch_p
@@ -537,6 +541,122 @@ func _alien_ai(a: Char, dt: float) -> void:
 				a.beh = "stalk"; a.hostile = true; a.dead = false; a.pose = "stand"
 				a.basis = Basis(Vector3.UP, a.yaw)
 				G.radio("a1", "Contact! The dead one is up!")
+
+# ---------------------------------------------------------------- Nordics stepping out of the blown hatch
+const NORDIC_GAP := 2.2        # seconds between one Nordic and the next stepping out
+const EMERGE_DEPTH := 2.4      # metres inside the hull each one starts, in the dark behind the opening
+const EMERGE_SPEED := 0.85     # m/s: an unhurried, deliberate walk
+const EMERGE_OUT := 3.8        # metres out from the hatch where each one stops and stands
+const EMERGE_SPREAD := 1.7     # metres between them, side by side, facing the player
+const STEP_DOWN := 0.35       # a sill higher than this over the ground is stepped off, not walked down
+const DOOR_H := 2.0            # opening height when the hatch has no CraftHatch.OPEN size
+const SCOLD := ["You reached into the sky and tore us out of it.", "We came only to watch. We meant you no harm.", "You burned us for looking at you.", "Is this how your kind greets a guest?", "You have broken something you cannot understand.", "We will remember this. We will remember you."]
+
+var scolded := false
+
+## Builds the walk out for one Nordic: from the dark inside the hull, through the middle of the opening, down to the
+## ground, then out to its own spot. Inside the hull it walks on the floor level of the opening's sill; past the hatch
+## it walks on the ground (Core.height_at), and the step from the sill to the ground is eased over a metre.
+func _emerge_start(a: Char) -> void:
+	var n: Vector3 = craft.hatch_n
+	var hp_: Vector3 = craft.hatch_p
+	var side := Vector3.UP.cross(n).normalized()
+	var oh := DOOR_H
+	var open_v: Variant = _hatch_open_size()
+	if open_v is Vector2: oh = (open_v as Vector2).y
+	var sill: float = hp_.y - oh * 0.5
+	var g_door := Core.height_at(hp_.x + n.x * 0.6, hp_.z + n.z * 0.6)
+	sill = maxf(sill, g_door)   # a sill sunk below the ground outside just means they walk out level
+	var idx := 0
+	for o in G.aliens:
+		if o == a: break
+		if o.kind == "nordic" and (not o.emerge.is_empty() or (not o.hidden and not o.inside)): idx += 1
+	var lane: float = [0.0, -1.0, 1.0, -2.0, 2.0][idx % 5] * EMERGE_SPREAD
+	var stand := Vector3(hp_.x, 0, hp_.z) + n * EMERGE_OUT + side * lane
+	if G.has_method("wreck_push"): stand = G.wreck_push(stand, 0.6)
+	stand.y = Core.height_at(stand.x, stand.z)
+	var path: Array[Vector3] = [
+		Vector3(hp_.x, sill, hp_.z) - n * EMERGE_DEPTH,
+		Vector3(hp_.x, sill, hp_.z) + n * 0.4,
+		Vector3(hp_.x, 0, hp_.z) + n * 1.6 + side * lane * 0.4,
+		stand]
+	# a walkable chamber behind the hatch (when there is one) gives its own route from the room out through the door
+	var ch: Variant = get("chamber")
+	if ch != null and is_instance_valid(ch) and ch.has_method("exit_path"):
+		var cp: Array = ch.exit_path(path[0])
+		if cp.size() >= 2:
+			path.assign(cp); path.append(stand)
+			if "floor_y" in ch: sill = maxf(float(ch.floor_y), g_door)
+	a.emerge = {"path": path, "i": 1, "sill": sill, "hp": hp_, "n": n}
+	a.hidden = false; a.visible = true
+	a.pose = "stand"
+	a.pos = path[0]
+	a.yaw = Core.yaw_to(n.x, n.z)
+	a.position = a.pos
+
+func _hatch_open_size() -> Variant:
+	var cls: Variant = load("res://scripts/craft_hatch.gd") if ResourceLoader.exists("res://scripts/craft_hatch.gd") else null
+	if cls != null and "OPEN" in cls:
+		var o: Dictionary = cls.OPEN
+		if o.has(craft.species): return o[craft.species]
+	return null
+
+## Ground under a Nordic on its way out: the sill level while it is still inside the hatch plane, the ground past it,
+## with the step down eased over the first metre outside.
+## A sill well above the ground (the Nordic door sits 0.4-1.8 m up the hull) is stepped off: it falls under gravity
+## while still walking forward, instead of gliding down.
+func _emerge_y(a: Char, p: Vector3, dt: float) -> float:
+	var e: Dictionary = a.emerge
+	var out_d: float = (p - (e.hp as Vector3)).dot(e.n as Vector3)
+	var g := Core.height_at(p.x, p.z)
+	if e.has("fall_t"):
+		e.fall_t += dt
+		return maxf(g, float(e.sill) - 0.5 * 9.81 * float(e.fall_t) * float(e.fall_t))
+	if out_d <= 0.0: return e.sill
+	if float(e.sill) - g > STEP_DOWN:
+		if out_d < 0.45: return e.sill
+		e.fall_t = 0.0
+		return e.sill
+	return lerpf(e.sill, g, Core.sstep(0.0, 1.0, out_d))
+
+func _emerge_tick(a: Char, dt: float) -> void:
+	var e: Dictionary = a.emerge
+	var path: Array[Vector3] = e.path
+	var i: int = e.i
+	var goal: Vector3 = path[i]
+	var d := Vector2(goal.x - a.pos.x, goal.z - a.pos.z)
+	var step := EMERGE_SPEED * dt
+	if d.length() <= step:
+		a.pos.x = goal.x; a.pos.z = goal.z
+		e.i = i + 1
+		if e.i >= path.size():
+			# out: stand in the open facing the soldiers, arms as they hold them, and speak into their heads
+			a.emerge = {}
+			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
+			a.vel = Vector3.ZERO; a.speed_now = 0.0
+			a.face(player.pos, 1.0)
+			_scold(a)
+			return
+	else:
+		var v := d.normalized() * EMERGE_SPEED
+		a.pos.x += v.x * dt; a.pos.z += v.y * dt
+		a.vel = Vector3(v.x, 0, v.y)
+		a.yaw = lerp_angle(a.yaw, Core.yaw_to(v.x, v.y), minf(1.0, dt * 4.0))
+	a.speed_now = EMERGE_SPEED
+	a.pos.y = _emerge_y(a, a.pos, dt)
+
+## The first Nordic out speaks into every head at the site: it scolds them for shooting its ship down. Mind lines
+## (role "mind") show as subtitles until the voice pack is regenerated.
+func _scold(a: Char) -> void:
+	if scolded: return
+	scolded = true
+	var lines: Array = SCOLD.duplicate()
+	lines.shuffle()
+	var pick: Array = [lines[0], lines[1], SCOLD[5]] if lines[0] != SCOLD[5] and lines[1] != SCOLD[5] else [lines[0], lines[1], lines[2]]
+	if G.amb: G.amb.play("h_whisper", 1.4)
+	for k in pick.size():
+		later(0.3 + k * 0.2, func(): if not a.dead: G.radio("mind", pick[k], {"pri": 3}))
+	later(9.0, func(): G.radio("a1", "Did everybody hear that? In my head. It spoke in my head.", {"pri": 2}))
 
 func _nearest_human(p: Vector3) -> Array:
 	var best: Variant = null

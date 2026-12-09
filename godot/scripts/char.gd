@@ -33,6 +33,7 @@ var down_t := 0.0
 var in_vehicle: Node3D = null
 var static_spot := false
 var stun := 0.0          # seconds dazed by a flashbang
+var emerge := {}         # stepping out of the blown hatch (mission._emerge_tick): path, floor, progress
 
 # joints
 var hips: Node3D
