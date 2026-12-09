@@ -20,7 +20,9 @@ var vel := Vector3.ZERO
 var yaw := 0.0
 var speed_now := 0.0
 var phase_t := 0.0
-var pose := "stand"      # stand | kneel | plead | down | sit
+var pose := "stand"      # stand | kneel | plead | down | sit | ride
+var straddle := 0.0      # ride: boot height over the Char's origin (the snowmobile's running boards)
+var grips: Array = []    # ride: the two handlebar grips (left, right) in the Char's own frame
 var aim := 0.0
 var fire_cd := 1.0
 var target_pos := Vector3.INF
@@ -214,7 +216,7 @@ func _animate_joints(dt: float) -> void:
 			arm_l.rotation = Vector3(-1.2, 0, -0.3); arm_r.rotation = Vector3(-1.2, 0, 0.3)
 			fore_l.rotation.x = -0.6; fore_r.rotation.x = -0.6
 		return
-	if pose == "sit":
+	if pose == "sit" or pose == "ride":
 		hips.position.y = H * 0.32
 		leg_l.rotation.x = -1.5; leg_r.rotation.x = -1.5; shin_l.rotation.x = 1.5; shin_r.rotation.x = 1.5
 		return
