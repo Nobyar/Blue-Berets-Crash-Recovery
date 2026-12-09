@@ -624,6 +624,7 @@ func _aliens(dt: float) -> void:
 # ---------------------------------------------------------------- team
 func _team(dt: float) -> void:
 	if player.gun and player.gun.run == null and G.wreck.has("pos") and not player.dead: _gun_run(player.gun)
+	if player.gun and player.gun.run and player.gun.run.state in ["approach", "hold", "lap"] and extract_ready(): _gun_extract(player.gun)
 	for v in trucks:
 		if v.run: _gun_crew(v, dt)
 		if v.gun_crew: _crew_gun(v, dt)
@@ -765,8 +766,21 @@ func _gun_run(v: Node3D) -> void:
 func _gun_go(v: Node3D) -> void:
 	v.ai = true
 	v.enter(false)
+	if extract_ready(): _gun_extract(v); return
 	v.run.go()
 	G.radio(v.run.driver.role if v.run.driver else "lead", "Moving. Fifty meters off the hull.", {"pri": 2})
+
+## Time to leave: the tech is in hand (extract phase) and no hostile occupant is left on its feet outside the hull.
+func extract_ready() -> bool:
+	if G.phase != "extract" or lz == Vector3.INF: return false
+	for a in live_aliens():
+		if a.hostile and not a.inside: return false
+	return true
+
+## The driver takes the gunner to the LZ.
+func _gun_extract(v: Node3D) -> void:
+	v.run.go_extract(lz)
+	G.radio(v.run.driver.role if v.run.driver else "lead", "Tech's secure and they're down. Hang on, Six, we're going to the LZ!", {"pri": 2})
 
 func _gun_crew(v: Node3D, dt: float) -> void:
 	var r: GunRun = v.run

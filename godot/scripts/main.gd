@@ -84,6 +84,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--guncrew": await _guncrew_test(args); return
 	if args.size() > 0 and args[0] == "--gunbtn": await _gunbtn_test(args); return
 	if args.size() > 0 and args[0] == "--gunwalk": await _gunwalk_test(args); return
+	if args.size() > 0 and args[0] == "--gunextract": await _gunextract_test(args); return
 	if args.size() > 0 and args[0] == "--gunmark": await _gunmark_test(args); return
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
@@ -3018,4 +3019,65 @@ func _gunwalk_test(a: Array) -> void:
 			G.wreck = {}
 			for c in G.team: c.in_vehicle = null; c.visible = true
 	print("GUNWALK %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
+	get_tree().quit()
+
+## Back on the .50 after the tech is tagged: a teammate takes the wheel and runs the gunner to the LZ. "late" = a
+## hostile is still up when the player mounts (the usual standoff run), and is killed 15 s in. Reports the time to the
+## LZ, top and mean speed, the hardest speed change, and whether the sortie ends there.
+## run.sh -- --gunextract <map> [late] [out]
+func _gunextract_test(a: Array) -> void:
+	map_sel = a[1]
+	var late: bool = a.size() > 2 and a[2] == "late"
+	var out: String = a[3] if a.size() > 3 else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	playing = false
+	G.god = true
+	world.tod = 15.0; world.update_time(0.0)
+	var M = G.mission; var P = G.player
+	var v = M.trucks[0]
+	var c = G.craft
+	c.visible = false; c.set_process(false); c.crashed = true
+	var fwd: Vector3 = Core.fwd_of(v.yaw)
+	var W: Vector3 = v.pos + fwd * 300.0; W.y = Core.height_at(W.x, W.z)
+	# the truck where a gun run leaves it: out on the standoff ring
+	v.pos = W - fwd * 70.0; v.pos.y = Core.height_at(v.pos.x, v.pos.z); v._place(0.0)
+	G.wreck = {"pos": W, "R": 15.0, "species": "grey"}
+	var F: Vector3 = Core.LM.fob
+	var dv := Vector2(F.x - W.x, F.z - W.z).normalized()
+	M.lz = Vector3(clampf(W.x + dv.x * 230, -Core.EDGE + 50, Core.EDGE - 50), 0, clampf(W.z + dv.y * 230, -Core.EDGE + 50, Core.EDGE - 50))
+	M.lz.y = Core.height_at(M.lz.x, M.lz.z)
+	M._build_lz()
+	G.phase = "extract"
+	for i in G.team.size():
+		var tm: Char = G.team[i]
+		tm.pos = v.pos + Core.right_of(v.yaw) * (4.0 + i); tm.pos.y = Core.height_at(tm.pos.x, tm.pos.z)
+	var foe: Char = null
+	if late:
+		foe = Char.new(); world.add_child(foe)
+		foe.setup("grey", W + Vector3(30, 0, 0), {"beh": "plead", "hostile": true, "hidden": false, "inside": false, "hp": 1.0e9})
+		G.aliens.append(foe)
+	P.spawn_at(v.rear_step(), v.yaw)
+	M.gun_on(v)
+	print("gunextract: on the gun %s, truck %.0f m from the LZ, hostile up: %s" % [P.gun == v, Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length(), late])
+	var t0: float = G.t
+	var t_go := -1.0
+	var vmax := 0.0; var vsum := 0.0; var n := 0; var jerk := 0.0; var pv: float = v.speed
+	var shot := false
+	while G.t - t0 < 150.0 and G.phase != "done":
+		if late and foe and not foe.dead and G.t - t0 > 15.0: foe.dead = true; foe.visible = false; print("gunextract: hostile down at %.1f s, state %s" % [G.t - t0, v.run.state if v.run else "-"])
+		if foe: foe.hp = foe.hp if foe.dead else 1.0e9
+		_tick1(1.0 / 30.0)
+		if t_go < 0 and v.run and v.run.state == "extract": t_go = G.t - t0
+		if t_go >= 0:
+			vmax = maxf(vmax, v.speed); vsum += v.speed; n += 1
+			jerk = maxf(jerk, absf(v.speed - pv) * 30.0)
+			if OS.has_environment("BB_DBG") and n % 30 == 0: print("  t %.0f speed %.1f state %s d %.0f" % [G.t - t0, v.speed, v.run.state, Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length()])
+			if absf(v.speed - pv) * 30.0 > 20.0 and OS.has_environment("BB_DBG"): print("  bump at %.1f s: %.1f -> %.1f m/s at %s" % [G.t - t0, pv, v.speed, v.pos])
+			if out != "" and not shot and v.speed > 12.0: shot = true; await _save(out + "/1_extract_run.png")
+		pv = v.speed
+	var d: float = Vector2(v.pos.x - M.lz.x, v.pos.z - M.lz.z).length()
+	print("gunextract: extract run started %s; after %.1f s: %.1f m from the LZ, sortie %s; top %.1f m/s, mean %.1f m/s, hardest speed change %.1f m/s2" % ["at %.1f s" % t_go if t_go >= 0 else "never", G.t - t0, d, "ended (debrief)" if G.phase == "done" else "still on", vmax, vsum / maxf(1, n), jerk])
+	var ok: bool = G.phase == "done" and t_go >= 0
+	print("GUNEXTRACT %s" % ["PASS" if ok else "FAIL"])
 	get_tree().quit()
