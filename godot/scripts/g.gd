@@ -3,7 +3,7 @@ extends Node
 
 const ROLES := {
 	"lead": {"name": "ACTUAL", "col": Color(0.55, 0.85, 1.0)},
-	"viewer": {"name": "ORACLE", "col": Color(0.85, 0.7, 1.0)},
+	"viewer": {"name": "PSIONIC ASSET", "col": Color(0.85, 0.7, 1.0)},
 	"weapons": {"name": "HAMMER", "col": Color(1.0, 0.7, 0.4)},
 	"a1": {"name": "BRAVO-1", "col": Color(0.7, 1.0, 0.7)},
 	"a2": {"name": "BRAVO-2", "col": Color(0.7, 1.0, 0.7)},
