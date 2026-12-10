@@ -116,6 +116,10 @@ func open() -> void:
 	for k in craft.hull_meshes.size():
 		if _cut[k] != null: (craft.hull_meshes[k] as MeshInstance3D).mesh = _cut[k]
 	G.wreck["chamber"] = self
+	# the hull's walking mask (hull_mask.gd) holds everyone off the skin everywhere but here: open the way up the ramp
+	# to the doorway, as wide as the door (the chamber's own walls take over at the mouth), so no one on the ramp
+	# leans into the hull beside the door frame
+	if craft.mask: craft.mask.carve(to_w(0, 0, mouth + 0.3), to_w(0, 0, mouth - ramp_len - 1.5), door_w * 0.5)
 	# the hatch's dark stand-in opening: the room is the way in now
 	var vm = hatch.get("void_mi") if hatch and is_instance_valid(hatch) else null
 	if vm and is_instance_valid(vm): vm.queue_free()
@@ -408,6 +412,14 @@ func claims(p: Vector3) -> bool:
 	var q := to_l(p)
 	for P in polys:
 		if Geometry2D.is_point_in_polygon(Vector2(q.x, q.z), P.pts): return true
+	return false
+
+## Is world p inside a walled outline (the sill, passage or room), where the chamber's walls alone hold a body?
+func walled(p: Vector3) -> bool:
+	if not opened: return false
+	var q := to_l(p)
+	for P in polys:
+		if P.walls and Geometry2D.is_point_in_polygon(Vector2(q.x, q.z), P.pts): return true
 	return false
 
 ## Floor height under world x/z inside the chamber, or NAN outside it.

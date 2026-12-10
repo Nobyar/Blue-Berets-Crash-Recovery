@@ -65,6 +65,8 @@ static func hull_edge(d: Vector3) -> float:
 		var off := absf(c.cross(Vector2(d.x, d.z)))
 		var fr: float = f.z
 		if off < fr: e = maxf(e, along + sqrt(fr * fr - off * off))
+	var m = G.wreck.get("mask")
+	if m and m.ready: e = maxf(e, m.edge(W, d))
 	return maxf(e, 4.0)
 
 ## The firing spot: STANDOFF off the hull, preferring the hatch side (where the occupants come out), a short drive
