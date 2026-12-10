@@ -2,14 +2,13 @@ class_name Horror
 extends Node
 ## The horror director (06_game.js "horror director"): dread that builds near a live wreck, a handful of scares while
 ## the site is secured (a light inside the hull, Bravo-Two's helmet camera dropping out, something crossing ahead,
-## the viewer's whispers, a sudden silence, the body bag that moves, a look through an occupant's eyes), whispers and
-## words in the player's head, false contacts on the compass and map, play-dead occupants that are gone when you look
-## back, and one final event at extraction (the wreck powers up, a second craft, or every light dies).
+## the viewer's whispers, a sudden silence, the body bag that moves, a look through an occupant's eyes), whispers in
+## the player's head (sound only, no words on screen), false contacts on the compass and map, play-dead occupants that
+## are gone when you look back, and one final event at extraction (the wreck powers up, a second craft, or every light dies).
 ## Off when Settings > Accessibility > "Horror events & psionic distortion" is off.
 
 const SCARES := ["light", "cam", "cross", "whisper", "silence", "bag", "eyes"]
 const JAM := {"grey": 0.5, "insectoid": 0.15, "reptilian": 0.1, "nordic": 0.75}   # SPECIES[..].jam in 05_craft.js
-const HEAD_LINES := ["…", "behind you", "below", "leave it", "it remembers you"]
 
 var v := 0.0             # dread: drives the screen distortion, compass drift and whispers
 var near := 0.0
@@ -33,8 +32,6 @@ var final_ev := ""
 var power_t := 0.0        # the wreck powering up
 var power := 0.0
 var flyby: Node3D = null
-var head_text := ""
-var head_t := 0.0
 var cam_t := -1.0         # helmet camera feed: seconds since it opened, -1 when closed
 var cam_vp: SubViewport
 var cam_cam: Camera3D
@@ -66,15 +63,15 @@ func on_kill(a: Char) -> void:
 func _play(key: String, gain: float, at := Vector3.INF) -> void:
 	if G.amb: G.amb.play(key, gain, at)
 
-func say_head(t: String, dur := 5.0) -> void:
-	head_text = t; head_t = dur
+## A louder whisper close in. Sound only: no words go on screen.
+func say_head() -> void:
 	_play("h_whisper", 1.6)
 
 # ---------------------------------------------------------------- the scares
 func run_scare(id: String) -> bool:
 	var m = G.mission
 	var c = G.craft
-	if G.wreck.is_empty() or c == null: return false
+	if not G.wreck.has("pos") or c == null: return false
 	var P = G.player
 	match id:
 		"light":
@@ -162,7 +159,7 @@ func cam_texture() -> Texture2D:
 
 ## Extraction: one of three endings to the site.
 func final_event() -> void:
-	if not on() or G.wreck.is_empty(): return
+	if not on() or not G.wreck.has("pos"): return
 	final_ev = G.pick(["powerup", "second", "lightsout"])
 	_final(final_ev)
 
@@ -208,14 +205,13 @@ func tick(dt: float) -> void:
 	silence_t = maxf(0.0, silence_t - dt)
 	flick = maxf(0.0, flick - dt)
 	lights_out = maxf(0.0, lights_out - dt)
-	head_t = maxf(0.0, head_t - dt)
 	if lights_out > 0: P.light_on = false
 	var alive := 0.0
 	near = 0.0
-	if not w.is_empty() and c:
+	if w.has("pos") and c:
 		near = clampf(1.0 - P.pos.distance_to(w.pos) / 130.0, 0.0, 1.0)
 		alive = clampf(c.light_k / 0.35, 0.0, 1.0) if c.state == "wrecked" else 0.0
-	var jam: float = JAM.get(w.species, 0.5) if not w.is_empty() else 0.0
+	var jam: float = JAM.get(w.species, 0.5) if w.has("pos") else 0.0
 	v = lerpf(v, near * (0.35 + jam * 0.9) * alive if on() else 0.0, minf(1.0, dt * 0.8))
 	# the wreck powering up: tremors, sparks, and a pulse every nine seconds
 	if power_t > 0:
@@ -246,7 +242,7 @@ func tick(dt: float) -> void:
 		if flyby.pos.distance_to(P.pos) > 2200: flyby.queue_free(); flyby = null
 	_cam_tick(dt)
 	_eye_tick(dt)
-	if not on() or w.is_empty():
+	if not on() or not w.has("pos"):
 		false_c.clear()
 		return
 	_playdead(dt)
@@ -257,10 +253,7 @@ func tick(dt: float) -> void:
 	if whisper_t <= 0 and v > 0.2:
 		whisper_t = randf_range(12, 26)
 		_play("h_whisper", randf_range(0.8, 1.4))
-		if randf() < 0.3:
-			var ls: Array = HEAD_LINES.duplicate()
-			if w.species == "nordic": ls[3] = "beautiful, is it not"
-			say_head(G.pick(ls), 2.5)
+		if randf() < 0.3: say_head()
 	if v > 0.35 and randf() < dt * 0.25 and false_c.size() < 4:
 		false_c.append({"x": P.pos.x + randf_range(-200, 200), "z": P.pos.z + randf_range(-200, 200), "t": G.t + randf_range(3, 8)})
 	false_c = false_c.filter(func(f): return f.t > G.t)
@@ -290,7 +283,7 @@ func _cam_tick(dt: float) -> void:
 	if cam_src and is_instance_valid(cam_src):
 		var hp: Vector3 = cam_src.head.global_position if cam_src.head else cam_src.pos + Vector3(0, 1.7, 0)
 		cam_cam.global_position = hp + Core.fwd_of(cam_src.yaw) * 0.25
-		var tgt: Vector3 = G.wreck.pos if not G.wreck.is_empty() else hp + Core.fwd_of(cam_src.yaw)
+		var tgt: Vector3 = G.wreck.pos if G.wreck.has("pos") else hp + Core.fwd_of(cam_src.yaw)
 		var look := hp.lerp(tgt, 1.0)
 		if look.distance_to(hp) > 0.5: cam_cam.look_at(look + Vector3(0, 1.0, 0), Vector3.UP)
 		cam_cam.rotation.z = sin(G.t * 2.3) * 0.03

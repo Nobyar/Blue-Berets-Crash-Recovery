@@ -56,6 +56,8 @@ var hatch_n := Vector3.ZERO
 var hatch_sn := Vector3.ZERO   # the skin's own normal at the hatch (hatch_n is its level part): the hatch model sits on it
 var hatch_how := ""   # how the hatch spot was found: fit (whole door on skin), loose (skin at its centre), edge (fallback)
 var wreck_tm: TriangleMesh     # the wreck's skin as found by the hatch search, for bending the hatch model onto it
+var mask: HullMask             # where no body can stand round the wreck (hull_mask.gd), built from wreck_tm at settle
+var _mask_staged := false
 var smoke: CPUParticles3D
 var fire: CPUParticles3D
 var trail: CPUParticles3D
@@ -560,7 +562,9 @@ func _settle(staged := false) -> void:
 	hatch_p = pos + side * rim
 	hatch_p.y = maxf(Core.height_at(hatch_p.x, hatch_p.z) + 1.0, pos.y + 0.3)
 	hatch_n = side
-	_hatch_on_skin(side)
+	_mask_staged = staged
+	await _hatch_on_skin(side)
+	if not is_inside_tree(): return
 	hatch_stand_p = hatch_stand()
 	_route.clear()
 	if staged:
@@ -699,6 +703,15 @@ func _hatch_on_skin(side: Vector3) -> void:
 		faces.append_array(xf * (_wreck_prep[k][2] as PackedVector3Array))
 	var tm := TriangleMesh.new()
 	tm.create_from_faces(faces)
+	# the hull's walking mask from the same faces (HullMask), before the search, which tests standing spots against it
+	if mask == null or not mask.ready:
+		var bb := AABB(faces[0], Vector3.ZERO)
+		for q in faces: bb = bb.expand(q)
+		mask = HullMask.new(tm, bb)
+		if _mask_staged:
+			while not mask.step(): await get_tree().process_frame
+			if not is_inside_tree(): return
+		else: mask.build_now()
 	# first pass wants an upright patch of side; the second takes the curve of a belly too (a long hull lying on the
 	# ground shows mostly underside at standing height)
 	# and first of all a patch big enough for the species' hatch (CraftHatch.SIZE): no door on a thin rim or a corner
@@ -724,6 +737,7 @@ func _foot_edge(dir: Vector3) -> float:
 		var t := cx * dir.x + cz * dir.z
 		var q := f.z * f.z - (cx * cx + cz * cz - t * t)
 		if q > 0: e = maxf(e, t + sqrt(q))
+	if mask and mask.ready: e = maxf(e, mask.edge(pos, dir))
 	return e if e > 0 else R * 0.8
 
 ## Where the player stands to work the hatch: just outside the footprint, in front of it.
@@ -738,6 +752,7 @@ func _stand_for(hp: Vector3, hn: Vector3, foot: Array) -> Vector3:
 			if d.length() < f.z + 0.45:
 				var n := d.normalized() if d.length() > 0.01 else Vector2(hn.x, hn.z)
 				p.x = f.x + n.x * (f.z + 0.45); p.z = f.y + n.y * (f.z + 0.45)
+		if mask and mask.ready: p = mask.push(p, 0.45)
 	p.y = Core.height_at(p.x, p.z)
 	return p
 
@@ -789,6 +804,7 @@ func _plan_route(foot: Array) -> void:
 		var inside := false
 		for f: Vector3 in foot:
 			if Vector2(q.x - f.x, q.z - f.y).length() < f.z + 0.2: inside = true
+		if mask and mask.ready and mask.near(q.x, q.z, 0.3): inside = true
 		if not inside or keep.is_empty(): keep.append(Vector3(q.x, Core.height_at(q.x, q.z), q.z))
 	# Dijkstra from the standing spot over straight walks that clear the hull
 	var n := keep.size()
@@ -812,7 +828,7 @@ func _seg_hits_foot(a: Vector3, b: Vector3, foot: Array) -> bool:
 	for f: Vector3 in foot:
 		var c := Vector2(f.x, f.y)
 		if Geometry2D.get_closest_point_to_segment(c, A, B).distance_to(c) < f.z + 0.2: return true
-	return false
+	return mask != null and mask.ready and mask.seg_hits(a, b, 0.2)
 
 ## Close enough to the hatch to place the breaching charge: 4.5 m from it, or right at its standing spot (under an
 ## overhanging hull the hatch itself can be a little further than 4.5 m from anywhere the player can stand).

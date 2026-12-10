@@ -169,10 +169,6 @@ func _draw() -> void:
 			if absf(rad_to_deg(fd)) > span / 2: continue
 			var fx := cx + rad_to_deg(fd) / span * cw
 			draw_colored_polygon(PackedVector2Array([Vector2(fx, cy - 14), Vector2(fx - 6, cy - 23), Vector2(fx + 6, cy - 23)]), Color(1, 0.19, 0.19))
-		# words in the player's head
-		if hz.head_t > 0:
-			var ha := clampf(hz.head_t, 0.0, 1.0) * (0.75 + 0.25 * sin(G.t * 9.0))
-			_txt(hz.head_text, Vector2(W / 2 - 300, H * 0.42), 26, Color(0.85, 0.8, 1.0, ha * 0.8), HORIZONTAL_ALIGNMENT_CENTER, 600)
 		# Bravo-Two's helmet camera
 		var ctex: Texture2D = hz.cam_texture()
 		if ctex:

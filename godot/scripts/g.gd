@@ -3,7 +3,7 @@ extends Node
 
 const ROLES := {
 	"lead": {"name": "ACTUAL", "col": Color(0.55, 0.85, 1.0)},
-	"viewer": {"name": "ORACLE", "col": Color(0.85, 0.7, 1.0)},
+	"viewer": {"name": "PSIONIC ASSET", "col": Color(0.85, 0.7, 1.0)},
 	"weapons": {"name": "HAMMER", "col": Color(1.0, 0.7, 0.4)},
 	"a1": {"name": "BRAVO-1", "col": Color(0.7, 1.0, 0.7)},
 	"a2": {"name": "BRAVO-2", "col": Color(0.7, 1.0, 0.7)},
@@ -68,9 +68,16 @@ func wreck_foot() -> Array:
 ## circle first, so a body between two overlapping circles settles outside both instead of being bounced between them.
 func wreck_push(p: Vector3, rad: float) -> Vector3:
 	# in the opened chamber (its ramp, passage and room) its walls hold a body, not the hull's footprint
+	# (on its ramp, which has no walls, the hull's mask still holds a body to the lane up to the door)
 	var ch = wreck.get("chamber")
-	if ch and ch.claims(p): return ch.push(p, rad)
-	var foot: Array = wreck_foot() + wreck.get("escorts", [])   # the insectoid's burning escorts round it (escorts.gd)
+	var m = wreck.get("mask")
+	if ch and ch.claims(p):
+		p = ch.push(p, rad)
+		if ch.walled(p) or not (m and m.ready): return p
+	# the hull itself: its skin's mask (hull_mask.gd) where it is built, else the footprint circles
+	var foot: Array = wreck.get("escorts", [])   # the insectoid's burning escorts round it (escorts.gd)
+	if m and m.ready: p = m.push(p, rad)
+	else: foot = wreck_foot() + foot
 	for it in 3:
 		var deep := 0.0; var fi := -1
 		for i in foot.size():
