@@ -173,20 +173,102 @@ func sill_front() -> PackedVector3Array:
 	for k in 5: out.append(global_transform * _b(Vector3(lerpf(-op.x, op.x, k / 4.0), y, 0.16)))
 	return out
 
-## The charge went off: the door is thrown out and lands on the ground in front, the dark behind it shows.
-func blow(stand: Vector3) -> void:
+## Where the blown door may not land: the walk to and from the doorway, in a frame at the foot of the way in
+## (x to the side, y out from the hull along the ground, metres). The ramp (or flat approach) from the foot back up to
+## the mouth, the fan the occupants spread over as they step off its foot (Chamber.exit_path: lanes up to 1.5 x 1.6 m
+## out to the side, 2.6 m on), and the straight approach out front, all with some room round them.
+const LANE_X := 3.0        # half width of the walk-out fan at its far end (lanes reach 2.4 m; a body is 0.6 across)
+const FAN_D := 3.2         # how far past the ramp's foot that fan runs
+const APPROACH := [1.1, 9.0]   # straight-on approach to the foot: half width, length
+const DOOR_GAP := 0.5      # the door's nearest edge stays at least this far out of the walk
+static func walk_zone(ramp_len: float, half_w: float) -> Array[PackedVector2Array]:
+	var w := maxf(half_w, 0.7) + 0.3
+	var back := ramp_len + 1.5   # up the ramp and on into the doorway
+	return [
+		PackedVector2Array([Vector2(-w, -back), Vector2(w, -back), Vector2(w, 0.0), Vector2(-w, 0.0)]),
+		PackedVector2Array([Vector2(-w, 0.0), Vector2(w, 0.0), Vector2(LANE_X, FAN_D), Vector2(-LANE_X, FAN_D)]),
+		PackedVector2Array([Vector2(-APPROACH[0], 0.0), Vector2(APPROACH[0], 0.0), Vector2(APPROACH[0], APPROACH[1]), Vector2(-APPROACH[0], APPROACH[1])]),
+	]
+
+## How far a point (zone frame) is from the walk zone: negative inside it.
+static func zone_gap(zone: Array[PackedVector2Array], q: Vector2) -> float:
+	var best := INF
+	for P in zone:
+		var d := INF
+		for i in P.size(): d = minf(d, Geometry2D.get_closest_point_to_segment(q, P[i], P[(i + 1) % P.size()]).distance_to(q))
+		# convex outlines: inside when on the inner side of every edge (Geometry2D.is_point_in_polygon misreads edges)
+		var inside := true
+		var cw := (P[1] - P[0]).cross(P[2] - P[1]) < 0.0
+		for i in P.size():
+			var e := P[(i + 1) % P.size()] - P[i]
+			var c := e.cross(q - P[i])
+			if (c > 0.0) == cw and absf(c) > 1e-6: inside = false; break
+		best = minf(best, -d if inside else d)
+	return best
+
+## The frame the walk zone is drawn in, from the chamber's ramp (or, with none, the hatch's standing spot): [foot, side, out].
+func zone_frame(stand: Vector3, ch: Node3D = null) -> Array:
+	if ch and is_instance_valid(ch) and ch.get("ramp_len") != null and (ch.get("ready_") or ch.get("opened")):
+		var out: Vector3 = -ch.transform.basis.z; out.y = 0; out = out.normalized()
+		var rl: float = ch.get("ramp_len")
+		var foot: Vector3 = ch.call("to_w", 0.0, 0.0, float(ch.get("mouth")) - rl)
+		return [foot, Vector3(-out.z, 0, out.x), out, rl, float(ch.get("door_w")) * 0.5]
+	var z := global_transform.basis.z; z.y = 0; z = z.normalized()
+	var op: Vector2 = open_size()
+	var to_stand := Vector2(stand.x - global_position.x, stand.z - global_position.z).length()
+	return [stand, Vector3(-z.z, 0, z.x), z, to_stand, op.x * 0.5]
+
+## The door's corners on the ground plane in the zone frame, about its own origin (after it is turned to lie).
+func _door_flat(side: Vector3, out: Vector3) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var o := door.global_position
+	for mi: MeshInstance3D in door.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null: continue
+		var xf := mi.global_transform
+		var fs := mi.mesh.get_faces()
+		for k in range(0, fs.size(), 3):
+			var v: Vector3 = xf * fs[k] - o
+			pts.append(Vector2(v.dot(side), v.dot(out)))
+	return pts
+
+## The charge went off: the door is thrown out past the foot of the way in and off to one side of it, clear of the
+## ramp, the occupants' walk out and the approach (walk_zone), and the dark behind it shows. ch is the room behind
+## the hatch (chamber.gd) when it is laid out: its ramp sets where the walk runs.
+func blow(stand: Vector3, ch: Node3D = null) -> void:
 	if blown: return
 	blown = true
-	void_mi.visible = true
-	var z := global_transform.basis.z.normalized()
-	var hz := Vector3(z.x, 0, z.z).normalized()
-	var land := stand + hz * randf_range(2.5, 4.0) + Vector3(-hz.z, 0, hz.x) * randf_range(-1.5, 1.5)
-	land.y = Core.height_at(land.x, land.z)
+	if is_instance_valid(void_mi) and not void_mi.is_queued_for_deletion(): void_mi.visible = true
+	var fr := zone_frame(stand, ch)
+	var foot: Vector3 = fr[0]; var side: Vector3 = fr[1]; var out: Vector3 = fr[2]
+	var zone := walk_zone(fr[3], fr[4])
 	var dt := door.global_transform
 	remove_child(door)
 	get_parent().add_child(door)
 	# lying face up, turned and tipped a little, as if it came down on an edge
 	var b := Basis(Vector3.RIGHT, -PI / 2).rotated(Vector3.UP, randf() * TAU).rotated(Vector3(1, 0, 0), randf_range(-0.12, 0.12))
+	door.global_transform = Transform3D(b, foot + b.z * 0.15)
+	# its footprint as it lies, then a spot past the foot and off to a side where none of it is in the walk
+	var flat := _door_flat(side, out)
+	var lo := Vector2(INF, INF); var hi := Vector2(-INF, -INF)
+	for q in flat: lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y)); hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	var s := 1.0 if randf() < 0.5 else -1.0
+	var land := foot
+	for tries in 24:
+		var sd := s if tries % 2 == 0 else -s   # this side, then the other
+		var push := 0.6 * float(tries / 2)
+		var cx := (LANE_X + DOOR_GAP + randf_range(0.1, 0.9) + push) * sd - (lo.x if sd > 0 else hi.x)
+		var cy := randf_range(0.6, 2.2) + push * 0.5 - lo.y
+		land = foot + side * cx + out * cy
+		var ok := true
+		for q in flat:
+			if zone_gap(zone, q + Vector2(cx, cy)) < DOOR_GAP: ok = false; break
+		# and not into the hull's footprint (a long low hull can reach round beside the way in)
+		if ok and G.wreck.has("pos"):
+			var r := maxf(hi.x - lo.x, hi.y - lo.y) * 0.5
+			var pushed: Vector3 = G.wreck_push(land, r)
+			if Vector2(pushed.x - land.x, pushed.z - land.z).length() > 0.05: ok = false
+		if ok: break
+	land.y = Core.height_at(land.x, land.z)
 	door.global_transform = Transform3D(b, land + b.z * 0.15)
 	# then let down until its lowest point rests on the ground (it was bent to the hull, and a tall door tips a long way)
 	var rest := INF
@@ -199,6 +281,16 @@ func blow(stand: Vector3) -> void:
 			rest = minf(rest, v.y - Core.height_at(v.x, v.z))
 	if rest < INF: door.global_position.y -= rest - 0.02
 	door.set_meta("from", dt)
+
+## How far the blown door's nearest point is from the walk zone (negative: that far into it), for tests.
+func door_gap(stand: Vector3, ch: Node3D = null) -> float:
+	var fr := zone_frame(stand, ch)
+	var zone := walk_zone(fr[3], fr[4])
+	var o: Vector3 = door.global_position - (fr[0] as Vector3)
+	var off := Vector2(o.dot(fr[1]), o.dot(fr[2]))
+	var g := INF
+	for q in _door_flat(fr[1], fr[2]): g = minf(g, zone_gap(zone, q + off))
+	return g
 
 # ---------------------------------------------------------------- skin depth
 
