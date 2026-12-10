@@ -2198,7 +2198,7 @@ func _scene(a: Array) -> void:
 		hz.run_scare("cam"); await _step(40); await _save(out + "/06d_helmet_cam.png")
 		await _step(150); await _save(out + "/06e_cam_lost.png")
 		print("scare eyes ", hz.run_scare("eyes")); await _step(10); await _save(out + "/06f_scare_eyes.png"); await _step(40)
-		hz.say_head("it remembers you", 2.5); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
+		hz.say_head(); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
 		print("horror fired ", hz.fired, " dread %.2f" % hz.v)
 	# the compass leading to the breach point: from the far side of the wreck, then standing at the hatch
 	var far_: Vector3 = c.pos - c.hatch_n * (c.R * 1.6); far_.y = Core.height_at(far_.x, far_.z)
