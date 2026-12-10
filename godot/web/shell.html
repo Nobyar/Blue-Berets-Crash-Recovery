@@ -11,10 +11,10 @@ body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -
 #canvas { display: block; }
 #canvas:focus { outline: none; }
 /* Loading screen: replaces Godot's splash. A saucer the player can drag about while the game downloads, plus crash lore. */
-#ld { position: fixed; inset: 0; z-index: 10; background: radial-gradient(ellipse at 50% 120%, #0b1a24 0%, #03050a 60%); font-family: 'Courier New', ui-monospace, monospace; transition: opacity .6s; cursor: grab; }
+#ld { position: fixed; inset: 0; z-index: 10; background: radial-gradient(ellipse at 50% 120%, #0b1a24 0%, #03050a 60%); font-family: 'Courier New', ui-monospace, monospace; transition: opacity .6s; cursor: grab; touch-action: none; -webkit-touch-callout: none; }
 #ld.grab { cursor: grabbing; }
 #ld.out { opacity: 0; pointer-events: none; }
-#ldc { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ldc { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #ldt { position: absolute; top: max(4vh, env(safe-area-inset-top)); left: 0; right: 0; text-align: center; pointer-events: none; }
 #ldt h1 { margin: 0; font-size: clamp(20px, 4.6vw, 40px); letter-spacing: .18em; color: #e8f6ff; text-shadow: 0 0 18px #46f59a55; font-weight: 700; }
 #ldt div { margin-top: .5em; font-size: clamp(10px, 1.6vw, 13px); letter-spacing: .3em; color: #46f59a; opacity: .8; }
@@ -82,12 +82,19 @@ $GODOT_HEAD_INCLUDE
 
 <script type="text/plain" id="ufosrc">
 /* The loading-screen saucer. Runs in a worker on an OffscreenCanvas when the browser has one, so it keeps flying while
-   the game engine boots on the page's own thread; otherwise on the page. Messages: init, size, ptr, stop. */
+   the game engine boots on the page's own thread; otherwise on the page. Messages: init, size, ptr, beat, stop.
+   The page's thread can stall for a second or more while the engine compiles and starts (and pointer events wait for
+   it), so a held saucer never just stops: with no word from the page for STALL ms it carries on along the drag, and
+   when the finger's real position arrives it eases back onto it instead of jumping. */
 (function (scope, post) {
   if (!scope.requestAnimationFrame) scope.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);
   let cv = null, cx = null, W = 0, H = 0, dpr = 1, stars = [], sp = 'grey', meta = null, img = null, col = [0.8, 0.9, 1], on = true, last = 0;
   const u = { x: 0, y: 0, vx: 0, vy: 0, bank: 0, yaw: 0, spin: 0, glow: 0 };
-  const p = { down: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, ox: 0, oy: 0, call: false };
+  const p = { down: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, ox: 0, oy: 0, call: false, ghost: false, cx: 0, cy: 0, moved: 0 };
+  const STALL = 140;   // ms with no message from the page (it beats every 50 ms) before the drag carries on by itself
+  const clock = () => (scope.performance ? scope.performance.now() : Date.now());
+  let heard = 0, trace = null;
+  const ok = (v) => typeof v === 'number' && isFinite(v);
   let idle = 9, wand = 0, sparks = [];
   const an = { x: 0, y: 0 };   // where it hovers when left alone; drifts back toward home
   const home = () => (H < 520 && W > H * 1.33) ? [W * 0.3, H * 0.48] : [W * 0.5, H * 0.36];   // short landscape: left of the crash file
@@ -102,7 +109,16 @@ $GODOT_HEAD_INCLUDE
   const hh = () => meta ? R() * meta.h / meta.w : R() * 0.3;
   function ptr(m) {
     const now = m.ms;
+    if (!ok(m.x) || !ok(m.y) || !ok(now)) return;
+    if (p.ghost && m.k !== 'down') {   // back from a stall: keep the goal where the carried-on drag left it, then ease in
+      p.ghost = false; p.cx += p.x - m.x; p.cy += p.y - m.y; p.x = m.x; p.y = m.y;
+    }
+    if (m.k === 're') {   // another finger that was already down takes over: no jump
+      if (!p.down) return;
+      p.cx += p.x - m.x; p.cy += p.y - m.y; p.x = m.x; p.y = m.y; p.t = now; return;
+    }
     if (m.k === 'down') {
+      p.ghost = false; p.cx = 0; p.cy = 0; p.moved = clock();
       p.down = true; p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.t = now;
       const onIt = Math.abs(m.x - u.x) < R() * 1.05 && Math.abs(m.y - u.y) < hh() * 1.6 + 18;
       p.ox = onIt ? u.x - m.x : 0; p.oy = onIt ? u.y - m.y : 0; p.call = !onIt; idle = 0;
@@ -110,10 +126,10 @@ $GODOT_HEAD_INCLUDE
       if (!p.down) return;
       const dt = Math.max(0.008, (now - p.t) / 1000);
       const ivx = (m.x - p.x) / dt, ivy = (m.y - p.y) / dt, a = Math.min(1, dt * 14);
-      p.vx += (ivx - p.vx) * a; p.vy += (ivy - p.vy) * a; p.x = m.x; p.y = m.y; p.t = now;
+      p.vx += (ivx - p.vx) * a; p.vy += (ivy - p.vy) * a; p.x = m.x; p.y = m.y; p.t = now; p.moved = clock();
     } else if (m.k === 'up') {
       if (!p.down) return;
-      p.down = false; idle = 0; an.x = u.x; an.y = u.y;
+      p.down = false; p.ghost = false; p.cx = 0; p.cy = 0; idle = 0; an.x = u.x; an.y = u.y;
       if ((now - p.t) > 90) { p.vx = 0; p.vy = 0; }   // held still before letting go: no throw
       const sp2 = Math.hypot(p.vx, p.vy), cap = 2600;
       if (!p.call && sp2 > 60) { const k = Math.min(1, cap / sp2); u.vx = p.vx * k; u.vy = p.vy * k; }
@@ -123,8 +139,19 @@ $GODOT_HEAD_INCLUDE
     const r = R(), h = hh(), t = now / 1000;
     let gx, gy, w;
     if (p.down) {
+      if (!p.ghost && clock() - heard > STALL) {
+        p.ghost = true;
+        if (heard - p.moved > 100) { p.vx = 0; p.vy = 0; }   // the finger was resting before the page went quiet
+      }
+      if (p.ghost) {   // the page has gone quiet: the finger is still moving as far as we know, so the goal does too
+        p.vx *= Math.exp(-dt * 1.2); p.vy *= Math.exp(-dt * 1.2);
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        if (p.x < 0 || p.x > W) { p.x = Math.max(0, Math.min(W, p.x)); p.vx *= -0.55; }
+        if (p.y < 0 || p.y > H) { p.y = Math.max(0, Math.min(H, p.y)); p.vy *= -0.55; }
+      }
       p.ox *= Math.exp(-dt * 2.5); p.oy *= Math.exp(-dt * 2.5);
-      gx = p.x + p.ox; gy = p.y + p.oy; w = p.call ? 7 : 22;   // springs: a firm hold, a softer swoop when called
+      p.cx *= Math.exp(-dt * 5); p.cy *= Math.exp(-dt * 5);
+      gx = p.x + p.ox + p.cx; gy = p.y + p.oy + p.cy; w = p.call ? 7 : 22;   // springs: a firm hold, a softer swoop when called
     } else {
       idle += dt;
       const sp2 = Math.hypot(u.vx, u.vy);
@@ -154,6 +181,17 @@ $GODOT_HEAD_INCLUDE
   const rgba = (a, m) => `rgba(${Math.round(col[0] * 255 * (m || 1))},${Math.round(col[1] * 255 * (m || 1))},${Math.round(col[2] * 255 * (m || 1))},${a})`;
   function frame(now) {
     if (!on) return;
+    scope.requestAnimationFrame(frame);   // first, so one bad frame can never stop the loop
+    try { draw(now); } catch (e) { post({ t: 'err', err: String(e) }); }
+    if (![u.x, u.y, u.vx, u.vy, u.bank, u.spin, u.yaw, u.glow].every(ok)) {   // never stay stuck on a bad number
+      [u.x, u.y] = home(); u.vx = u.vy = u.bank = u.spin = u.yaw = 0; u.glow = 0.35; an.x = u.x; an.y = u.y;
+      p.ox = p.oy = p.cx = p.cy = p.vx = p.vy = 0; if (!ok(p.x) || !ok(p.y)) { p.x = u.x; p.y = u.y; }
+      sparks = [];
+    }
+    if (trace && trace.length < 4000) trace.push([Math.round(clock()), Math.round(u.x), Math.round(u.y), p.ghost ? 1 : 0]);
+  }
+  function draw(now) {
+    if (!ok(now)) now = clock();
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
     for (let i = 0, n = Math.ceil(dt / 0.008); i < n; i++) step(dt / n, now);
     const sp2 = Math.hypot(u.vx, u.vy), r = R(), h = hh();
@@ -201,7 +239,6 @@ $GODOT_HEAD_INCLUDE
       cx.drawImage(img, (f % meta.cols) * meta.w, Math.floor(f / meta.cols) * meta.h, meta.w, meta.h, -r, -h, r * 2, h * 2);
     } else drawDisc(r, now);
     cx.restore();
-    scope.requestAnimationFrame(frame);
   }
   /* drawn saucer, used until (or if) the craft pictures arrive */
   function drawDisc(R, now) {
@@ -225,13 +262,15 @@ $GODOT_HEAD_INCLUDE
     } catch (e) { img = null; post({ t: 'nosheet', err: String(e) }); }
   }
   return function (m) {
+    heard = clock();
     if (m.t === 'init') {
       cv = m.canvas; cx = cv.getContext('2d'); sp = m.sp; meta = m.meta; col = m.col;
       size(m); last = m.now || 0; loadSheet(m.sheet); scope.requestAnimationFrame(frame);
     } else if (m.t === 'size') size(m);
     else if (m.t === 'ptr') ptr(m);
     else if (m.t === 'stop') on = false;
-    else if (m.t === 'q') post({ t: 'state', x: u.x, y: u.y, vx: u.vx, vy: u.vy, sheet: !!img });
+    else if (m.t === 'trace') trace = [];   // tests: record the saucer every frame, read back with 'q'
+    else if (m.t === 'q') post({ t: 'state', x: u.x, y: u.y, vx: u.vx, vy: u.vy, sheet: !!img, trace: trace });
   };
 })
 </script>
@@ -300,19 +339,33 @@ const LORE = [
   }
   addEventListener('resize', () => send(Object.assign({ t: 'size' }, dims())));
   const pt = (k, e) => send({ t: 'ptr', k: k, x: e.clientX, y: e.clientY, ms: e.timeStamp || performance.now() });
+  /* Every finger (or the mouse) pressed on the sky is tracked. The newest one flies the saucer; if it lifts while
+     another is still down, that one takes over where it is, so a stray second touch can't leave the saucer stuck. */
+  const fingers = new Map();
   let held = null;
   ld.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
-    held = e.pointerId; pt('down', e); ld.classList.add('grab'); hint.style.opacity = 0;
+    fingers.set(e.pointerId, e); held = e.pointerId; pt('down', e); ld.classList.add('grab'); hint.style.opacity = 0;
     try { ld.setPointerCapture(e.pointerId); } catch (_) {}
   });
   ld.addEventListener('pointermove', (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, e);
     if (held !== e.pointerId) return;
     const es = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (es.length) for (const c of es) pt('move', c); else pt('move', e);
   });
-  const up = (e) => { if (held !== e.pointerId) return; held = null; pt('up', e); ld.classList.remove('grab'); };
+  const up = (e) => {
+    if (!fingers.delete(e.pointerId) || held !== e.pointerId) return;
+    if (fingers.size) { const [id, last] = Array.from(fingers.entries()).pop(); held = id; pt('re', last); return; }
+    held = null; pt('up', e); ld.classList.remove('grab');
+  };
   ld.addEventListener('pointerup', up); ld.addEventListener('pointercancel', up);
+  /* a mouse let go outside the window without capture, or a pen that vanished: don't keep a ghost finger */
+  ld.addEventListener('lostpointercapture', (e) => { if (e.pointerType === 'mouse' && fingers.has(e.pointerId) && !(e.buttons & 1)) up(e); });
+  ld.addEventListener('contextmenu', (e) => e.preventDefault());
+  /* the saucer's own clock needs to know this thread is alive, to tell a finger held still from a page that's busy */
+  const beat = setInterval(() => { if (!ld.isConnected) return clearInterval(beat); send({ t: 'beat' }); }, 50);
   window.bbUfoStop = () => send({ t: 'stop' });
   window.bbUfoSend = send;   // tests ask it where the saucer is: bbUfoSend({ t: "q" }) -> window.bbUfoState
 }());
