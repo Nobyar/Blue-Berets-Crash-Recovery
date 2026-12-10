@@ -2,14 +2,13 @@ class_name Horror
 extends Node
 ## The horror director (06_game.js "horror director"): dread that builds near a live wreck, a handful of scares while
 ## the site is secured (a light inside the hull, Bravo-Two's helmet camera dropping out, something crossing ahead,
-## the viewer's whispers, a sudden silence, the body bag that moves, a look through an occupant's eyes), whispers and
-## words in the player's head, false contacts on the compass and map, play-dead occupants that are gone when you look
-## back, and one final event at extraction (the wreck powers up, a second craft, or every light dies).
+## the viewer's whispers, a sudden silence, the body bag that moves, a look through an occupant's eyes), whispers in
+## the player's head (sound only, no words on screen), false contacts on the compass and map, play-dead occupants that
+## are gone when you look back, and one final event at extraction (the wreck powers up, a second craft, or every light dies).
 ## Off when Settings > Accessibility > "Horror events & psionic distortion" is off.
 
 const SCARES := ["light", "cam", "cross", "whisper", "silence", "bag", "eyes"]
 const JAM := {"grey": 0.5, "insectoid": 0.15, "reptilian": 0.1, "nordic": 0.75}   # SPECIES[..].jam in 05_craft.js
-const HEAD_LINES := ["…", "behind you", "below", "leave it", "it remembers you"]
 
 var v := 0.0             # dread: drives the screen distortion, compass drift and whispers
 var near := 0.0
@@ -33,8 +32,6 @@ var final_ev := ""
 var power_t := 0.0        # the wreck powering up
 var power := 0.0
 var flyby: Node3D = null
-var head_text := ""
-var head_t := 0.0
 var cam_t := -1.0         # helmet camera feed: seconds since it opened, -1 when closed
 var cam_vp: SubViewport
 var cam_cam: Camera3D
@@ -66,8 +63,8 @@ func on_kill(a: Char) -> void:
 func _play(key: String, gain: float, at := Vector3.INF) -> void:
 	if G.amb: G.amb.play(key, gain, at)
 
-func say_head(t: String, dur := 5.0) -> void:
-	head_text = t; head_t = dur
+## A louder whisper close in. Sound only: no words go on screen.
+func say_head() -> void:
 	_play("h_whisper", 1.6)
 
 # ---------------------------------------------------------------- the scares
@@ -208,7 +205,6 @@ func tick(dt: float) -> void:
 	silence_t = maxf(0.0, silence_t - dt)
 	flick = maxf(0.0, flick - dt)
 	lights_out = maxf(0.0, lights_out - dt)
-	head_t = maxf(0.0, head_t - dt)
 	if lights_out > 0: P.light_on = false
 	var alive := 0.0
 	near = 0.0
@@ -257,10 +253,7 @@ func tick(dt: float) -> void:
 	if whisper_t <= 0 and v > 0.2:
 		whisper_t = randf_range(12, 26)
 		_play("h_whisper", randf_range(0.8, 1.4))
-		if randf() < 0.3:
-			var ls: Array = HEAD_LINES.duplicate()
-			if w.species == "nordic": ls[3] = "beautiful, is it not"
-			say_head(G.pick(ls), 2.5)
+		if randf() < 0.3: say_head()
 	if v > 0.35 and randf() < dt * 0.25 and false_c.size() < 4:
 		false_c.append({"x": P.pos.x + randf_range(-200, 200), "z": P.pos.z + randf_range(-200, 200), "t": G.t + randf_range(3, 8)})
 	false_c = false_c.filter(func(f): return f.t > G.t)
