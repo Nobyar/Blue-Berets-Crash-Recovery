@@ -1751,10 +1751,13 @@ func _chamber_test(a: Array) -> void:
 				var k := "fit" if str(j).begins_with("fit") else ("build" if j == "dress" else str(j))
 				times[k] = int(times.get(k, 0)) + (Time.get_ticks_usec() - t0)
 				times["max"] = maxi(int(times.get("max", 0)), Time.get_ticks_usec() - t0)
-			hs.blow(c.hatch_stand_p)
 			var t1 := Time.get_ticks_usec()
 			ch.open()
 			var t_open := Time.get_ticks_usec() - t1
+			hs.blow(c.hatch_stand_p, ch)
+			var dgap: float = hs.door_gap(c.hatch_stand_p, ch)
+			print("DOOR %-9s seed %d  blown door %.2f m %s the walk (ramp foot %.2f m out, door %.2f m from the hatch)" % [sp, s, absf(dgap), "clear of" if dgap >= 0.0 else "INTO", ch.ramp_len, Vector2(hs.door.global_position.x - c.hatch_p.x, hs.door.global_position.z - c.hatch_p.z).length()])
+			if dgap < 0.0: bad += 1
 			var tris := 0
 			for mi in ch.find_children("*", "MeshInstance3D", true, false):
 				tris += (mi as MeshInstance3D).mesh.get_faces().size() / 3

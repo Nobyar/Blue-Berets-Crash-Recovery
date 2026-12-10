@@ -447,8 +447,9 @@ func _prepare_chamber(c: Node3D) -> void:
 ## Open the room behind the blown hatch (once): the door off, the doorway cut, the stand-in hole gone.
 func _open_chamber() -> void:
 	if chamber == null or not is_instance_valid(chamber) or chamber.opened: return
-	if hatch and is_instance_valid(hatch): hatch.blow(craft.hatch_stand_p)
 	chamber.open()
+	# the door is thrown once the room is laid out, so it lands clear of the room's ramp and the walk out (blow)
+	if hatch and is_instance_valid(hatch): hatch.blow(craft.hatch_stand_p, chamber)
 	if _hole and is_instance_valid(_hole): _hole.queue_free()
 	_hole = null
 
@@ -1286,7 +1287,8 @@ func _breach() -> void:
 	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
 	for f in fx:
 		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
-	if hatch: hatch.blow(craft.hatch_stand_p)   # the door is thrown off; the dark behind it shows in the frame
+	if hatch:   # the door is thrown off, clear of the way in; the dark behind it shows in the frame
+		if not (chamber and is_instance_valid(chamber)): hatch.blow(craft.hatch_stand_p)   # (with a room, _open_chamber throws it)
 	else:
 		var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
 		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
