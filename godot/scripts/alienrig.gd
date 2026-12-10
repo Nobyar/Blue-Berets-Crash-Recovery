@@ -136,13 +136,16 @@ func pose(c: Char) -> void:
 	var lean := (0.025 + amp * 0.035 + run * 0.09 + hunch) * Hh
 	var pz := 0.0
 	if kneel: pelY = Hh * (0.24 if crouch else 0.3)
+	# ducking under a low doorway: knees bent, back bowed, head down and forward (the head ends STOOP_DROP lower)
+	var sk := 0.0 if kneel else clampf(c.stoop, 0.0, 1.0)
+	pelY -= sk * 0.15 * Hh
 	var tw := cosP * 0.032 * Hh * mv * (0.3 if c.aim > 0.5 else 1.0)
 	setp.call(2, sway, pelY, pz)
 	var cy := 0.24 if crouch else 0.31   # crouched: chest folded forward over the knees, head low
-	setp.call(1, sway * 0.6, pelY + cy * Hh + br, pz + lean + (0.14 * Hh if crouch else 0.0))
-	setp.call(0, sway * 0.4, pelY + (0.31 if crouch else 0.42) * Hh + br, pz + lean * 1.2 + 0.01 + (0.24 * Hh if crouch else 0.0))
-	var ny := pelY + (0.22 if crouch else 0.29) * Hh + br
-	var nz := pz + lean + (0.14 * Hh if crouch else 0.0)
+	setp.call(1, sway * 0.6, pelY + (cy - sk * 0.07) * Hh + br, pz + lean + (0.14 * Hh if crouch else 0.0) + sk * 0.12 * Hh)
+	setp.call(0, sway * 0.4, pelY + ((0.31 if crouch else 0.42) - sk * 0.25) * Hh + br, pz + lean * 1.2 + 0.01 + (0.24 * Hh if crouch else 0.0) + sk * 0.26 * Hh)
+	var ny := pelY + ((0.22 if crouch else 0.29) - sk * 0.1) * Hh + br
+	var nz := pz + lean + (0.14 * Hh if crouch else 0.0) + sk * 0.15 * Hh
 	var sx := 0.105 * Hh * w
 	var hx := 0.055 * Hh * w
 	setp.call(3, -sx + sway * 0.6, ny, nz - tw)

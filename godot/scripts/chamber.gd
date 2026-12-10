@@ -12,9 +12,10 @@ class_name Chamber
 
 ## Doorway per species, [width, height] centred on hatch_p: the species hatch's opening (CraftHatch.OPEN in
 ## craft_hatch.gd, used when it is there, but never lower than this: reptilians stand 2.38 m, so theirs is 2.7 m). Round and oval openings are cut with chamfered corners (DOOR_CHAMFER).
-const DOOR := {"grey": [1.8, 1.8], "insectoid": [1.6, 2.1], "reptilian": [1.5, 2.7], "nordic": [1.26, 1.98]}
-const DOOR_CHAMFER := {"grey": 0.29, "insectoid": 0.22, "reptilian": 0.08, "nordic": 0.18}   # share of the smaller side
+const DOOR := {"grey": [1.8, 1.8], "insectoid": [1.6, 2.1], "reptilian": [1.5, 2.7], "nordic": [1.4, 2.9]}
+const DOOR_CHAMFER := {"grey": 0.29, "insectoid": 0.22, "reptilian": 0.08, "nordic": [0.08, 0.46]}   # share of the smaller side ([sill, top] when they differ: the nordic's pointed arch on a flat sill)
 const SILL_D := 0.6          # flat threshold inside the doorway before the stairs
+const SILL_LIP := 0.3        # nordic: the threshold carries on at least this far out of the skin before the ramp drops
 const MOUTH := -0.45         # default start of the passage (z); _fit_begin sets mouth to where the hull skin is
 const STAIR_K := 1.25        # stairs run at least this many metres per metre of drop (about 39 degrees at most)
 const HEADROOM := 0.12       # interior ceilings stay this far under the hull's top skin
@@ -42,6 +43,7 @@ var species := "grey"
 var ready_ := false        # prepare() finished
 var opened := false
 var sill_y := 0.0
+var sill_lip := 0.0         # nordic: how far the level threshold reaches out past the mouth, over the frame's sill band
 var door_top := 0.0
 var floor_y := 0.0
 var ceil_y := 0.0
@@ -78,8 +80,8 @@ func prepare(c: Node3D, hs: Node3D = null) -> void:
 	if hs == null and G.mission: hs = G.mission.get("hatch")   # the species hatch (craft_hatch.gd), when there is one
 	hatch = hs
 	if hs and is_instance_valid(hs):
-		var op = hs.get_script().get_script_constant_map().get("OPEN", {}).get(species)
-		if op is Vector2: dd = [op.x, maxf(op.y, float(dd[1]))]
+		var op = hs.open_size() if hs.has_method("open_size") else hs.get_script().get_script_constant_map().get("OPEN", {}).get(species)
+		if op is Vector2: dd = [op.x, op.y if species == "nordic" else maxf(op.y, float(dd[1]))]   # the nordic arch is fitted to the hull
 	door_w = maxf(1.2, float(dd[0])); door_h = maxf(1.8, float(dd[1]))
 	var f := Vector3(-c.hatch_n.x, 0, -c.hatch_n.z).normalized()
 	var s := Vector3.UP.cross(f).normalized()   # a right-handed frame (x = up x z: to the left looking in)
@@ -203,13 +205,16 @@ func _layout(zr: float, fl: float) -> void:
 	var tun_top := minf(door_top, minf(cl, fl + (door_top - sill_y)))   # the passage's ceiling follows its stairs down
 	var z_s := mouth + SILL_D            # stairs start
 	polys.clear(); bridges.clear()
-	# outside ramp: from the ground at its foot up to the sill at the mouth
+	# outside ramp: from the ground at its foot up to the sill at the mouth (the nordic sill reaches SILL_LIP further
+	# out, level over the gold frame's sill band, which stands proud of the skin)
+	var lip: float = sill_lip if ramp_len > sill_lip + 0.3 else 0.0
 	if ramp_len > 0.0:
 		var zf: float = mouth - ramp_len
 		var g := Core.height_at(to_w(0, 0, zf).x, to_w(0, 0, zf).z)
-		var b := (sill_y - g) / ramp_len
-		polys.append({"name": "ramp", "pts": _rect(-w, zf, w, mouth), "floor": Vector2(sill_y - b * mouth, b), "ceil": Vector2(1e4, 0), "walls": false})
+		var b := (sill_y - g) / (ramp_len - lip)
+		polys.append({"name": "ramp", "pts": _rect(-w, zf, w, mouth - lip), "floor": Vector2(sill_y - b * (mouth - lip), b), "ceil": Vector2(1e4, 0), "walls": false})
 	bridges.append({"pts": _rect(-w, mouth - 0.8, w, mouth + 0.8), "top": door_top})
+	if lip > 0.0: polys.append({"name": "lip", "pts": _rect(-w, mouth - lip, w, mouth), "floor": Vector2(sill_y, 0), "ceil": Vector2(1e4, 0), "walls": false})
 	polys.append({"name": "sill", "pts": _rect(-w, mouth, w, z_s), "floor": Vector2(sill_y, 0), "ceil": Vector2(door_top, 0), "walls": true})
 	var slope := (fl - sill_y) / (zr - z_s)
 	var cslope := (tun_top - door_top) / (zr - z_s)
@@ -267,6 +272,12 @@ func _fit_begin() -> void:
 			g_sill = maxf(g_sill, Core.height_at(w.x, w.z))
 	sill_y = maxf(g_sill + 0.05, hp.y - door_h * 0.5)
 	door_top = sill_y + door_h
+	# the nordic arch is fitted to the hull (its middle need not be the hatch centre), and where the hull curves under
+	# it leans back, its sill band with it: the floor goes over the band, not through it, and the doorway's top is the
+	# arch's (its occupants duck under a low one)
+	if species == "nordic" and hatch and is_instance_valid(hatch) and hatch.has_method("sill_top"):
+		sill_y = maxf(g_sill + 0.05, float(hatch.sill_top()) + 0.02)
+		door_top = maxf(sill_y + 1.95, float(hatch.open_top()))
 	# the passage starts where the doorway meets the skin (the middle of nine rays round its edge: a flange or fin
 	# sticking out past the rest of the skin is clipped away rather than the passage sticking out to meet it)
 	var zs: Array = []
@@ -288,7 +299,8 @@ func _fit_begin() -> void:
 			var w := to_w(x, 0, z)
 			g_sill = maxf(g_sill, Core.height_at(w.x, w.z))
 	if sill_y < g_sill + 0.05:
-		door_top += g_sill + 0.05 - sill_y; sill_y = g_sill + 0.05
+		if species != "nordic": door_top += g_sill + 0.05 - sill_y   # (the nordic doorway stays the arch's height: they duck)
+		sill_y = g_sill + 0.05
 	# outside ramp: long enough to reach out past the hatch's standing spot, and no steeper than the stairs
 	var st: Vector3 = craft.hatch_stand_p
 	var stand_d := maxf(0.0, -to_l(st).z + mouth)
@@ -296,6 +308,14 @@ func _fit_begin() -> void:
 	# always some approach (a flat one on level ground, not drawn): the hull's footprint gives way to it, so the walk from
 	# the standing spot to the doorway under an overhang is never blocked
 	ramp_len = maxf(maxf(stand_d + 0.4, 0.8), rise * 1.7 + 0.3 if rise >= 0.2 else 0.0)
+	# nordic: the threshold reaches out level over the gold frame's sill band (a hatch tilted up on the hull's lower
+	# curve stands it well out of the skin) before the ramp drops
+	sill_lip = 0.0
+	if species == "nordic" and hatch and is_instance_valid(hatch) and hatch.has_method("sill_front"):
+		var zmin := mouth
+		for wp: Vector3 in hatch.sill_front(): zmin = minf(zmin, to_l(wp).z)
+		sill_lip = clampf(mouth - zmin + 0.12, SILL_LIP, 1.2)
+		ramp_len += sill_lip
 	ramp_drawn = rise >= 0.2
 	_fit = {"zr": mouth + SILL_D + 0.6, "best": {}, "score": INF, "g": g_door}
 
@@ -595,13 +615,15 @@ func _volumes() -> Array:
 	var y0 := sill_y - 0.08; var y1 := door_top + 0.06
 	var dp: Array = [Plane(Vector3(1, 0, 0), w), Plane(Vector3(-1, 0, 0), w), Plane(Vector3(0, 0, 1), z1), Plane(Vector3(0, 0, -1), -z0),
 		Plane(Vector3(0, 1, 0), y1), Plane(Vector3(0, -1, 0), -y0)]
-	var ch := float(DOOR_CHAMFER.get(species, 0.0)) * minf(2.0 * w, y1 - y0)   # round / oval / arched openings
-	if ch > 0.01:
+	var chv: Variant = DOOR_CHAMFER.get(species, 0.0)   # round / oval / arched openings
+	var chs: Array = chv if chv is Array else [chv, chv]
+	for sy in [-1.0, 1.0]:
+		var ch := float(chs[0 if sy < 0 else 1]) * minf(2.0 * w, y1 - y0)
+		if ch <= 0.01: continue
 		for sx in [-1.0, 1.0]:
-			for sy in [-1.0, 1.0]:
-				var nn := Vector3(sx, sy, 0).normalized()
-				var corner := Vector3(sx * w, y1 if sy > 0 else y0, 0)
-				dp.append(Plane(nn, nn.dot(corner - Vector3(sx * ch, 0, 0))))
+			var nn := Vector3(sx, sy, 0).normalized()
+			var corner := Vector3(sx * w, y1 if sy > 0 else y0, 0)
+			dp.append(Plane(nn, nn.dot(corner - Vector3(sx * ch, 0, 0))))
 	out.append([dp, AABB(Vector3(-w, y0, z0), Vector3(2 * w, y1 - y0, z1 - z0))])
 	for P in polys:
 		if not P.walls: continue
@@ -684,7 +706,7 @@ func _build() -> void:
 	_st_floor = SurfaceTool.new(); _st_wall = SurfaceTool.new(); _st_ceil = SurfaceTool.new(); _st_shell = SurfaceTool.new()
 	for st in [_st_floor, _st_wall, _st_ceil, _st_shell]: st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for P in polys:
-		if P.name == "ramp" and not ramp_drawn: continue
+		if (P.name == "ramp" or P.name == "lip") and not ramp_drawn: continue
 		if P.get("shell", false): _egg_shell(P); continue
 		_floor_ceil(P)
 		if P.walls: _walls(P)

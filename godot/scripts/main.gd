@@ -3906,6 +3906,27 @@ func _exit_test(a: Array) -> void:
 	var seen := {}
 	var worst_sink := 0.0; var worst_float := 0.0; var inside := 0; var samples := 0
 	var shots := {6: "1_blown", 45: "2_early", 105: "3_mid", 180: "4_out", 300: "5_stand", 599: "6_end"}
+	var hatch_ok: bool = M.get("hatch") != null and is_instance_valid(M.hatch) and M.hatch.has_method("opening_outline")
+	var open_pts: PackedVector2Array = M.hatch.opening_outline() if hatch_ok else PackedVector2Array()
+	var frame_pts: PackedVector2Array = M.hatch.frame_outline() if hatch_ok and M.hatch.has_method("frame_outline") else PackedVector2Array()
+	# crossing-number test: Geometry2D.is_point_in_polygon misreads points on these outlines (it put the middle of the
+	# doorway outside the arch, and points under the oval's tip inside it)
+	var in_poly := func(p2: Vector2, poly: PackedVector2Array) -> bool:
+		var inside_w := false
+		for i in poly.size():
+			var e0: Vector2 = poly[i]; var e1: Vector2 = poly[(i + 1) % poly.size()]
+			if (e0.y > p2.y) != (e1.y > p2.y) and p2.x < e0.x + (p2.y - e0.y) * (e1.x - e0.x) / (e1.y - e0.y): inside_w = not inside_w
+		return inside_w
+	var vcache := {}
+	var door_poke := 0.0; var door_clear := INF; var door_frames := 0; var door_bad := 0
+	var door_low := INF; var door_high := -INF; var door_at := Vector3.ZERO; var door_stoop := 0.0
+	if hatch_ok:
+		var bb := Rect2(open_pts[0], Vector2.ZERO)
+		for p2 in open_pts: bb = bb.expand(p2)
+		var sill_txt := ""
+		var ch = G.wreck.get("chamber") if G.wreck is Dictionary else null
+		if ch and is_instance_valid(ch): sill_txt = ", chamber sill %.2f m and doorway top %.2f m vs the hatch centre" % [ch.sill_y - hp.y, ch.door_top - hp.y]
+		print("exit: hatch (%s spot) opening %.2f x %.2f m (bottom %.2f, top %.2f vs the centre)%s" % [c.hatch_how, bb.size.x, bb.size.y, bb.position.y, bb.end.y, sill_txt])
 	for f in 600:
 		await _step(1)
 		for al: Char in G.aliens:
@@ -3917,6 +3938,33 @@ func _exit_test(a: Array) -> void:
 				al.set_meta("stood", true)
 				print("exit: %s standing at t+%.2f s, %.1f m out from the hatch, pose %s" % [al.kind, G.t - t0, (al.pos - hp).dot(c.hatch_n), al.pose])
 			if not al.emerge.is_empty(): al.set_meta("was_emerging", true)
+			if not al.emerge.is_empty() and hatch_ok:
+				# the body as it passes the doorway: every vertex near the hatch plane against the frame's clear opening
+				var hx: Transform3D = M.hatch.global_transform.affine_inverse()
+				var any_out := false
+				var any_in := false
+				for mi: MeshInstance3D in al.find_children("*", "MeshInstance3D", true, false):
+					if not mi.is_visible_in_tree() or mi.mesh == null: continue
+					if not vcache.has(mi.mesh): vcache[mi.mesh] = mi.mesh.get_faces()
+					var xf: Transform3D = hx * mi.global_transform
+					for v: Vector3 in vcache[mi.mesh]:
+						var q: Vector3 = xf * v
+						var fz: float = M.hatch._depth(q.x, q.y)   # the frame is bent onto the skin: its back at -0.3, front +0.16
+						if q.z < fz - 0.3 or q.z > fz + 0.16: continue
+						any_in = true
+						var p2 := Vector2(q.x, q.y)
+						var d := INF
+						for i in open_pts.size():
+							var e0: Vector2 = open_pts[i]; var e1: Vector2 = open_pts[(i + 1) % open_pts.size()]
+							d = minf(d, Geometry2D.get_closest_point_to_segment(p2, e0, e1).distance_to(p2))
+						if in_poly.call(p2, open_pts):
+							door_clear = minf(door_clear, d)
+						elif frame_pts.is_empty() or in_poly.call(p2, frame_pts):   # in the frame itself (past it is the cut hull)
+							if d > door_poke: door_at = q
+							door_poke = maxf(door_poke, d); any_out = true
+							door_low = minf(door_low, q.y); door_high = maxf(door_high, q.y)
+				if any_in: door_frames += 1; door_stoop = maxf(door_stoop, float(al.get("stoop")) if "stoop" in al else 0.0)
+				if any_out: door_bad += 1
 			if not al.emerge.is_empty(): continue   # still on its way out: inside the hull it walks the craft's floor
 			var g := Core.height_at(al.position.x, al.position.z)
 			var dy: float = al.position.y - g
@@ -3943,6 +3991,8 @@ func _exit_test(a: Array) -> void:
 		for j in range(i + 1, outs.size()): sep = minf(sep, Vector2(outs[i].pos.x - outs[j].pos.x, outs[i].pos.z - outs[j].pos.z).length())
 		if M.get("hatch") and M.hatch and "door" in M.hatch and is_instance_valid(M.hatch.door):
 			door_d = minf(door_d, Vector2(outs[i].pos.x - M.hatch.door.global_position.x, outs[i].pos.z - M.hatch.door.global_position.z).length())
+	if hatch_ok and door_frames > 0:
+		print("exit: through the doorway: %d/%d frames of a body in the doorway poke into the frame round the opening, worst by %.2f m (between %.2f and %.2f m vs the hatch centre); closest inside %.2f m; worst point %s (hatch frame); hatch faces %s; ducking up to %.2f" % [door_bad, door_frames, door_poke, door_low if door_bad > 0 else 0.0, door_high if door_bad > 0 else 0.0, door_clear, door_at, M.hatch.global_transform.basis.z, door_stoop])
 	print("exit: standing apart by at least %.1f m, %.1f m from the blown door" % [sep, door_d])
 	for e in G.talk_log:
 		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s: %s" % [e.role, e.text])

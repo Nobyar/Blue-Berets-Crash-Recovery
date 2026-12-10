@@ -37,6 +37,7 @@ var down_t := 0.0
 var in_vehicle: Node3D = null
 var static_spot := false
 var stun := 0.0          # seconds dazed by a flashbang
+var stoop := 0.0         # 0..1: ducking the head under a doorway lower than it is tall (a Nordic leaving the hatch)
 var emerge := {}         # stepping out of the blown hatch (mission._emerge_tick): path, floor, progress
 var brute := false       # reptilian only: the 12 ft brute (ReptBody.BRUTE), taller, heavier, BRUTE.hp_x the hit points
 

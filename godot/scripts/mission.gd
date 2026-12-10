@@ -682,6 +682,7 @@ func _emerge_start(a: Char) -> void:
 	var open_v: Variant = _hatch_open_size()
 	if open_v is Vector2: oh = (open_v as Vector2).y
 	var sill: float = hp_.y - oh * 0.5
+	if hatch and is_instance_valid(hatch) and hatch.has_method("sill_top"): sill = hatch.sill_top() + 0.02
 	var g_door := Core.height_at(hp_.x + n.x * 0.6, hp_.z + n.z * 0.6)
 	sill = maxf(sill, g_door)   # a sill sunk below the ground outside just means they walk out level
 	var idx := 0
@@ -743,6 +744,7 @@ func _emerge_start(a: Char) -> void:
 	a.position = a.pos
 
 func _hatch_open_size() -> Variant:
+	if hatch and is_instance_valid(hatch) and hatch.has_method("open_size"): return hatch.open_size()
 	var cls: Variant = load("res://scripts/craft_hatch.gd") if ResourceLoader.exists("res://scripts/craft_hatch.gd") else null
 	if cls != null and "OPEN" in cls:
 		var o: Dictionary = cls.OPEN
@@ -783,6 +785,7 @@ func _emerge_tick(a: Char, dt: float) -> void:
 		if e.i >= path.size():
 			# out: stand in the open facing the soldiers, arms as they hold them, and speak into their heads
 			a.emerge = {}
+			a.stoop = 0.0
 			a.pos.y = Core.height_at(a.pos.x, a.pos.z)
 			a.vel = Vector3.ZERO; a.speed_now = 0.0
 			a.face(player.pos, 1.0)
@@ -795,6 +798,26 @@ func _emerge_tick(a: Char, dt: float) -> void:
 		a.yaw = lerp_angle(a.yaw, Core.yaw_to(v.x, v.y), minf(1.0, dt * 4.0))
 	a.speed_now = EMERGE_SPEED
 	a.pos.y = _emerge_y(a, a.pos, dt)
+	a.stoop = move_toward(a.stoop, _stoop_want(a), dt * 1.6)
+
+## How far a Nordic on its way out ducks (Char.stoop, 0..1): where the doorway is lower than it is tall, from a little
+## before the passage to a step past the mouth. STOOP_DROP is how much lower a full duck puts the top of its head; the
+## arch's point is narrow, so the head wants STOOP_HEAD under it.
+const STOOP_DROP := 0.4       # of its height
+const STOOP_HEAD := 0.15      # metres
+func _stoop_want(a: Char) -> float:
+	var e: Dictionary = a.emerge
+	var ch = e.get("ch")
+	if ch == null or not is_instance_valid(ch): return 0.0
+	var top: float = float(ch.door_top)
+	if hatch and is_instance_valid(hatch) and hatch.has_method("open_top"): top = minf(top, float(hatch.open_top()))
+	var room: float = top - float(ch.sill_y) - STOOP_HEAD
+	var need := clampf((a.height - room) / (a.height * STOOP_DROP), 0.0, 1.0)
+	if need <= 0.0: return 0.0
+	var q: Vector3 = ch.to_l(a.pos)
+	var lo: float = float(ch.mouth) - 0.9; var hi: float = float(ch.z_room) + 0.4   # outside the mouth .. the room's front
+	var k := minf(Core.sstep(lo - 0.7, lo, q.z), 1.0 - Core.sstep(hi, hi + 0.7, q.z))
+	return need * k
 
 ## The first Nordic out speaks into every head at the site: it scolds them for shooting its ship down. Mind lines
 ## (role "mind") show as subtitles until the voice pack is regenerated.
