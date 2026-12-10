@@ -4078,7 +4078,7 @@ func _exit_test(a: Array) -> void:
 		print("exit: through the doorway: %d/%d frames of a body in the doorway poke into the frame round the opening, worst by %.2f m (between %.2f and %.2f m vs the hatch centre); closest inside %.2f m; worst point %s (hatch frame); hatch faces %s; ducking up to %.2f" % [door_bad, door_frames, door_poke, door_low if door_bad > 0 else 0.0, door_high if door_bad > 0 else 0.0, door_clear, door_at, M.hatch.global_transform.basis.z, door_stoop])
 	print("exit: standing apart by at least %.1f m, %.1f m from the blown door" % [sep, door_d])
 	for e in G.talk_log:
-		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s: %s" % [e.role, e.text])
+		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s (%s, %.1f s): %s" % [e.role, "voiced" if G.has_voice(e.role, [e.text]) else "subtitle only", e.dur, e.text])
 	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
 	# a frag crater on the furrow next to the hatch: the strip has to follow the ground down
 	var fp: Vector3 = c.scar_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0] if c.get("scar_mesh") else hp
