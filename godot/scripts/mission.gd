@@ -832,7 +832,8 @@ func _stoop_want(a: Char) -> float:
 	return need * k
 
 ## The first Nordic out speaks into every head at the site: it scolds them for shooting its ship down. Mind lines
-## (role "mind") show as subtitles until the voice pack is regenerated.
+## (role "mind") are spoken in the Nordic's own voice (tools/gen_vo_nordic.py renders the SCOLD lines and Bravo-One's reply;
+## re-run it after changing any of them, or the changed line falls back to a subtitle).
 func _scold(a: Char) -> void:
 	if scolded: return
 	scolded = true
