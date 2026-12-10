@@ -104,6 +104,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if args.size() > 0 and args[0] == "--killshare": await _killshare_test(args); return
+	if args.size() > 0 and args[0] == "--bump": await _bump_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1860,6 +1861,49 @@ func _chamber_test(a: Array) -> void:
 			G.wreck = {}
 			await get_tree().process_frame
 	print("CHAMBER ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
+	get_tree().quit(0 if bad == 0 else 1)
+
+## --bump [map]: the player walks at each parked vehicle from 8 directions (sides, ends, corners). Before, he walked
+## straight through the 4x4s; now he stops at the body or slides round its corner. Prints how many walks got inside
+## the body and the closest he got to its centre line; the door and tailgate spots stay reachable.
+func _bump_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = true
+	var M = G.mission; var P = G.player
+	G.craft.visible = false; G.craft.set_process(false)
+	var bad := 0
+	for v in G.vehicles:
+		var through := 0; var closest := INF
+		for k in 8:
+			var c0 := INF
+			var dir := Vector3.FORWARD.rotated(Vector3.UP, v.yaw + k * TAU / 8.0)
+			var st: Vector3 = v.pos - dir * 7.0; st.y = Core.height_at(st.x, st.z)
+			P.spawn_at(st, Core.yaw_to(dir.x, dir.z))
+			for i in 150:
+				P.held[KEY_W] = true
+				_tick1(1.0 / 30.0)
+				var l: Vector3 = P.pos - v.pos
+				if absf(l.dot(Core.fwd_of(v.yaw))) < v.half_l - 0.6: c0 = minf(c0, absf(l.dot(Core.right_of(v.yaw))))
+			P.held[KEY_W] = false
+			closest = minf(closest, c0)
+			if c0 < v.half_w: through += 1
+		# can still reach the driver's door and the tailgate step
+		var reach := true
+		for spot in [v.driver_door(), v.rear_step()]:
+			var st2: Vector3 = spot + (spot - v.pos).normalized() * 5.0
+			P.spawn_at(st2, 0.0)
+			for i in 120:
+				var dv: Vector3 = spot - P.pos
+				P.yaw = Core.yaw_to(dv.x, dv.z)
+				P.held[KEY_W] = Vector2(dv.x, dv.z).length() > 0.4
+				_tick1(1.0 / 30.0)
+			P.held[KEY_W] = false
+			if Vector2(P.pos.x - spot.x, P.pos.z - spot.z).length() > 0.8: reach = false
+		print("BUMP %-6s walks inside the body %d/8, closest to its side %.2f m (half width %.2f), door + tailgate reachable %s" % [v.kind, through, closest, v.half_w, reach])
+		if through > 0 or not reach: bad += 1
+	print("BUMP ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
 	get_tree().quit(0 if bad == 0 else 1)
 
 func _craft_shot(a: Array) -> void:
