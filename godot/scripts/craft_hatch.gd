@@ -7,12 +7,14 @@ extends Node3D
 ##   grey       iris hatch: nine spiral blades in a bolted collar, clamp lugs, glyph panel
 ##   insectoid  sphincter: chitin petals closing on a glowing slit, amber resin lip, ribs and spines
 ##   reptilian  armoured blast door: two leaves, hazard band, hydraulic rams, hex bolts, script panel
-##   nordic     pointed-arch petal door: four pearl petals, gold filigree, a star crystal, gold finials
+##   nordic     pointed-arch petal door: four pearl petals, gold filigree, a star crystal, gold finials; drawn
+##              tall and flat-silled (up to NORDIC_W x NORDIC_H, as much as the hull has room for) for their 2.5 m
+##              occupants, who duck under a lower one (mission._emerge_tick, Char.stoop)
 ## Parts: frame (stays on the hull), door (blown off by the charge), void (the dark behind the door; the tech
 ## chamber can free it to open the way in), mark (the team's paint line round the hatch, shown by HatchMark).
 
 ## Size of the opening the door covers (metres, w x h), centred on craft.hatch_p.
-const OPEN := {"grey": Vector2(1.8, 1.8), "insectoid": Vector2(1.6, 2.1), "reptilian": Vector2(1.5, 2.7), "nordic": Vector2(1.26, 1.98)}
+const OPEN := {"grey": Vector2(1.8, 1.8), "insectoid": Vector2(1.6, 2.1), "reptilian": Vector2(1.5, 2.7), "nordic": Vector2(1.4, 2.9)}
 ## Half extents of the whole fitting (frame and trim), used by the hatch search to want skin under all of it.
 const SIZE := {"grey": Vector2(1.9, 1.35), "insectoid": Vector2(1.35, 1.65), "reptilian": Vector2(1.25, 1.76), "nordic": Vector2(1.0, 1.4)}
 const GRID := 0.2        # skin depth sample spacing (m)
@@ -24,6 +26,11 @@ var door: Node3D
 var void_mi: MeshInstance3D
 var mark_mi: MeshInstance3D
 var face := 0.07         # door front, metres out from the skin at the centre (the charge sits there)
+var opening := PackedVector2Array()   # the clear way through the frame (hatch frame, before _sy), set by the species' shape
+var frame_edge := PackedVector2Array()   # the whole fitting's outer edge (hatch frame, before _sy)
+var nh := NORDIC_H       # the nordic opening's height as built, and how far its middle sits above (+) the hatch centre
+var nyc := 0.0
+var _ok := PackedByteArray()   # depth samples that met the skin (not filled in from a neighbour)
 var blown := false
 
 var _st := {}            # "group|mat" -> SurfaceTool
@@ -31,6 +38,11 @@ var _mats := {}
 var _dg := PackedFloat32Array()
 var _gw := 0; var _gh := 0; var _gx := 0.0; var _gy := 0.0
 var _sy := 1.0           # vertical stretch of a whole design (the reptilian door is drawn 2.0 m tall, built 2.7)
+const NORDIC_W := 1.4     # nordic clear opening: the occupants stand 2.5 m (alien.json), 0.52 m across the shoulders,
+const NORDIC_H := 2.9     # so at full height the arch springs 1.69 m up and peaks 2.9 m over the sill (the old 1.26 x 1.98 oval
+const NORDIC_MIN := 2.0   # was half their height at the head); on a low or sunk hull it is cut down to fit, never under this
+const NORDIC_BAND := 0.25 # the gold frame round the opening
+const NORDIC_CURVE := 0.8 # metres the skin may fall away under the frame (it is bent onto it) before the arch stops
 const REPT_SY := 1.35    # reptilian door 2.0 -> 2.7 m: its occupants stand 2.38 m and the chamber passage is 2.7 m
 
 ## Build the hatch for craft c (after its _settle) under parent; returns it.
@@ -110,6 +122,49 @@ func charge_at() -> Array:
 	var z := global_transform.basis.z.normalized()
 	return [global_transform.origin + z * (face + _depth(0, 0)), z]
 
+## Size of the opening as built (the nordic arch is fitted to the hull; the rest are OPEN).
+func open_size() -> Vector2:
+	return Vector2(NORDIC_W, nh) if species == "nordic" else OPEN.get(species, OPEN.grey)
+
+## Bottom and top of the opening in the hatch's own frame, before _sy.
+func _span() -> Vector2:
+	if species == "nordic": return Vector2(nyc - nh * 0.5, nyc + nh * 0.5)
+	var hy: float = (OPEN.get(species, OPEN.grey) as Vector2).y * 0.5 / _sy
+	return Vector2(-hy, hy)
+
+## World height of the top of the opening (its lowest, back or front of the frame).
+func open_top() -> float:
+	var t := INF
+	for z in [-0.3, 0.16]: t = minf(t, (global_transform * _b(Vector3(0, _span().y, z))).y)
+	return t
+
+## The clear way through the frame once the door is gone, in the hatch's own frame (x right, y up, metres).
+func opening_outline() -> PackedVector2Array:
+	var op: Vector2 = OPEN.get(species, OPEN.grey) * 0.5
+	var src := opening if not opening.is_empty() else PackedVector2Array([Vector2(-op.x, -op.y), Vector2(op.x, -op.y), Vector2(op.x, op.y), Vector2(-op.x, op.y)])
+	var out := PackedVector2Array()
+	for p in src: out.append(Vector2(p.x, p.y * _sy))
+	return out
+
+## World height of the frame's lower inner edge (the top of its sill band), the highest point of it across the opening
+## from the back of the frame to its face: a floor through the doorway at least this high clears it, also where the
+## hatch leans back on a hull that curves under.
+func sill_top() -> float:
+	var op: Vector2 = open_size() * 0.5
+	var y := _span().x
+	var top := -INF
+	for k in 9:
+		var x := lerpf(-op.x, op.x, k / 8.0) * 0.9
+		for z in [-0.3, 0.16]:
+			top = maxf(top, (global_transform * _b(Vector3(x, y, z))).y)
+	return top
+
+## The fitting's outer edge, in the hatch's own frame (metres).
+func frame_outline() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in frame_edge: out.append(Vector2(p.x, p.y * _sy))
+	return out
+
 ## The charge went off: the door is thrown out and lands on the ground in front, the dark behind it shows.
 func blow(stand: Vector3) -> void:
 	if blown: return
@@ -118,19 +173,23 @@ func blow(stand: Vector3) -> void:
 	var z := global_transform.basis.z.normalized()
 	var hz := Vector3(z.x, 0, z.z).normalized()
 	var land := stand + hz * randf_range(2.5, 4.0) + Vector3(-hz.z, 0, hz.x) * randf_range(-1.5, 1.5)
-	# lifted clear of the ground by the most the door was bent to fit the hull
-	var bend := 0.0
-	var op: Vector2 = OPEN.get(species, OPEN.grey) * 0.5
-	for j in _gh:
-		for i in _gw:
-			if absf(-_gx + i * GRID) <= op.x and absf(-_gy + j * GRID) <= op.y: bend = maxf(bend, absf(_dg[j * _gw + i]))
-	land.y = Core.height_at(land.x, land.z) + 0.12 + bend
+	land.y = Core.height_at(land.x, land.z)
 	var dt := door.global_transform
 	remove_child(door)
 	get_parent().add_child(door)
 	# lying face up, turned and tipped a little, as if it came down on an edge
 	var b := Basis(Vector3.RIGHT, -PI / 2).rotated(Vector3.UP, randf() * TAU).rotated(Vector3(1, 0, 0), randf_range(-0.12, 0.12))
 	door.global_transform = Transform3D(b, land + b.z * 0.15)
+	# then let down until its lowest point rests on the ground (it was bent to the hull, and a tall door tips a long way)
+	var rest := INF
+	for mi: MeshInstance3D in door.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null: continue
+		var xf := mi.global_transform
+		var fs := mi.mesh.get_faces()
+		for k in range(0, fs.size(), 3):
+			var v: Vector3 = xf * fs[k]
+			rest = minf(rest, v.y - Core.height_at(v.x, v.z))
+	if rest < INF: door.global_position.y -= rest - 0.02
 	door.set_meta("from", dt)
 
 # ---------------------------------------------------------------- skin depth
@@ -154,6 +213,7 @@ func _sample(c) -> void:
 			var d := PROBE - o.distance_to(r.position)
 			if d < -0.9 or d > 1.3: continue
 			_dg[k] = d; ok[k] = 1
+	_ok = ok.duplicate()
 	# fill holes (off the edge of the hull) from the nearest sampled neighbour in the row, then the column
 	for pass_ in 2:
 		for j in _gh:
@@ -352,6 +412,78 @@ static func vesica(w: float, h: float, n: int) -> PackedVector2Array:
 		out.append(Vector2(-signf(s) * pow(absf(s), 1.35) * w * 0.5, cos(t) * h * 0.5))
 	return out
 
+## Fit the nordic arch to the hull round the hatch: from the centre, how far up and down the skin carries on under
+## the frame's whole width (met by the depth rays, not curving away more than NORDIC_CURVE: the roof or the belly
+## turning) and stays above the ground. The opening (nh) takes that room less the frame band, between NORDIC_MIN and
+## NORDIC_H, its middle (nyc) in the middle of the room, but always over the centre where the charge goes.
+func _nordic_fit() -> void:
+	nh = NORDIC_H; nyc = 0.0
+	if _ok.is_empty() or _dg.is_empty(): return
+	var d0 := _depth(0, 0)
+	var room := [0.0, 0.0]   # up, down
+	for si in 2:
+		var sg := 1.0 if si == 0 else -1.0
+		var y := 0.0
+		while y < _gy - GRID:
+			var yn := y + GRID
+			var good := true
+			for x in [-(NORDIC_W * 0.5 + NORDIC_BAND), 0.0, NORDIC_W * 0.5 + NORDIC_BAND]:
+				var i := clampi(int(round((x + _gx) / GRID)), 0, _gw - 1)
+				var j := clampi(int(round((sg * yn + _gy) / GRID)), 0, _gh - 1)
+				var k := j * _gw + i
+				if _ok[k] != 1 or absf(_dg[k] - d0) > NORDIC_CURVE: good = false; break
+				var w := global_transform * Vector3(x, sg * yn, _dg[k])
+				if w.y < Core.height_at(w.x, w.z) - 0.05: good = false; break
+			if not good: break
+			y = yn
+		room[si] = y
+	var span: float = room[0] + room[1]
+	nh = clampf(span - 2.0 * NORDIC_BAND, NORDIC_MIN, NORDIC_H)
+	nyc = clampf((room[0] - room[1]) * 0.5, -nh * 0.5 + 0.35, nh * 0.5 - 0.35)
+	print("hatch: nordic arch %.2f m (room %.2f up, %.2f down), middle %+.2f m" % [nh, room[0], room[1], nyc])
+
+## A pointed (equilateral) arch w x h centred on the origin: straight sides, a flat sill with rounded corners, two arcs
+## of radius w meeting at the point. n points (a multiple of 4) in the same order as vesica(): from the point down the
+## left side to the middle of the sill and up the right side, a quarter of them between each of the point, the left
+## side at y = 0, the sill's middle and the right side at y = 0, so outlines of different sizes pair up point for point.
+static func arch(w: float, h: float, n: int) -> PackedVector2Array:
+	var a := w * 0.5
+	var rise := a * sqrt(3.0)
+	var ys := minf(h * 0.5 - rise, h * 0.5)
+	var rc := minf(0.1 * w, 0.15)
+	var dense := PackedVector2Array()
+	for k in 33:   # left arc: centre (a, ys), radius w, from the point down to the springing
+		var ang := lerpf(PI * 2.0 / 3.0, PI, k / 32.0)
+		dense.append(Vector2(a + w * cos(ang), ys + w * sin(ang)))
+	var yb := -h * 0.5
+	for k in range(1, 17): dense.append(Vector2(-a, lerpf(ys, yb + rc, k / 16.0)))
+	for k in range(1, 9):
+		var ang := PI + PI * 0.5 * k / 8.0
+		dense.append(Vector2(-a + rc + rc * cos(ang), yb + rc + rc * sin(ang)))
+	for k in range(1, 9): dense.append(Vector2(lerpf(-a + rc, 0.0, k / 8.0), yb))
+	var half := dense.size()
+	for k in range(half - 2, 0, -1): dense.append(Vector2(-dense[k].x, dense[k].y))   # the right half, mirrored
+	# anchors: the point (0), the left side at y = 0, the sill's middle, the right side at y = 0
+	var il := 0; var best := INF
+	for k in half:
+		if dense[k].x < 0 and absf(dense[k].y) < best: best = absf(dense[k].y); il = k
+	var anchors := [0, il, half - 1, dense.size() - il, dense.size()]
+	var out := PackedVector2Array()
+	var q := n / 4
+	for s in 4:
+		var seg := PackedVector2Array()
+		for k in range(anchors[s], anchors[s + 1] + 1): seg.append(dense[k % dense.size()])
+		var lens := PackedFloat32Array([0.0])
+		for k in range(1, seg.size()): lens.append(lens[k - 1] + seg[k].distance_to(seg[k - 1]))
+		var tot: float = lens[lens.size() - 1]
+		var j := 0
+		for k in q:
+			var d := tot * k / q
+			while j < seg.size() - 2 and lens[j + 1] < d: j += 1
+			var t := (d - lens[j]) / maxf(lens[j + 1] - lens[j], 1e-6)
+			out.append(seg[j].lerp(seg[j + 1], t))
+	return out
+
 # ---------------------------------------------------------------- build
 
 func _make() -> void:
@@ -367,6 +499,7 @@ func _make_shapes() -> void:
 			outline = _reptilian()
 		"nordic": outline = _nordic()
 		_: outline = _grey()
+	frame_edge = outline
 	# the team's paint line, a hand's width outside the frame
 	_ring("mark", "paint", _shrink(outline, -0.2), _shrink(outline, -0.14), 0.0, 0.03)
 
@@ -518,13 +651,22 @@ func _reptilian() -> PackedVector2Array:
 		_prism("frame", "glow", at(crect(0.12, 0.025, 0.0), pp + Vector2(0, 0.17 - k * 0.11), 0.4 * (1 if k % 2 == 0 else -1)), 0.12, 0.14)
 	return outer
 
-## Nordic: a pointed-arch door of four pearl petals with gold filigree and a star crystal, in a gold frame.
+## Nordic: a pointed-arch door of four pearl petals with gold filigree and a star crystal, in a gold frame. Tall and
+## flat-silled: the clear opening (inside the glow line) is NORDIC_W x NORDIC_H, centred on the hatch like the rest.
 func _nordic() -> PackedVector2Array:
-	var outer := vesica(1.75, 2.55, 64)
-	_ring("frame", "gold", outer, vesica(1.32, 2.06, 64), -0.3, 0.13, 0.05)
-	_ring("frame", "glow", vesica(1.32, 2.06, 64), vesica(1.25, 1.97, 64), -0.3, 0.16, 0.0)
-	_prism("void", "dark", vesica(1.27, 1.99, 48), -0.01, 0.03)
-	var leaf := vesica(1.24, 1.95, 64)
+	_nordic_fit()
+	var W := NORDIC_W; var H := nh
+	var up := func(poly: PackedVector2Array) -> PackedVector2Array:   # the design is drawn round its own middle
+		var o := PackedVector2Array()
+		for p in poly: o.append(p + Vector2(0, nyc))
+		return o
+	var B := NORDIC_BAND * 2.0
+	var outer: PackedVector2Array = up.call(arch(W + B, H + B, 64))
+	_ring("frame", "gold", outer, up.call(arch(W + 0.07, H + 0.07, 64)), -0.3, 0.13, 0.05)
+	_ring("frame", "glow", up.call(arch(W + 0.07, H + 0.07, 64)), up.call(arch(W, H, 64)), -0.3, 0.16, 0.0)
+	opening = up.call(arch(W, H, 64))
+	_prism("void", "dark", up.call(arch(W + 0.02, H + 0.02, 48)), -0.01, 0.03)
+	var leaf: PackedVector2Array = up.call(arch(W - 0.01, H - 0.02, 64))
 	var g := 0.018
 	var quads := [
 		PackedVector2Array([Vector2(g, g), Vector2(2, g), Vector2(2, 2), Vector2(g, 2)]),
@@ -532,23 +674,25 @@ func _nordic() -> PackedVector2Array:
 		PackedVector2Array([Vector2(-2, -2), Vector2(-g, -2), Vector2(-g, -g), Vector2(-2, -g)]),
 		PackedVector2Array([Vector2(g, -2), Vector2(2, -2), Vector2(2, -g), Vector2(g, -g)])]
 	for q in quads:
-		for poly in Geometry2D.intersect_polygons(leaf, q):
+		var qq: PackedVector2Array = up.call(q)
+		for poly in Geometry2D.intersect_polygons(leaf, qq):
 			_prism("door", "pearl", poly, -0.15, 0.05, 0.025)
 	# filigree: two gold lines following each petal's curve, and a fine line up the middle seam's sides
 	for sc in [0.78, 0.55]:
-		var arc := vesica(1.24 * sc, 1.95 * sc, 64)
+		var arc: PackedVector2Array = up.call(arch((W - 0.01) * sc, (H - 0.02) * sc, 64))
 		for qi in 4:
 			var pts := PackedVector2Array()
 			for k in range(qi * 16 + 2, qi * 16 + 15):
 				pts.append(arc[k % 64])
 			_prism("door", "gold", ribbon(pts, 0.022), 0.04, 0.07)
-	_prism("door", "crystal", PackedVector2Array([Vector2(0, 0.16), Vector2(0.1, 0), Vector2(0, -0.16), Vector2(-0.1, 0)]), 0.0, 0.14, 0.045)
-	_prism("door", "gold", PackedVector2Array([Vector2(0, 0.22), Vector2(0.14, 0), Vector2(0, -0.22), Vector2(-0.14, 0)]), -0.02, 0.07, 0.02)
-	for s in [-1.0, 1.0]:   # finials beyond the tips and swept spurs down the sides
-		_prism("frame", "gold", PackedVector2Array([Vector2(0, s * 1.62), Vector2(0.09, s * 1.4), Vector2(0, s * 1.3), Vector2(-0.09, s * 1.4)]), -0.1, 0.13, 0.03)
+	_prism("door", "crystal", up.call(PackedVector2Array([Vector2(0, 0.16), Vector2(0.1, 0), Vector2(0, -0.16), Vector2(-0.1, 0)])), 0.0, 0.14, 0.045)
+	_prism("door", "gold", up.call(PackedVector2Array([Vector2(0, 0.22), Vector2(0.14, 0), Vector2(0, -0.22), Vector2(-0.14, 0)])), -0.02, 0.07, 0.02)
+	var top := nyc + (H + B) * 0.5   # a finial over the point and swept spurs down the sides
+	_prism("frame", "gold", PackedVector2Array([Vector2(0, top + 0.3), Vector2(0.09, top + 0.08), Vector2(0, top - 0.04), Vector2(-0.09, top + 0.08)]), -0.1, 0.13, 0.03)
+	for s in [-1.0, 1.0]:
 		var sp := PackedVector2Array()
 		for k in 10:
 			var t := k / 9.0
-			sp.append(Vector2(s * (0.92 + 0.18 * sin(t * PI)), lerpf(0.75, -0.75, t)))
+			sp.append(Vector2(s * ((W + B) * 0.5 + 0.06 + 0.16 * sin(t * PI)), nyc + lerpf(0.31, -0.345, t) * H))
 		_prism("frame", "gold", ribbon(sp, 0.05), -0.1, 0.08)
 	return outer
