@@ -104,6 +104,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunsights": await _gunsights_test(args); return
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if args.size() > 0 and args[0] == "--killshare": await _killshare_test(args); return
+	if args.size() > 0 and args[0] == "--dismount": await _dismount_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1860,6 +1861,44 @@ func _chamber_test(a: Array) -> void:
 			G.wreck = {}
 			await get_tree().process_frame
 	print("CHAMBER ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
+	get_tree().quit(0 if bad == 0 else 1)
+
+## --dismount [map]: getting out of a truck or off its .50 cal keeps the player's health (both used to set it back
+## to 100, so a hop in and out healed him) and leaves him looking where he looked from the seat.
+func _dismount_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = false
+	var M = G.mission; var P = G.player
+	G.craft.visible = false; G.craft.set_process(false)
+	var v = M.trucks[0]
+	var bad := 0
+	# drive seat
+	P.spawn_at(v.driver_door(), v.yaw)
+	P.hp = 37.0; P.last_hurt = G.t
+	M.interact()
+	var in_seat: bool = P.veh == v
+	for i in 10: _tick1(1.0 / 30.0)
+	P.vyaw = 0.9
+	var look: float = v.yaw + P.vyaw
+	P.last_hurt = G.t
+	v.exit_vehicle()
+	var dy := absf(wrapf(P.yaw - look, -PI, PI))
+	print("DISMOUNT truck: in seat %s, hp before %.0f after %.0f, view turned %.0f deg on getting out" % [in_seat, 37.0, P.hp, rad_to_deg(dy)])
+	if not in_seat or P.hp > 40.0 or dy > 0.05: bad += 1
+	# .50 cal
+	for i in 5: _tick1(1.0 / 30.0)
+	P.spawn_at(v.rear_step(), v.yaw)
+	P.hp = 42.0; P.last_hurt = G.t
+	M.gun_on(v)
+	var on_gun: bool = P.gun == v
+	for i in 10: _tick1(1.0 / 30.0)
+	P.last_hurt = G.t
+	M.gun_off()
+	print("DISMOUNT .50 cal: on gun %s, hp before %.0f after %.0f" % [on_gun, 42.0, P.hp])
+	if not on_gun or P.hp > 45.0: bad += 1
+	print("DISMOUNT ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
 	get_tree().quit(0 if bad == 0 else 1)
 
 func _craft_shot(a: Array) -> void:

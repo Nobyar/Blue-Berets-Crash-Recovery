@@ -239,8 +239,8 @@ func exit_vehicle() -> void:
 	var p = G.player
 	p.veh = null
 	var d := driver_door()
-	p.spawn_at(d, yaw)
-	p.hp = p.hp
+	p.step_off(d, yaw + p.vyaw)   # facing where he looked from the seat (exitVehicle)
+	p.vyaw = 0.0; p.pitch = 0.0
 	if G.mission: G.mission.on_exit_vehicle(self)
 
 func tick(dt: float) -> void:

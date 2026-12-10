@@ -1221,7 +1221,7 @@ func gun_off() -> void:
 	v.gun50.crew = null
 	if v.run: v.run.set_state("stop")
 	var rs: Vector3 = v.rear_step()
-	player.spawn_at(rs, player.yaw)
+	player.step_off(rs, player.yaw)
 
 # ---------------------------------------------------------------- player actions
 func interact() -> void:
