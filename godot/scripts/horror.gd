@@ -74,7 +74,7 @@ func say_head(t: String, dur := 5.0) -> void:
 func run_scare(id: String) -> bool:
 	var m = G.mission
 	var c = G.craft
-	if G.wreck.is_empty() or c == null: return false
+	if not G.wreck.has("pos") or c == null: return false
 	var P = G.player
 	match id:
 		"light":
@@ -162,7 +162,7 @@ func cam_texture() -> Texture2D:
 
 ## Extraction: one of three endings to the site.
 func final_event() -> void:
-	if not on() or G.wreck.is_empty(): return
+	if not on() or not G.wreck.has("pos"): return
 	final_ev = G.pick(["powerup", "second", "lightsout"])
 	_final(final_ev)
 
@@ -212,10 +212,10 @@ func tick(dt: float) -> void:
 	if lights_out > 0: P.light_on = false
 	var alive := 0.0
 	near = 0.0
-	if not w.is_empty() and c:
+	if w.has("pos") and c:
 		near = clampf(1.0 - P.pos.distance_to(w.pos) / 130.0, 0.0, 1.0)
 		alive = clampf(c.light_k / 0.35, 0.0, 1.0) if c.state == "wrecked" else 0.0
-	var jam: float = JAM.get(w.species, 0.5) if not w.is_empty() else 0.0
+	var jam: float = JAM.get(w.species, 0.5) if w.has("pos") else 0.0
 	v = lerpf(v, near * (0.35 + jam * 0.9) * alive if on() else 0.0, minf(1.0, dt * 0.8))
 	# the wreck powering up: tremors, sparks, and a pulse every nine seconds
 	if power_t > 0:
@@ -246,7 +246,7 @@ func tick(dt: float) -> void:
 		if flyby.pos.distance_to(P.pos) > 2200: flyby.queue_free(); flyby = null
 	_cam_tick(dt)
 	_eye_tick(dt)
-	if not on() or w.is_empty():
+	if not on() or not w.has("pos"):
 		false_c.clear()
 		return
 	_playdead(dt)
@@ -290,7 +290,7 @@ func _cam_tick(dt: float) -> void:
 	if cam_src and is_instance_valid(cam_src):
 		var hp: Vector3 = cam_src.head.global_position if cam_src.head else cam_src.pos + Vector3(0, 1.7, 0)
 		cam_cam.global_position = hp + Core.fwd_of(cam_src.yaw) * 0.25
-		var tgt: Vector3 = G.wreck.pos if not G.wreck.is_empty() else hp + Core.fwd_of(cam_src.yaw)
+		var tgt: Vector3 = G.wreck.pos if G.wreck.has("pos") else hp + Core.fwd_of(cam_src.yaw)
 		var look := hp.lerp(tgt, 1.0)
 		if look.distance_to(hp) > 0.5: cam_cam.look_at(look + Vector3(0, 1.0, 0), Vector3.UP)
 		cam_cam.rotation.z = sin(G.t * 2.3) * 0.03

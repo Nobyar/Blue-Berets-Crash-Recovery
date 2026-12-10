@@ -411,7 +411,9 @@ func _gust(dir: Vector3, pw: float) -> void:
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
 func on_wreck_settled(c: Node3D, staged := false) -> void:
-	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
+	var esc: Array = G.wreck.get("escorts", [])   # escorts that came down first (escorts.gd) stay solid
+	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE, "mask": c.mask}
+	if not esc.is_empty(): G.wreck["escorts"] = esc
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
 	set_objective("SECURE THE SITE", "Drive to the wreck. Clear or capture the occupants")
