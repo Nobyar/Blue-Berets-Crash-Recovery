@@ -803,13 +803,15 @@ func _emerge_tick(a: Char, dt: float) -> void:
 ## How far a Nordic on its way out ducks (Char.stoop, 0..1): where the doorway is lower than it is tall, from a little
 ## before the passage to a step past the mouth. STOOP_DROP is how much lower a full duck puts the top of its head; the
 ## arch's point is narrow, so the head wants STOOP_HEAD under it.
-const STOOP_DROP := 0.3       # of its height
+const STOOP_DROP := 0.4       # of its height
 const STOOP_HEAD := 0.15      # metres
 func _stoop_want(a: Char) -> float:
 	var e: Dictionary = a.emerge
 	var ch = e.get("ch")
 	if ch == null or not is_instance_valid(ch): return 0.0
-	var room: float = float(ch.door_top) - float(ch.sill_y) - STOOP_HEAD
+	var top: float = float(ch.door_top)
+	if hatch and is_instance_valid(hatch) and hatch.has_method("open_top"): top = minf(top, float(hatch.open_top()))
+	var room: float = top - float(ch.sill_y) - STOOP_HEAD
 	var need := clampf((a.height - room) / (a.height * STOOP_DROP), 0.0, 1.0)
 	if need <= 0.0: return 0.0
 	var q: Vector3 = ch.to_l(a.pos)

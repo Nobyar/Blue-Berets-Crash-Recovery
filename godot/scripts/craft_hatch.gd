@@ -165,6 +165,14 @@ func frame_outline() -> PackedVector2Array:
 	for p in frame_edge: out.append(Vector2(p.x, p.y * _sy))
 	return out
 
+## World points along the front edge of the frame's sill band (where a floor over it has to reach out to).
+func sill_front() -> PackedVector3Array:
+	var op: Vector2 = open_size() * 0.5
+	var y := _span().x - NORDIC_BAND if species == "nordic" else _span().x
+	var out := PackedVector3Array()
+	for k in 5: out.append(global_transform * _b(Vector3(lerpf(-op.x, op.x, k / 4.0), y, 0.16)))
+	return out
+
 ## The charge went off: the door is thrown out and lands on the ground in front, the dark behind it shows.
 func blow(stand: Vector3) -> void:
 	if blown: return

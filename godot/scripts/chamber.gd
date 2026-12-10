@@ -15,7 +15,7 @@ class_name Chamber
 const DOOR := {"grey": [1.8, 1.8], "insectoid": [1.6, 2.1], "reptilian": [1.5, 2.7], "nordic": [1.4, 2.9]}
 const DOOR_CHAMFER := {"grey": 0.29, "insectoid": 0.22, "reptilian": 0.08, "nordic": [0.08, 0.46]}   # share of the smaller side ([sill, top] when they differ: the nordic's pointed arch on a flat sill)
 const SILL_D := 0.6          # flat threshold inside the doorway before the stairs
-const SILL_LIP := 0.3        # nordic: the threshold carries on this far out of the skin before the ramp drops
+const SILL_LIP := 0.3        # nordic: the threshold carries on at least this far out of the skin before the ramp drops
 const MOUTH := -0.45         # default start of the passage (z); _fit_begin sets mouth to where the hull skin is
 const STAIR_K := 1.25        # stairs run at least this many metres per metre of drop (about 39 degrees at most)
 const HEADROOM := 0.12       # interior ceilings stay this far under the hull's top skin
@@ -43,6 +43,7 @@ var species := "grey"
 var ready_ := false        # prepare() finished
 var opened := false
 var sill_y := 0.0
+var sill_lip := 0.0         # nordic: how far the level threshold reaches out past the mouth, over the frame's sill band
 var door_top := 0.0
 var floor_y := 0.0
 var ceil_y := 0.0
@@ -206,7 +207,7 @@ func _layout(zr: float, fl: float) -> void:
 	polys.clear(); bridges.clear()
 	# outside ramp: from the ground at its foot up to the sill at the mouth (the nordic sill reaches SILL_LIP further
 	# out, level over the gold frame's sill band, which stands proud of the skin)
-	var lip: float = SILL_LIP if species == "nordic" and ramp_len > SILL_LIP + 0.3 else 0.0
+	var lip: float = sill_lip if ramp_len > sill_lip + 0.3 else 0.0
 	if ramp_len > 0.0:
 		var zf: float = mouth - ramp_len
 		var g := Core.height_at(to_w(0, 0, zf).x, to_w(0, 0, zf).z)
@@ -307,6 +308,14 @@ func _fit_begin() -> void:
 	# always some approach (a flat one on level ground, not drawn): the hull's footprint gives way to it, so the walk from
 	# the standing spot to the doorway under an overhang is never blocked
 	ramp_len = maxf(maxf(stand_d + 0.4, 0.8), rise * 1.7 + 0.3 if rise >= 0.2 else 0.0)
+	# nordic: the threshold reaches out level over the gold frame's sill band (a hatch tilted up on the hull's lower
+	# curve stands it well out of the skin) before the ramp drops
+	sill_lip = 0.0
+	if species == "nordic" and hatch and is_instance_valid(hatch) and hatch.has_method("sill_front"):
+		var zmin := mouth
+		for wp: Vector3 in hatch.sill_front(): zmin = minf(zmin, to_l(wp).z)
+		sill_lip = clampf(mouth - zmin + 0.12, SILL_LIP, 1.2)
+		ramp_len += sill_lip
 	ramp_drawn = rise >= 0.2
 	_fit = {"zr": mouth + SILL_D + 0.6, "best": {}, "score": INF, "g": g_door}
 
