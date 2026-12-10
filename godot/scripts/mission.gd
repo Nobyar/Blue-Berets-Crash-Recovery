@@ -2,14 +2,14 @@ extends Node
 ## Mission flow (intercept → bring it down → secure → recover → extract), radio beats, team and occupant AI,
 ## projectiles and effects. Line texts are copied verbatim from 055_lines.js / 06_game.js so the voice pack plays them.
 
-# the summoning: the Oracle opens the session and calls the craft in (the team's acknowledgements and the "pulling"
+# the summoning: the Psionic Asset opens the session and calls the craft in (the team's acknowledgements and the "pulling"
 # beat were cut, Raybon: too much chatter); then two spotter calls with a fix, not three
 const SUMMON_BEATS := [[2.5, "open"], [10.0, "near"]]
 const SPOT_BEATS := [0.0, 12.0]
 const PING_QUIET_M := 150.0   # a ping nearer than this to its target only moves the marker
 const SUMMON := {
 	"open": ["Session is open. All three of us are on it. We are reaching out past the weather.", "We have a mind out there. Very far. We are reaching for it now.", "Eyes closed, hands on the table. We are calling it in.", "We have a thread to it. Thin. We are pulling on it."],
-	"ack": {"lead": ["Copy, Oracle. All elements, eyes on the sky. Nobody fires until it is here.", "Copy. Bring it to us, Oracle. Everyone else, quiet on the net."],
+	"ack": {"lead": ["Copy, Psionic Asset. All elements, eyes on the sky. Nobody fires until it is here.", "Copy. Bring it to us, Psionic Asset. Everyone else, quiet on the net."],
 		"a1": ["Bravo One copies. Eyes up on the ridgeline.", "Bravo One, scanning north to east. Nothing yet."],
 		"weapons": ["Hammer is up. Emitter is warm. Waiting on the tent.", "Hammer copies. Array is charged. Give me something to shoot."]},
 	"pull": ["It hears us. It does not want to come. We are pulling.", "It is resisting. Hold the picture. Hold it.", "We have its attention. It is turning toward the valley.", "It is fighting the thread. Two of us are holding, one is pulling.", "It is heavy. Like dragging a boat ashore with our minds."],
@@ -1343,7 +1343,7 @@ func ping() -> void:
 	elif G.wreck.has("pos"): target = c.pos; lead_txt = "WRECK"
 	if target == Vector3.INF: return
 	fix = target; fix_label = lead_txt
-	# close in (or with the sortie over) the marker updates without the Oracle reading out a fix the player can see
+	# close in (or with the sortie over) the marker updates without the Psionic Asset reading out a fix the player can see
 	if G.phase == "done" or Vector2(target.x - player.pos.x, target.z - player.pos.z).length() < PING_QUIET_M: return
 	var b := digits3(Core.bearing_deg(target.x - player.pos.x, target.z - player.pos.z))
 	var r := rng_str(target, 50)
