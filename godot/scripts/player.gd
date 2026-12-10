@@ -408,6 +408,9 @@ func ground_at(x: float, z: float, _y: float) -> float:
 				if absf(lx) < c.hw and absf(lz) < c.hd and _y >= c.y1 - 0.6: h = maxf(h, c.y1)
 	return h
 
+const VEH_BUMP_H := 2.2     # height band (m) round a vehicle's base in which the player bumps into it
+const VEH_BUMP_END := 0.3   # the box stops this far short of half_l (bumpers), so the tailgate step stays clear
+
 func _collide() -> void:
 	if G.world == null: return
 	var tmp := Char.new()
@@ -418,6 +421,10 @@ func _collide() -> void:
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
 		tmp._push_box(c)
+	# the vehicles: a box round each body (the player used to walk straight through the 4x4s and the pulse truck)
+	for v in G.vehicles:
+		if v == veh or not is_instance_valid(v) or not v.visible or absf(pos.y - v.pos.y) > VEH_BUMP_H: continue
+		tmp._push_box({"x": v.pos.x, "z": v.pos.z, "hw": v.half_w, "hd": v.half_l - VEH_BUMP_END, "cs": cos(v.yaw), "sn": sin(v.yaw), "rad": v.half_l + 0.5})
 	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 0.38)
 	pos.x = tmp.pos.x; pos.z = tmp.pos.z
 	tmp.free()
