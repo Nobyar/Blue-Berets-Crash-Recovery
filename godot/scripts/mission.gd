@@ -75,6 +75,7 @@ var last_lead: Node3D = null   # the truck the player last drove or rode the gun
 var arrived := false
 var visited := false
 var hatch_open := false
+var _hole: Node3D       # the dark stand-in opening a breach leaves when the hatch model isn't up yet
 var tagged := false
 var wreck_t := 0.0
 var finished := false
@@ -307,12 +308,12 @@ func _phase(dt: float) -> void:
 		else: objsub = "Occupants unresolved: %d" % live.size()
 		if hatch_open and wreck_t > 6 and live.is_empty() and _all_released():
 			G.phase = "recover"
-			set_objective("RECOVER THE TECH", "One piece worth taking, in the chamber past the hatch. Find it and tag it (F)" if chamber else "One piece worth taking, close to the hull. Find it and tag it (F)")
+			set_objective("RECOVER THE TECH", "One piece worth taking, in the chamber past the hatch. Find it and tag it (F)")
 			G.radio("lead", "Site is secure. Salvage, you are up. Six, tag anything that matters. Clock is running.")
 			later(6.0, func(): G.radio("tech", "Kit is down. Work light on the hull. Bring me what you tag."))
 			_place_item()
 	elif G.phase == "recover":
-		objsub = "Go in through the hatch, find the tech and tag it" if chamber else "Find the piece of tech by the hull and tag it"
+		objsub = "Go in through the hatch, find the tech and tag it"
 	elif G.phase == "extract":
 		var d := Vector2(player.pos.x - lz.x, player.pos.z - lz.z).length()
 		objsub = "LZ %d m" % d
@@ -433,12 +434,23 @@ func on_wreck_settled(c: Node3D, staged := false) -> void:
 	hatch_mark = HatchMark.build(world, c, hatch)
 	_prepare_chamber(c)
 
-## The room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd).
+## The room behind the hatch, fitted to the hatch's opening over the next frames (chamber.gd). If the hatch was
+## already blown (the charge went on before the hatch model was up), the door is thrown and the room opens at once,
+## so the way in and the tech's place inside always exist.
 func _prepare_chamber(c: Node3D) -> void:
 	if chamber and is_instance_valid(chamber): chamber.queue_free()
 	chamber = Chamber.new()
 	world.add_child(chamber)
 	chamber.prepare(c, hatch)
+	if hatch_open: _open_chamber()
+
+## Open the room behind the blown hatch (once): the door off, the doorway cut, the stand-in hole gone.
+func _open_chamber() -> void:
+	if chamber == null or not is_instance_valid(chamber) or chamber.opened: return
+	if hatch and is_instance_valid(hatch): hatch.blow(craft.hatch_stand_p)
+	chamber.open()
+	if _hole and is_instance_valid(_hole): _hole.queue_free()
+	_hole = null
 
 ## The hatch model a step a frame (CraftHatch.build_staged); until it is up, the charge goes on craft.hatch_p.
 func _hatch_staged(c: Node3D) -> void:
@@ -1277,9 +1289,10 @@ func _breach() -> void:
 	else:
 		var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
 		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
+		_hole = hole
 	var ember := OmniLight3D.new(); ember.light_color = Color(1.0, 0.45, 0.1); ember.omni_range = 8; ember.light_energy = 2.0
 	world.add_child(ember); ember.global_position = p + craft.hatch_n
-	if chamber: chamber.open()
+	if chamber: _open_chamber()
 	_release_occupants()
 	G.radio("lead", "Hatch is open. Move in. Watch the dark.")
 
@@ -1288,11 +1301,12 @@ func _place_item() -> void:
 	var name_: String = G.pick(Core.SPECIES[sp].keys)
 	item = Node3D.new()
 	world.add_child(item)
-	var p: Vector3 = craft.hatch_p + craft.hatch_n * 4.0 + Core.right_of(randf() * TAU) * 2.0
-	p.y = Core.height_at(p.x, p.z) + 0.25
-	if chamber and chamber.opened:   # in the chamber, where the species' look sets it out
-		p = chamber.tech_p
-		item.rotation.y = chamber.tech_yaw
+	# always in the chamber behind the hatch, where the species' look sets it out: a room the breach didn't get to open
+	# (blown before it was built) is built and opened now, so the tech is never left on the ground outside
+	if chamber == null or not is_instance_valid(chamber): _prepare_chamber(craft)
+	if not chamber.opened: _open_chamber()
+	var p: Vector3 = chamber.tech_p
+	item.rotation.y = chamber.tech_yaw
 	item.global_position = p
 	var col: Color = craft.S.light
 	Mk.box(item, Vector3(0.5, 0.12, 0.35), Mk.metal(Color(0.7, 0.72, 0.75), 0.15, 1.0), Vector3.ZERO, Vector3(0.2, 0.7, 0.1))

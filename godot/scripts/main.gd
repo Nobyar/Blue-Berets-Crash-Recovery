@@ -63,6 +63,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
+	if args.size() > 0 and args[0] == "--techin": await _techin_test(args); return
 	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
 	if args.size() > 0 and args[0] == "--loader-sprites": await _loader_sprites(args); return
 	if args.size() > 0 and args[0] == "--controls": await _controls_test(args); return
@@ -1813,6 +1814,18 @@ func _chamber_test(a: Array) -> void:
 					prev = q
 				var last: Vector3 = path[-1]
 				if ch.claims(last) or absf(last.y - Core.height_at(last.x, last.z)) > 0.05: exits_ok = false
+			var tq: Vector3 = ch.to_l(ch.tech_p)
+			var t_in := false; var t_edge := INF
+			for P in ch.polys:
+				if not P.walls: continue
+				var pts: PackedVector2Array = P.pts
+				if Geometry2D.is_point_in_polygon(Vector2(tq.x, tq.z), pts):
+					t_in = true
+					for i in pts.size():
+						var cp := Geometry2D.get_closest_point_to_segment(Vector2(tq.x, tq.z), pts[i], pts[(i + 1) % pts.size()])
+						t_edge = minf(t_edge, cp.distance_to(Vector2(tq.x, tq.z)))
+			var skn: Vector2 = ch._skin(ch.tech_p)
+			print("TECHPOS %-9s seed %d  local (%.2f, %.2f) in room %s, %.2f m off the nearest wall, %.2f m over the floor, %.2f under the ceiling, past the doorway %.2f m, hull skin over it %s" % [sp, s, tq.x, tq.z, t_in, t_edge, ch.tech_p.y - ch.floor_y, ch.ceil_y - ch.tech_p.y, tq.z - ch.mouth, skn.y > ch.tech_p.y])
 			var ok: bool = reached and exits_ok and ch.fit_top < 0.5
 			if not ok: bad += 1
 			print("CHAMBER %-9s seed %d  room at %.1f m in, floor %+.2f m (sill %+.2f), ramp %.1f m, mouth %.2f, pokes top %.2f under %.2f | fit %d ms, cut %d ms (worst step %d ms), build %d ms, open %d ms | %d tris %d meshes | walk to tech %s, exits %s" % [
@@ -2298,6 +2311,76 @@ func _scene(a: Array) -> void:
 		for al in G.aliens: print("  alien %s beh=%s dead=%s hidden=%s inside=%s captured=%s" % [al.kind, al.beh, al.dead, al.hidden, al.inside, al.captured])
 		print("  item=%s phase=%s" % [M.item, G.phase])
 	print("SCENE DONE ", "PASS" if M.finished else "FAIL")
+	get_tree().quit()
+
+## The tech is inside the ship: --techin <map> <species> <out> [early]. Brings the craft down, blows the hatch (with
+## early: in the frames before the hatch model and its room are up), clears the site and lets the mission place the
+## tech, then checks that it rests inside the chamber behind the doorway. Then once more with the room thrown away
+## before the tech is placed. Saves the tech seen from in front of it and from the doorway.
+func _techin_test(a: Array) -> void:
+	map_sel = a[1]; sp_sel = a[2]
+	var out: String = a[3]
+	var early: bool = a.size() > 4 and a[4] == "early"
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	G.god = true
+	var P = G.player
+	var M = G.mission
+	var c = G.craft
+	var k := 0
+	while c.state == "flying" and (c.summon > 0 or not c.visible) and k < 200: await _step(15); k += 1
+	c.disable()
+	print("t=%.1f craft down: %s" % [G.t, c.state])
+	k = 0
+	var blown_early := false
+	while k < 400:
+		await _step(15); k += 1
+		if early and not blown_early and G.phase == "secure" and M.hatch == null:
+			M._breach(); blown_early = true
+			print("blown early: hatch model up=%s room=%s" % [M.hatch != null, M.chamber != null])
+		if c.state == "wrecked" and M.hatch != null and M.chamber != null and M.chamber.ready_: break
+	if not early: M._breach()
+	await _step(30)
+	for al in G.aliens: if not al.dead: M.damage_char(al, 999, Vector3.FORWARD, "test")
+	k = 0
+	while G.phase != "recover" and k < 200:   # occupants still coming out (or playing dead) are put down as they show
+		for al in G.aliens: if not al.dead and not al.hidden and not al.inside: M.damage_char(al, 999, Vector3.FORWARD, "test")
+		await _step(15); k += 1
+	print("t=%.1f wreck %s phase %s" % [G.t, c.state, G.phase])
+	var fails: Array = []
+	for round_ in ["mission", "room thrown away"]:
+		if round_ != "mission":
+			if M.chamber == null: break
+			var keep: Node3D = M.item
+			M.chamber.queue_free(); M.chamber = null
+			M._place_item()
+			if M.chamber == null: M.item.queue_free(); M.item = keep; break   # old code: no room to check, keep the first
+			if keep: keep.queue_free()
+		var ch: Chamber = M.chamber
+		if M.item == null or ch == null: fails.append(round_ + ": no item/room"); continue
+		var ip: Vector3 = M.item.global_position
+		var q: Vector3 = ch.to_l(ip)
+		var inside: bool = ch.opened and ch.claims(ip) and q.z > ch.z_room - 0.05 and ip.y > ch.floor_y and ip.y < ch.ceil_y
+		var door_open: bool = M.hatch == null or M.hatch.blown
+		print("TECHIN %-9s %-8s %-16s phase=%s room open=%s door off=%s tech local x %.2f z %.2f (room starts %.2f, doorway %.2f) %.2f m over the floor -> %s" % [
+			sp_sel, map_sel, round_, G.phase, ch.opened, door_open, q.x, q.z, ch.z_room, ch.mouth, ip.y - ch.floor_y, "INSIDE" if inside and door_open else "OUTSIDE"])
+		if not (inside and door_open): fails.append(round_)
+	var ch2: Chamber = M.chamber
+	var ip2: Vector3 = M.item.global_position
+	P.select(0)
+	var ts: Vector3 = ch2.tag_spot() if ch2 and ch2.opened else ip2 + Vector3(2.0, 0, 0)
+	P.spawn_at(ts, Core.yaw_to(ip2.x - ts.x, ip2.z - ts.z))
+	P.pitch = atan2(ip2.y - ts.y - 1.6, Vector2(ip2.x - ts.x, ip2.z - ts.z).length())
+	await _step(5)
+	await _save(out + "/tech_%s_%s%s_close.png" % [sp_sel, map_sel, "_early" if early else ""])
+	var dp: Vector3 = ch2.to_w(0, 0, ch2.mouth - 1.5) if ch2 else G.craft.hatch_stand_p
+	var dg: float = ch2.ground(dp.x, dp.z) if ch2 else NAN
+	dp.y = dg if not is_nan(dg) else Core.height_at(dp.x, dp.z)
+	P.spawn_at(dp, Core.yaw_to(ip2.x - dp.x, ip2.z - dp.z))
+	P.pitch = atan2(ip2.y - dp.y - 1.6, Vector2(ip2.x - dp.x, ip2.z - dp.z).length())
+	await _step(5)
+	await _save(out + "/tech_%s_%s%s_doorway.png" % [sp_sel, map_sel, "_early" if early else ""])
+	print("TECHIN %s" % ["PASS" if fails.is_empty() else "FAIL %s" % [fails]])
 	get_tree().quit()
 
 func _combat() -> void:
