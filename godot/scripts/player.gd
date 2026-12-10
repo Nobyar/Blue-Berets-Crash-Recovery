@@ -137,12 +137,17 @@ func _ready() -> void:
 	select(0)
 
 func spawn_at(p: Vector3, y: float) -> void:
-	pos = p
-	pos.y = ground_at(p.x, p.z, p.y)
-	yaw = y
+	step_off(p, y)
 	pitch = 0.0
 	hp = 100.0
 	dead = false
+
+## Put the player on his feet at p facing y, as he is (getting out of a truck or off the .50): health, pitch and the
+## rest kept. spawn_at, which this used to be, set health back to 100, so a hop in and out healed him.
+func step_off(p: Vector3, y: float) -> void:
+	pos = p
+	pos.y = ground_at(p.x, p.z, p.y)
+	yaw = y
 	vel = Vector3.ZERO
 	stance = 0
 

@@ -62,6 +62,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--deaths": await _deaths_test(args); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
 	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
+	if args.size() > 0 and args[0] == "--hulledge": await _hulledge_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
 	if args.size() > 0 and args[0] == "--techin": await _techin_test(args); return
 	if args.size() > 0 and args[0] == "--shockfront": await _shockfront_shot(args); return
@@ -105,6 +106,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--gunsound": await _gunsound_test(args); return
 	if args.size() > 0 and args[0] == "--killshare": await _killshare_test(args); return
 	if args.size() > 0 and args[0] == "--bump": await _bump_test(args); return
+	if args.size() > 0 and args[0] == "--dismount": await _dismount_test(args); return
 	if OS.has_feature("web"):   # the site picked last time (Packs.prefetch remembers it; the loader has already fetched it)
 		var m := str(JavaScriptBridge.eval("(function () { try { return localStorage.getItem('bb_map') || '' } catch (e) { return '' } })()", true))
 		if Core.MAPS.has(m): map_sel = m
@@ -1738,7 +1740,7 @@ func _chamber_test(a: Array) -> void:
 			c.position = c.pos; c.visible = true
 			c._settle()
 			c._set_lights(c.light_k)
-			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint()}
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint(), "mask": c.mask}
 			# the species' real hatch on the hull (craft_hatch.gd), blown open before the room opens as in a mission
 			var hs := CraftHatch.build(world, c)
 			var ch := Chamber.new()
@@ -1752,10 +1754,13 @@ func _chamber_test(a: Array) -> void:
 				var k := "fit" if str(j).begins_with("fit") else ("build" if j == "dress" else str(j))
 				times[k] = int(times.get(k, 0)) + (Time.get_ticks_usec() - t0)
 				times["max"] = maxi(int(times.get("max", 0)), Time.get_ticks_usec() - t0)
-			hs.blow(c.hatch_stand_p)
 			var t1 := Time.get_ticks_usec()
 			ch.open()
 			var t_open := Time.get_ticks_usec() - t1
+			hs.blow(c.hatch_stand_p, ch)
+			var dgap: float = hs.door_gap(c.hatch_stand_p, ch)
+			print("DOOR %-9s seed %d  blown door %.2f m %s the walk (ramp foot %.2f m out, door %.2f m from the hatch)" % [sp, s, absf(dgap), "clear of" if dgap >= 0.0 else "INTO", ch.ramp_len, Vector2(hs.door.global_position.x - c.hatch_p.x, hs.door.global_position.z - c.hatch_p.z).length()])
+			if dgap < 0.0: bad += 1
 			var tris := 0
 			for mi in ch.find_children("*", "MeshInstance3D", true, false):
 				tris += (mi as MeshInstance3D).mesh.get_faces().size() / 3
@@ -1905,6 +1910,190 @@ func _bump_test(a: Array) -> void:
 		if through > 0 or not reach: bad += 1
 	print("BUMP ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
 	get_tree().quit(0 if bad == 0 else 1)
+## --dismount [map]: getting out of a truck or off its .50 cal keeps the player's health (both used to set it back
+## to 100, so a hop in and out healed him) and leaves him looking where he looked from the seat.
+func _dismount_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = false
+	var M = G.mission; var P = G.player
+	G.craft.visible = false; G.craft.set_process(false)
+	var v = M.trucks[0]
+	var bad := 0
+	# drive seat
+	P.spawn_at(v.driver_door(), v.yaw)
+	P.hp = 37.0; P.last_hurt = G.t
+	M.interact()
+	var in_seat: bool = P.veh == v
+	for i in 10: _tick1(1.0 / 30.0)
+	P.vyaw = 0.9
+	var look: float = v.yaw + P.vyaw
+	P.last_hurt = G.t
+	v.exit_vehicle()
+	var dy := absf(wrapf(P.yaw - look, -PI, PI))
+	print("DISMOUNT truck: in seat %s, hp before %.0f after %.0f, view turned %.0f deg on getting out" % [in_seat, 37.0, P.hp, rad_to_deg(dy)])
+	if not in_seat or P.hp > 40.0 or dy > 0.05: bad += 1
+	# .50 cal
+	for i in 5: _tick1(1.0 / 30.0)
+	P.spawn_at(v.rear_step(), v.yaw)
+	P.hp = 42.0; P.last_hurt = G.t
+	M.gun_on(v)
+	var on_gun: bool = P.gun == v
+	for i in 10: _tick1(1.0 / 30.0)
+	P.last_hurt = G.t
+	M.gun_off()
+	print("DISMOUNT .50 cal: on gun %s, hp before %.0f after %.0f" % [on_gun, 42.0, P.hp])
+	if not on_gun or P.hp > 45.0: bad += 1
+	print("DISMOUNT ", "PASS" if bad == 0 else "FAIL (%d)" % bad)
+	get_tree().quit(0 if bad == 0 else 1)
+## --hulledge [species|all] [seeds] [map]: can the player stand with his body inside the wreck's skin anywhere round it
+## (between the footprint circles, under a low rim, at a seam)? Each wreck is settled, its real hatch blown and its
+## chamber opened as in a mission. Every 0.25 m cell round the hull where the player's collision leaves him standing is
+## checked with rays up through his body (centre and a 0.3 m ring, ankle to head): any skin there means the body is in
+## the hull. "deep" = the skin is over the centre of him (head inside the hull). "empty wall" counts cells the
+## collision keeps him out of with no skin within a metre of him (an invisible wall). Then walks straight at the hull
+## from 24 directions and reports how far into the skin outline he got.
+## The way in: the ramp and the lane in front of it up to the blown doorway (the hull there is cut away).
+static func _in_lane(ch: Chamber, p: Vector3) -> bool:
+	var q := ch.to_l(p)
+	return absf(q.x) < ch.door_w * 0.5 + 0.4 and q.z < ch.mouth + 0.3 and q.z > ch.mouth - ch.ramp_len - 1.5
+
+func _hulledge_test(a: Array) -> void:
+	world = load("res://scripts/world.gd").new()
+	add_child(world)
+	G.world = world; G.root3d = world
+	var mp: String = a[3] if a.size() > 3 else "desert"
+	world.build(mp)
+	world.tod = 11.0; world.update_time(0.0)
+	var seeds := int(a[2]) if a.size() > 2 else 3
+	var sps: Array = ["grey", "insectoid", "reptilian", "nordic"] if a.size() < 2 or a[1] == "all" else Array(a[1].split(","))
+	var F: Vector3 = Core.LM.fob + Vector3(120, 0, 120)
+	var tot_clip := 0; var tot_deep := 0
+	for sp in sps:
+		for s in seeds:
+			seed(2000 + s * 17)
+			var c = load("res://scripts/craft.gd").new()
+			world.add_child(c)
+			c.setup(sp)
+			var at: Vector3 = F + Vector3(150.0 * s, 0, 150.0 * ["grey", "insectoid", "reptilian", "nordic"].find(sp))
+			for tries in 40:
+				var clear := absf(at.x) < Core.EDGE - 80 and absf(at.z) < Core.EDGE - 80
+				for col in world.colliders:
+					if Vector2(col.x - at.x, col.z - at.z).length() < 60.0: clear = false; break
+				if clear: break
+				at += Vector3(37, 0, -53)
+			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
+			c.position = c.pos; c.visible = true
+			c._settle()
+			if true:   # the mask's build cost, step by step (the game spreads it over frames)
+				var bb := AABB(c.wreck_tm.get_faces()[0], Vector3.ZERO)
+				for q in c.wreck_tm.get_faces(): bb = bb.expand(q)
+				var mm := HullMask.new(c.wreck_tm, bb)
+				var worst := 0; var tot := 0; var steps := 0; var per := {}
+				while true:
+					var j := mm._job
+					var t0 := Time.get_ticks_usec()
+					var done := mm.step()
+					var dt := Time.get_ticks_usec() - t0
+					worst = maxi(worst, dt); tot += dt; steps += 1
+					per[j] = maxi(int(per.get(j, 0)), dt)
+					if done: break
+				print("MASKBUILD %-9s %dx%d cells: %d steps, total %d ms, worst step %d ms" % [sp, mm.nx, mm.nz, steps, tot / 1000, worst / 1000])
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(sp, 2.5)) * Core.CRAFT_SCALE}
+			if not OS.has_environment("BB_CIRCLES"): G.wreck["mask"] = c.mask
+			var hs := CraftHatch.build(world, c)
+			var ch := Chamber.new()
+			world.add_child(ch)
+			ch.prepare(c, hs)
+			while not ch._job.is_empty(): ch._step()
+			hs.blow(c.hatch_stand_p)
+			ch.open()
+			G.wreck["chamber"] = ch
+			var tm: TriangleMesh = c.wreck_tm
+			var pl = load("res://scripts/player.gd").new()
+			var ext := 0.0
+			for f: Vector3 in G.wreck.foot: ext = maxf(ext, Vector2(f.x - c.pos.x, f.y - c.pos.z).length() + f.z)
+			ext += 3.0
+			var ring: Array[Vector2] = [Vector2.ZERO]
+			for k in 8: ring.append(Vector2.from_angle(k * TAU / 8.0) * 0.3)
+			var clip := 0; var deep := 0; var empty := 0; var cells := 0
+			var worst := Vector3.ZERO; var worst_h := INF
+			var st := 0.25
+			var n := int(ext * 2.0 / st)
+			for ix in n:
+				for iz in n:
+					var p := Vector3(c.pos.x - ext + ix * st, 0, c.pos.z - ext + iz * st)
+					if ch.walled(p) or _in_lane(ch, p): continue
+					p.y = Core.height_at(p.x, p.z)
+					var q: Vector3 = G.wreck_push(p, 0.38)
+					var moved := Vector2(q.x - p.x, q.z - p.z).length() > 0.01
+					cells += 1
+					# skin in the body (stood here) / skin near (for the invisible-wall count)
+					var hit_body := false; var hit_ctr := false; var near := false
+					for r in ring:
+						var o := Vector3(p.x + r.x, p.y + 0.15, p.z + r.y)
+						var h := tm.intersect_ray(o, Vector3.UP)
+						if not h.is_empty() and (h.position as Vector3).y < p.y + 1.8:
+							hit_body = true
+							if r == Vector2.ZERO: hit_ctr = true
+							if (h.position as Vector3).y - p.y < worst_h and not moved: worst_h = (h.position as Vector3).y - p.y; worst = p
+					if moved:
+						for r2 in [Vector2.ZERO, Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1), Vector2(0.7, 0.7), Vector2(-0.7, 0.7), Vector2(0.7, -0.7), Vector2(-0.7, -0.7)]:
+							var o2 := Vector3(p.x + r2.x * 1.0, p.y + 0.15, p.z + r2.y * 1.0)
+							var h2 := tm.intersect_ray(o2, Vector3.UP)
+							if not h2.is_empty() and (h2.position as Vector3).y < p.y + 2.2: near = true; break
+						if not near: empty += 1
+					elif hit_body:
+						clip += 1
+						if hit_ctr: deep += 1
+			# walk at the hull from 24 directions: how far inside the skin outline (any skin in the body) does he end up?
+			var walk_in := 0.0; var through := 0
+			for k in 24:
+				var dir := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 24.0)
+				pl.pos = c.pos - dir * ext; pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+				var start: Vector3 = pl.pos
+				var inside_run := 0.0
+				for stp in int(ext * 2.0 / 0.1) + 20:
+					pl.pos += dir * 0.1
+					pl._collide()
+					pl.pos.y = pl.ground_at(pl.pos.x, pl.pos.z, pl.pos.y)
+					var h3 := tm.intersect_ray(pl.pos + Vector3(0, 0.15, 0), Vector3.UP)
+					if not h3.is_empty() and (h3.position as Vector3).y < pl.pos.y + 1.6 and not ch.walled(pl.pos) and not _in_lane(ch, pl.pos): inside_run += 0.1
+				walk_in = maxf(walk_in, inside_run)
+				if (pl.pos - start).dot(dir) > ext * 1.5: through += 1
+			# glide: walk into the hull at a slant (30 deg off its centre) for 5 s at walking pace, 60 steps a second; how
+			# smoothly does he slide along it? p95 / max turn between steps (deg) and his speed along it (m/s)
+			var turns: Array = []; var slide_v := 0.0; var slide_n := 0
+			for k in 12:
+				var to_c := Vector3.FORWARD.rotated(Vector3.UP, k * TAU / 12.0)
+				pl.pos = c.pos - to_c * ext; pl.pos.y = Core.height_at(pl.pos.x, pl.pos.z)
+				var dir := to_c.rotated(Vector3.UP, deg_to_rad(30))
+				var prev: Vector3 = pl.pos; var pd := Vector3.ZERO; var touching := 0
+				for stp in 300:
+					var was: Vector3 = pl.pos
+					pl.pos += dir * 4.4 / 60.0
+					pl._collide()
+					pl.pos.y = pl.ground_at(pl.pos.x, pl.pos.z, pl.pos.y)
+					var dd := Vector3(pl.pos.x - was.x, 0, pl.pos.z - was.z)
+					var pushed := dd.distance_to(dir * 4.4 / 60.0) > 0.002
+					if pushed and not ch.claims(pl.pos):
+						touching += 1
+						if pd != Vector3.ZERO and dd.length() > 0.005: turns.append(rad_to_deg(pd.angle_to(dd)))
+						slide_v += dd.length() * 60.0; slide_n += 1
+					pd = dd if pushed else Vector3.ZERO
+			turns.sort()
+			var p95: float = turns[int(turns.size() * 0.95)] if turns.size() > 0 else 0.0
+			var tmax: float = turns[-1] if turns.size() > 0 else 0.0
+			pl.free()
+			print("GLIDE    %-9s seed %d  sliding along the hull: turn per step p95 %.1f deg, max %.1f deg, speed %.2f m/s (%d steps)" % [sp, s, p95, tmax, slide_v / maxf(1, slide_n), slide_n])
+			tot_clip += clip; tot_deep += deep
+			print("HULLEDGE %-9s seed %d  body in skin %.2f m2 (%d cells, head under skin %d), lowest skin over a standing spot %.2f m, invisible wall %.2f m2 | walk-ins: deepest %.1f m of steps in skin" % [sp, s, clip * st * st, clip, deep, worst_h, empty * st * st, walk_in])
+			ch.queue_free(); hs.queue_free(); c.queue_free()
+			G.wreck = {}
+			await get_tree().process_frame
+	print("HULLEDGE total body-in-skin cells %d, head-under-skin %d" % [tot_clip, tot_deep])
+	get_tree().quit(0)
 
 func _craft_shot(a: Array) -> void:
 	world = load("res://scripts/world.gd").new()
@@ -2242,7 +2431,7 @@ func _scene(a: Array) -> void:
 		hz.run_scare("cam"); await _step(40); await _save(out + "/06d_helmet_cam.png")
 		await _step(150); await _save(out + "/06e_cam_lost.png")
 		print("scare eyes ", hz.run_scare("eyes")); await _step(10); await _save(out + "/06f_scare_eyes.png"); await _step(40)
-		hz.say_head("it remembers you", 2.5); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
+		hz.say_head(); hz.v = 0.8; await _step(6); await _save(out + "/06g_dread.png")
 		print("horror fired ", hz.fired, " dread %.2f" % hz.v)
 	# the compass leading to the breach point: from the far side of the wreck, then standing at the hatch
 	var far_: Vector3 = c.pos - c.hatch_n * (c.R * 1.6); far_.y = Core.height_at(far_.x, far_.z)
@@ -3011,6 +3200,7 @@ func _reach_test(a: Array) -> void:
 			how[c.hatch_how] = how.get(c.hatch_how, 0) + 1
 			G.wreck = {"pos": c.pos, "R": c.R, "species": sp}
 			if c.has_method("footprint"): G.wreck.foot = c.footprint()
+			if not OS.has_environment("BB_CIRCLES"): G.wreck.mask = c.mask
 			var pl = load("res://scripts/player.gd").new()
 			var any := false
 			for k in 5:
@@ -3088,7 +3278,7 @@ func _compass_test(a: Array) -> void:
 			c.pos = Vector3(at.x, Core.height_at(at.x, at.z), at.z)
 			c.position = c.pos; c.visible = true
 			c._settle()
-			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint()}
+			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint(), "mask": c.mask}
 			var pl = load("res://scripts/player.gd").new()
 			for mode in ["straight", "route"]:
 				for k in 8:
@@ -4122,7 +4312,7 @@ func _exit_test(a: Array) -> void:
 		print("exit: through the doorway: %d/%d frames of a body in the doorway poke into the frame round the opening, worst by %.2f m (between %.2f and %.2f m vs the hatch centre); closest inside %.2f m; worst point %s (hatch frame); hatch faces %s; ducking up to %.2f" % [door_bad, door_frames, door_poke, door_low if door_bad > 0 else 0.0, door_high if door_bad > 0 else 0.0, door_clear, door_at, M.hatch.global_transform.basis.z, door_stoop])
 	print("exit: standing apart by at least %.1f m, %.1f m from the blown door" % [sep, door_d])
 	for e in G.talk_log:
-		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s: %s" % [e.role, e.text])
+		if float(e.t) >= t0 and e.get("kind", "") == "radio": print("exit: radio %s (%s, %.1f s): %s" % [e.role, "voiced" if G.has_voice(e.role, [e.text]) else "subtitle only", e.dur, e.text])
 	var gap0: float = c.scar_gap() if c.has_method("scar_gap") else -1.0
 	# a frag crater on the furrow next to the hatch: the strip has to follow the ground down
 	var fp: Vector3 = c.scar_mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX][0] if c.get("scar_mesh") else hp

@@ -2,14 +2,14 @@ extends Node
 ## Mission flow (intercept → bring it down → secure → recover → extract), radio beats, team and occupant AI,
 ## projectiles and effects. Line texts are copied verbatim from 055_lines.js / 06_game.js so the voice pack plays them.
 
-# the summoning: the Oracle opens the session and calls the craft in (the team's acknowledgements and the "pulling"
+# the summoning: the Psionic Asset opens the session and calls the craft in (the team's acknowledgements and the "pulling"
 # beat were cut, Raybon: too much chatter); then two spotter calls with a fix, not three
 const SUMMON_BEATS := [[2.5, "open"], [10.0, "near"]]
 const SPOT_BEATS := [0.0, 12.0]
 const PING_QUIET_M := 150.0   # a ping nearer than this to its target only moves the marker
 const SUMMON := {
 	"open": ["Session is open. All three of us are on it. We are reaching out past the weather.", "We have a mind out there. Very far. We are reaching for it now.", "Eyes closed, hands on the table. We are calling it in.", "We have a thread to it. Thin. We are pulling on it."],
-	"ack": {"lead": ["Copy, Oracle. All elements, eyes on the sky. Nobody fires until it is here.", "Copy. Bring it to us, Oracle. Everyone else, quiet on the net."],
+	"ack": {"lead": ["Copy, Psionic Asset. All elements, eyes on the sky. Nobody fires until it is here.", "Copy. Bring it to us, Psionic Asset. Everyone else, quiet on the net."],
 		"a1": ["Bravo One copies. Eyes up on the ridgeline.", "Bravo One, scanning north to east. Nothing yet."],
 		"weapons": ["Hammer is up. Emitter is warm. Waiting on the tent.", "Hammer copies. Array is charged. Give me something to shoot."]},
 	"pull": ["It hears us. It does not want to come. We are pulling.", "It is resisting. Hold the picture. Hold it.", "We have its attention. It is turning toward the valley.", "It is fighting the thread. Two of us are holding, one is pulling.", "It is heavy. Like dragging a boat ashore with our minds."],
@@ -411,7 +411,9 @@ func _gust(dir: Vector3, pw: float) -> void:
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
 func on_wreck_settled(c: Node3D, staged := false) -> void:
-	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE}
+	var esc: Array = G.wreck.get("escorts", [])   # escorts that came down first (escorts.gd) stay solid
+	G.wreck = {"pos": c.pos, "R": c.R, "species": c.species, "foot": c.footprint(), "top": c.pos.y + float(c.FOOT_TOP.get(c.species, 2.5)) * Core.CRAFT_SCALE, "mask": c.mask}
+	if not esc.is_empty(): G.wreck["escorts"] = esc
 	G.phase = "secure"
 	fix = c.pos; fix_label = "WRECK"
 	set_objective("SECURE THE SITE", "Drive to the wreck. Clear or capture the occupants")
@@ -447,8 +449,9 @@ func _prepare_chamber(c: Node3D) -> void:
 ## Open the room behind the blown hatch (once): the door off, the doorway cut, the stand-in hole gone.
 func _open_chamber() -> void:
 	if chamber == null or not is_instance_valid(chamber) or chamber.opened: return
-	if hatch and is_instance_valid(hatch): hatch.blow(craft.hatch_stand_p)
 	chamber.open()
+	# the door is thrown once the room is laid out, so it lands clear of the room's ramp and the walk out (blow)
+	if hatch and is_instance_valid(hatch): hatch.blow(craft.hatch_stand_p, chamber)
 	if _hole and is_instance_valid(_hole): _hole.queue_free()
 	_hole = null
 
@@ -832,7 +835,8 @@ func _stoop_want(a: Char) -> float:
 	return need * k
 
 ## The first Nordic out speaks into every head at the site: it scolds them for shooting its ship down. Mind lines
-## (role "mind") show as subtitles until the voice pack is regenerated.
+## (role "mind") are spoken in the Nordic's own voice (tools/gen_vo_nordic.py renders the SCOLD lines and Bravo-One's reply;
+## re-run it after changing any of them, or the changed line falls back to a subtitle).
 func _scold(a: Char) -> void:
 	if scolded: return
 	scolded = true
@@ -1221,7 +1225,7 @@ func gun_off() -> void:
 	v.gun50.crew = null
 	if v.run: v.run.set_state("stop")
 	var rs: Vector3 = v.rear_step()
-	player.spawn_at(rs, player.yaw)
+	player.step_off(rs, player.yaw)
 
 # ---------------------------------------------------------------- player actions
 func interact() -> void:
@@ -1285,7 +1289,8 @@ func _breach() -> void:
 	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
 	for f in fx:
 		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
-	if hatch: hatch.blow(craft.hatch_stand_p)   # the door is thrown off; the dark behind it shows in the frame
+	if hatch:   # the door is thrown off, clear of the way in; the dark behind it shows in the frame
+		if not (chamber and is_instance_valid(chamber)): hatch.blow(craft.hatch_stand_p)   # (with a room, _open_chamber throws it)
 	else:
 		var hole := Mk.sphere(world, 1.1, Mk.mat(Color(0.01, 0.01, 0.01), 1.0), p - craft.hatch_n * 0.3, Vector3(1, 1, 0.3), 16)
 		hole.look_at_from_position(hole.position, p + craft.hatch_n, Vector3.UP)
@@ -1343,7 +1348,7 @@ func ping() -> void:
 	elif G.wreck.has("pos"): target = c.pos; lead_txt = "WRECK"
 	if target == Vector3.INF: return
 	fix = target; fix_label = lead_txt
-	# close in (or with the sortie over) the marker updates without the Oracle reading out a fix the player can see
+	# close in (or with the sortie over) the marker updates without the Psionic Asset reading out a fix the player can see
 	if G.phase == "done" or Vector2(target.x - player.pos.x, target.z - player.pos.z).length() < PING_QUIET_M: return
 	var b := digits3(Core.bearing_deg(target.x - player.pos.x, target.z - player.pos.z))
 	var r := rng_str(target, 50)
