@@ -323,7 +323,13 @@ const LORE = [
   const init = Object.assign({ t: 'init', sp: sp, col: C[2], meta: { w: 256, h: C[3], n: 32, cols: 8 }, sheet: sheet }, dims());
   let send;
   try {
-    if (!cv.transferControlToOffscreen || typeof OffscreenCanvas === 'undefined') throw 0;
+    /* Safari, and every browser on an iPhone or iPad (they all run Apple's WebKit underneath), crashes the whole page a
+       few seconds after a worker starts drawing on an OffscreenCanvas: the tab reloads or goes blank and the game never
+       launches. There the saucer is drawn on the page instead. */
+    const ua = navigator.userAgent || '';
+    const webkit = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ||
+      (/AppleWebKit/.test(ua) && !/Chrome\/|Chromium\/|Android/.test(ua));
+    if (webkit || !cv.transferControlToOffscreen || typeof OffscreenCanvas === 'undefined') throw 0;
     const off = cv.transferControlToOffscreen();
     const wk = new Worker(URL.createObjectURL(new Blob(['const h = ' + src + '(self, (m) => postMessage(m)); onmessage = (e) => h(e.data);'], { type: 'text/javascript' })));
     wk.onerror = (e) => console.warn('loader worker', e.message);
