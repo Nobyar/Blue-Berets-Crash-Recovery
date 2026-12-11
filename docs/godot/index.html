@@ -4,10 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#03050a">
+<!-- "Add to Home Screen" on an iPhone opens the game full screen, without Safari's bars -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Blue Berets">
+<script>
+/* iPhone and iPad (Safari and every other iPhone browser, which all run Apple's WebKit). */
+window.bbIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/* Held sideways, an iPhone's notch or camera island sits over one side of the screen and would cover the FIRE button
+   or the health bar. Without viewport-fit=cover Safari keeps the page inside the safe area (dark bars beside it). */
+if (window.bbIOS) document.querySelector('meta[name=viewport]').setAttribute('content', 'width=device-width, user-scalable=no, initial-scale=1.0');
+</script>
 <title>Blue Berets: Crash Recovery</title>
 <style>
 html, body, #canvas { margin: 0; padding: 0; border: 0; }
-body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+html, body { height: 100%; overscroll-behavior: none; }
+body { color: #cfe; background: #03050a; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
 #canvas { display: block; }
 #canvas:focus { outline: none; }
 /* Loading screen: replaces Godot's splash. A saucer the player can drag about while the game downloads, plus crash lore. */
@@ -411,6 +424,31 @@ const LORE = [
     console.warn('WebGL context lost');
     setTimeout(() => { if (!back) window.bbCrash('The phone took the graphics away from the game (WebGL context lost), usually because it ran low on memory.', 'webglcontextlost'); }, 3000);
   });
+}());
+</script>
+<script>
+/* Touch and sound on iPhones (harmless elsewhere).
+   - Safari ignores user-scalable=no: a pinch or a quick double tap zoomed the page, and a drag could bounce it.
+   - Sound: a browser keeps a page silent until the player touches it, and iOS also pauses it ("interrupted") after a
+     call, Siri or a trip to the home screen. The game's audio is woken on every touch/click and on coming back.
+   - The ring/silent switch mutes web pages' sound on an iPhone unless the page says it plays media. */
+(function () {
+  const stop = (e) => e.preventDefault();
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, stop, { passive: false });
+  document.addEventListener('dblclick', stop, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+  const ctxs = window.bbAudioCtxs = [];
+  for (const k of ['AudioContext', 'webkitAudioContext']) {
+    const C = window[k]; if (!C || C.__bb) continue;
+    const W = function (...a) { const c = new C(...a); ctxs.push(c); return c; };
+    W.prototype = C.prototype; W.__bb = true; Object.setPrototypeOf(W, C);
+    try { window[k] = W; } catch (_) {}
+  }
+  const wake = () => { for (const c of ctxs) if (c.state !== 'running' && c.state !== 'closed') c.resume().catch(() => {}); };
+  for (const t of ['pointerdown', 'touchend', 'click', 'keydown']) addEventListener(t, wake, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  addEventListener('pageshow', wake);
 }());
 </script>
 <script src="index.js"></script>
