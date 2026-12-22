@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cncx30n5x04if"
-path="res://.godot/imported/veh_pulse_2.png-84593586ab6308d93b7b73704cccf782.ctex"
+uid="uid://boi8f24nlue34"
+path="res://.godot/imported/veh_pulse_0.png-d27a283a30f67f0bcd642bda8dbb6c86.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "0a9156c4e3c48ef827980639c4d1e263"
+"md5": "59071590099d21dd439896592338bf95"
 }
 
 [deps]
 
-source_file="res://models/veh_pulse_2.png"
-dest_files=["res://.godot/imported/veh_pulse_2.png-84593586ab6308d93b7b73704cccf782.ctex"]
+source_file="res://models/veh_pulse_0.png"
+dest_files=["res://.godot/imported/veh_pulse_0.png-d27a283a30f67f0bcd642bda8dbb6c86.ctex"]
 
 [params]
 

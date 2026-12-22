@@ -61,6 +61,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--deaths": await _deaths_test(args); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--built": await BuiltShots.run(self, args); return
 	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
 	if args.size() > 0 and args[0] == "--hulledge": await _hulledge_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return

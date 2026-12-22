@@ -60,11 +60,13 @@ func setup(p: Vector3, y: float, col: Color, k: String = "ltv") -> void:
 	_build(col)
 	_place(0.0)
 	if kind == "ltv": gun50 = Gun50.mount_on(self)   # (measures the roof from the separate parts: before the merge)
-	# the model's fixed parts as one mesh per material: wheels, skis, the sled's leaning body and the lamp lenses move
-	# or glow on their own and stay separate
-	var skip: Array = wheels + skis + [sled_body]
-	for i in 3: skip.append(model.find_child("hl_%d" % i, true, false))
-	Mk.merge_static(model, skip)
+	# models from tools/build_vehicles.py come with their fixed parts already in one mesh ("main"), which keeps its
+	# distance LODs. For the others, bake the fixed parts into one mesh per material here: wheels, skis, the sled's
+	# leaning body and the lamp lenses move or glow on their own and stay separate
+	if model.find_child("main", true, false) == null:
+		var skip: Array = wheels + skis + [sled_body]
+		for i in 3: skip.append(model.find_child("hl_%d" % i, true, false))
+		Mk.merge_static(model, skip)
 
 var model: Node3D   # the vehicle's own model (veh_<kind>.glb) under body
 
@@ -74,6 +76,7 @@ func _build(_col: Color) -> void:
 	add_child(body)
 	if VEH.is_empty(): VEH = Core.read_json("res://models/veh.json")
 	var scn: Node3D = Core.scene("res://models/veh_%s.glb" % kind)
+	Surf.dress(scn)
 	body.add_child(scn)
 	model = scn
 	var lo := 1e9
