@@ -14,14 +14,15 @@ const PRESETS := {
 ## What each preset changes beyond the menu's own options (render scale, shadows on / off, bloom, plant density). Measured
 ## with run.sh -- --perf: the sun's 4-way split shadows draw every caster four times (and add a lighting pass), MSAA
 ## costs a third of the frame, and far plants were drawing and casting shadows across whole map quarters.
-##   msaa: 3D multisampling (0 off, 2 = 2x) · splits / sdist / satlas / sfilter: sun shadow cascades, reach in metres,
+##   msaa: 3D multisampling (0 off, 2 = 2x, 4 = 4x) · aniso: sharpness of textures seen at a slant
+##   (Viewport.ANISOTROPY_2X 1, 4X 2, 8X 3, 16X 4) · splits / sdist / satlas / sfilter: sun shadow cascades, reach in metres,
 ##   shadow map size, soft-filter quality (0 hard .. 5) · prange: plant draw distance factor · pshadow: far plants
 ##   cast shadows · lshadow: spotlights cast shadows (the camp's night light, the headlights of the truck you drive)
 const QUALITY := {
-	"low": {"msaa": 0, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false},
-	"medium": {"msaa": 0, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false},
-	"high": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
-	"ultra": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
+	"low": {"msaa": 0, "aniso": 1, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false},
+	"medium": {"msaa": 0, "aniso": 2, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false},
+	"high": {"msaa": 2, "aniso": 3, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
+	"ultra": {"msaa": 4, "aniso": 4, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true},
 }
 static func quality() -> Dictionary:
 	return QUALITY.get(str(G.settings.get("preset", "high")), QUALITY.high)
@@ -30,6 +31,7 @@ static func quality() -> Dictionary:
 const UI := [
 	["Graphics"], ["preset", "Quality preset", ["low", "medium", "high", "ultra"]], ["shadows", "Shadows", "bool"],
 	["bloom", "Bloom on alien lights", "bool"], ["scale", "Render scale", [0.5, 0.7, 0.85, 1.0, 1.25]],
+	["smooth", "Smooth and sharpen edges", "bool"],
 	["fov", "Field of view", [65, 75, 85, 95]], ["fps", "Show frame rate", "bool"],
 	["drs", "Lower resolution when the frame rate drops", "bool"],
 	["autoq", "Lower the graphics preset if the game keeps running slowly", "bool"],
@@ -44,7 +46,7 @@ const UI := [
 ]
 
 static func defaults() -> Dictionary:
-	var d := {"preset": "high", "scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true, "autoq": true,
+	var d := {"preset": "high", "scale": 1.0, "smooth": true, "shadows": true, "bloom": true, "dens": 1.0, "fov": 75, "fps": false, "drs": true, "autoq": true,
 		"vol": 0.8, "voices": true, "sens": 1.0, "adsSens": 1.0, "adsMode": default_ads_mode(), "adsPicked": false, "padSens": 1.0, "padInvert": false,
 		"rumble": true, "aimAssist": true, "touchSens": 1.0, "touchUI": "auto", "bob": 1.0, "shake": 1.0,
 		"flashSafe": false, "horror": true, "binds": {}}
@@ -96,7 +98,8 @@ static func apply(from_preset := false) -> void:
 	var q := quality()
 	var vp := G.main.get_viewport() if G.main else null
 	if vp:
-		vp.scaling_3d_scale = render_scale()
+		apply_scale()
+		vp.anisotropic_filtering_level = int(q.aniso)
 		vp.msaa_3d = Viewport.MSAA_2X if int(q.msaa) == 2 else (Viewport.MSAA_4X if int(q.msaa) == 4 else Viewport.MSAA_DISABLED)
 	RenderingServer.directional_shadow_atlas_set_size(int(q.satlas), true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(q.sfilter))
@@ -121,6 +124,13 @@ static func render_scale() -> float:
 	# real canvas pixels: the viewport's own size is in UI units once the phone UI is scaled up (content_scale_factor)
 	var px := Vector2(DisplayServer.window_get_size())
 	return scale_for(float(G.settings.scale), G.drs, px, DisplayServer.screen_get_scale(), str(G.settings.preset))
+
+## Set the 3D render resolution, and the edge pass that smooths and sharpens the enlarged picture, to the current scale.
+static func apply_scale() -> void:
+	if G.main == null or not G.main.is_inside_tree(): return
+	var k := render_scale()
+	G.main.get_viewport().scaling_3d_scale = k
+	if G.main.smooth: G.main.smooth.set_scale3d(k)
 
 static func scale_for(scale: float, drs: float, px: Vector2, dpr: float, preset: String) -> float:
 	var k := clampf(scale, 0.5, 1.25) * drs
