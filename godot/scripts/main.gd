@@ -2648,7 +2648,7 @@ func _grass_test(a: Array) -> void:
 		var lag := 0
 		for ns in pl.near_sets: if ns.get("job") != null: lag += 1
 		var inst := 0
-		for ns in pl.near_sets: inst += (ns.mm as MultiMesh).instance_count
+		for ns in pl.near_sets: inst += int(ns.n)
 		ts.sort()
 		var over := 0
 		for t in ts: if t > 4000: over += 1
@@ -4450,13 +4450,14 @@ func _perf_test(a: Array) -> void:
 	var measure := func() -> Dictionary:
 		for i in 2: await RenderingServer.frame_post_draw
 		var ms := 0.0; var gpu := 0.0
+		var cpu0 := _cpu_ms()
 		for i in nf:
 			var t0 := Time.get_ticks_usec()
 			await RenderingServer.frame_post_draw
 			ms += (Time.get_ticks_usec() - t0) / 1000.0
 			gpu += RenderingServer.viewport_get_measured_render_time_gpu(rid)
 		var R := RenderingServer
-		return {"ms": ms / nf, "gpu": gpu / nf,
+		return {"ms": ms / nf, "gpu": gpu / nf, "cpu": (_cpu_ms() - cpu0) / nf,
 			"dc": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			"tri": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
 			"obj": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME),
@@ -4493,10 +4494,18 @@ func _perf_test(a: Array) -> void:
 			c[1].call(true)
 			var r: Dictionary = await measure.call()
 			c[1].call(false)
-			print("perf %-5s %-17s %7.1f ms (gpu %6.1f)  draws %4d  tris %7d  objs %4d  shadow draws %4d  shadow tris %7d  2d draws %3d" % [v[0], c[0], r.ms, r.gpu, r.dc, r.tri, r.obj, r.sdc, r.stri, r.cdc])
+			print("perf %-5s %-17s %7.1f ms (cpu %6.0f)  draws %4d  tris %7d  objs %4d  shadow draws %4d  shadow tris %7d  2d draws %3d" % [v[0], c[0], r.ms, r.cpu, r.dc, r.tri, r.obj, r.sdc, r.stri, r.cdc])
 		playing = true
 	print("PERF DONE")
 	get_tree().quit()
+
+## CPU time this process has used, over all its threads, in ms (Linux). With a software renderer this is the drawing's
+## real cost; unlike the clock it doesn't change when something else is running on the machine.
+func _cpu_ms() -> float:
+	var f := FileAccess.open("/proc/self/stat", FileAccess.READ)
+	if f == null: return 0.0
+	var p := f.get_line().get_slice(") ", 1).split(" ")
+	return (float(p[11]) + float(p[12])) * 10.0
 
 ## Which nodes the frame's objects come from: every visible mesh in front of the camera within its visibility range,
 ## grouped by the world's child it hangs under (and the mesh owner's name), with surface and triangle counts.

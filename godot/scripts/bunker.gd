@@ -34,9 +34,15 @@ func build(map_id: String) -> void:
 	# a part whose top is under the ground round it is one of the rooms
 	var sx := scn.global_transform
 	var below := func(mi: MeshInstance3D, xf: Transform3D) -> String:
+		if mi.has_meta("room"): return "room"   # (its bounds still span the vertices of the part it was cut from)
 		var ab: AABB = (sx * xf) * mi.mesh.get_aabb()
 		var c := ab.get_center()
 		return "room" if ab.end.y < Core.height_at(c.x, c.z) - 0.2 else ""
+	var t0 := Time.get_ticks_msec()
+	var cut := 0
+	for mi in scn.find_children("*", "MeshInstance3D", true, false):
+		if door_piv == null or not door_piv.is_ancestor_of(mi): cut += _split_rooms(mi, sx * _to_root(mi, scn))
+	print("bunker split: %d triangles moved to the rooms, %d ms" % [cut, Time.get_ticks_msec() - t0])
 	var mg := Mk.merge_static(scn, [door_piv], below)
 	for n in scn.get_children():
 		if n is MeshInstance3D and n.get_meta("tag", "") == "room": rooms.append(n)
@@ -56,6 +62,45 @@ func build(map_id: String) -> void:
 		shut_col = cols[int(BK.door.shut)]
 		leaf_col = cols[int(BK.door.leaf)]
 		leaf_col.dead = true
+
+static func _to_root(n: Node3D, root: Node3D) -> Transform3D:
+	var t := Transform3D.IDENTITY
+	while n != root:
+		t = n.transform * t
+		n = n.get_parent() as Node3D
+	return t
+
+## The export has a few big meshes per material that run from the ops room to the head-house on the surface (108,000
+## of the bunker's 160,000 triangles), so they counted as above ground and were drawn from anywhere at the camp. Moves
+## their triangles that belong to the rooms (under the ground, short of the stairs) to a mesh of their own beside mi.
+## Returns how many moved.
+func _split_rooms(mi: MeshInstance3D, xf: Transform3D) -> int:
+	if mi.mesh == null or mi.mesh.get_surface_count() != 1: return 0
+	var ab: AABB = xf * mi.mesh.get_aabb()
+	var y1: float = float(BK.gmin) - 0.2
+	var z1: float = float(BK.z) + float(BK.hc)
+	if ab.position.y > y1 or ab.end.y < y1 or ab.position.z > z1: return 0   # all above ground, all below, or no room
+	var arr := mi.mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+	var parts := [PackedInt32Array(), PackedInt32Array()]
+	for i in range(0, ix.size(), 3):
+		var a := v[ix[i]]; var b := v[ix[i + 1]]; var c := v[ix[i + 2]]
+		var room: bool = a.y < y1 and b.y < y1 and c.y < y1 and a.z < z1 and b.z < z1 and c.z < z1
+		var to: PackedInt32Array = parts[1 if room else 0]
+		to.append(ix[i]); to.append(ix[i + 1]); to.append(ix[i + 2])
+	if parts[1].is_empty(): return 0
+	var mat := mi.get_active_material(0)
+	for k in 2:
+		if parts[k].is_empty(): continue
+		arr[Mesh.ARRAY_INDEX] = parts[k]
+		# (both keep the whole vertex list, 3 MB more in all: sorting out each part's own took ten times as long)
+		var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		if k == 0: mi.mesh = m; mi.set_surface_override_material(0, mat)
+		else:
+			var r := MeshInstance3D.new(); r.set_meta("room", true); r.mesh = m; r.transform = mi.transform; r.cast_shadow = mi.cast_shadow
+			mi.add_sibling(r); r.set_surface_override_material(0, mat)
+	return parts[1].size() / 3
 
 ## Floor height: the bunker floor and stair ramp when underground, else NAN (use the terrain). Sets under.
 var under := false
@@ -98,8 +143,9 @@ func can_open(p: Vector3) -> bool:
 	return not BK.is_empty() and BK.door and not door_open and p.distance_to(door_pos) < 2.7
 
 ## The underground rooms are only drawn while the camera is in the bunker or within ROOMS_SEEN metres of the door
-## (to look down the stairwell). From anywhere else the ground hides them, but the GPU still drew all of them.
-const ROOMS_SEEN := 40.0
+## (to look down the stairwell; further off, the line of sight over its lip stops at the upper stairs). From anywhere
+## else the ground hides them, but the GPU still drew all of them.
+const ROOMS_SEEN := 16.0
 var rooms: Array = []
 func show_rooms(cam_pos: Vector3) -> void:
 	var on: bool = under or cam_pos.distance_to(door_pos) < ROOMS_SEEN or cam_pos.y < float(BK.get("gmin", -1e9))
