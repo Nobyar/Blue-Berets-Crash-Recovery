@@ -40,7 +40,8 @@ static func run(main: Node, a: Array) -> void:
 			"hits":
 				var p: Vector3 = at.call(3.2, 0.5, 50.0)
 				M.impact_fx(p + Vector3(-0.8, 0.05, 0), Vector3.UP)
-				M.impact_fx(p + Vector3(0.8, 0.9, 0), Vector3(0, 0, 1), Color(0.35, 0.3, 0.3))
+				M.impact_fx(p + Vector3(0.1, 0.9, 0), Vector3(0, 0, 1), M.blood("grey"), "flesh")
+				M.impact_fx(p + Vector3(1.0, 0.9, 0), Vector3(0, 0.3, 1), Color.WHITE, "hull")
 				await _film(main, out, part, [66, 200, 433])
 			"crash":
 				var p: Vector3 = at.call(190.0, 24.0)
@@ -77,9 +78,9 @@ static func run(main: Node, a: Array) -> void:
 					await main._step(20)
 				P.muzzle_flash.visible = false
 			"tracer":
-				var p: Vector3 = at.call(30.0, 1.5)
+				var p: Vector3 = at.call(30.0, 4.5)
 				for i in 5:
-					M.tracer(p + Vector3(-20, 0.8 + i * 0.5, i * 4.0), p + Vector3(25, 1.0 + i * 0.4, i * 4.0), Color(1.0, 0.75, 0.4) if i % 2 == 0 else Color(1.0, 0.42, 0.22))
+					M.tracer(p + Vector3(-14, 2.0 + i * 1.5, i * 4.0), p + Vector3(40, 2.5 + i * 1.6, i * 4.0), Color(1.0, 0.75, 0.4) if i % 2 == 0 else Color(1.0, 0.42, 0.22))
 				M._fx(0.012 + 0.008)
 				await main._save(out + "/tracer_020.png")
 				M._fx(1.0)
@@ -98,6 +99,19 @@ static func run(main: Node, a: Array) -> void:
 				M.explosion(p, 0.7, false)
 				await _run_to(main, null, 0.6)
 				print("cost %-14s %6.1f ms" % ["grenade 9 m", await _ms(main)])
+			"burst":
+				# a second of hits from the .50 at 9 m, two a frame: ms of script per hit, nodes made, and the frame time
+				W.plants.visible = false; for v in G.vehicles: v.visible = false
+				var p: Vector3 = at.call(9.0, 1.0)
+				print("burst nothing %6.1f ms a frame" % await _ms(main))
+				var n0 := W.get_child_count(); var us := 0
+				for i in 20:
+					var u := Time.get_ticks_usec()
+					M.impact_fx(p + Vector3(randf_range(-2, 2), 0.05, 0), Vector3.UP)
+					us += Time.get_ticks_usec() - u
+					if i % 2 == 1: await main.get_tree().process_frame
+				print("burst %d nodes made, %.2f ms a hit" % [W.get_child_count() - n0, us / 20000.0])
+				print("burst 20 hits %6.1f ms a frame" % await _ms(main))
 			"pulse":
 				at.call(60.0, 14.0)
 				M.pulse_cd = 0.0

@@ -72,9 +72,8 @@ func tick(raw: float) -> void:
 		on.gore = randf_range(0.25, 0.5)
 		var late: bool = on.t > DUR - 0.9
 		var at := chest + (Vector3(0, 0.35, 0) if late and not on.last else Vector3.ZERO)
-		var col := Color(0.42, 0.62, 0.3) if c.kind == "insectoid" else (Color(0.25, 0.35, 0.5) if c.kind == "nordic" else Color(0.35, 0.05, 0.05))
 		var n: Vector3 = (on.dir if on.dir != Vector3.ZERO else Vector3.UP)
-		G.mission.impact_fx(at, n.normalized() + Vector3(0, 0.4, 0), col)
+		G.mission.impact_fx(at, n.normalized() + Vector3(0, 0.4, 0), G.mission.blood(c.kind), "flesh")
 		if late: on.last = true
 	if on.t > 0.9 and not on.cry2 and c.kind != "nordic":
 		on.cry2 = true; shriek(c, 0.55)
