@@ -64,7 +64,7 @@ var tech_p := Vector3.ZERO       # where the tech rests (world); the species' lo
 var tech_yaw := 0.0
 var props: Node3D                # species dressing hangs here (local frame)
 var room_light: OmniLight3D
-var room_mesh: MeshInstance3D    # floor, walls, ceiling, outer shell (surfaces 0..3): a species' look may restyle them
+var room_mesh: MeshInstance3D    # the passage, the room's front wall and the outside of it all; the rest of the room is ChamberKit's model
 var _cut: Array = []       # per hull mesh: the ArrayMesh with the doorway cut, or null to keep it
 var _tm: TriangleMesh
 var _job: Array = []
@@ -91,6 +91,7 @@ func prepare(c: Node3D, hs: Node3D = null) -> void:
 
 func _process(_dt: float) -> void:
 	if not _job.is_empty(): _step()
+	elif opened: ChamberKit.follow(species)
 
 ## One piece of the preparation.
 func _step() -> void:
@@ -115,6 +116,7 @@ func open() -> void:
 	visible = true
 	for k in craft.hull_meshes.size():
 		if _cut[k] != null: (craft.hull_meshes[k] as MeshInstance3D).mesh = _cut[k]
+	if _cut.size() > craft.hull_meshes.size() and _cut[-1] != null and is_instance_valid(hatch): hatch.frame_mi.mesh = _cut[-1]
 	G.wreck["chamber"] = self
 	# the hull's walking mask (hull_mask.gd) holds everyone off the skin everywhere but here: open the way up the ramp
 	# to the doorway, as wide as the door (the chamber's own walls take over at the mouth), so no one on the ramp
@@ -515,10 +517,15 @@ func ray(from: Vector3, dir: Vector3, max_t: float) -> float:
 ## doorway and every walled outline (convex prisms), so no hull skin, fin or belly shows inside the room and the doorway
 ## has clean edges. CUT_TRIS triangles per call so no frame stalls. Unchanged meshes stay null.
 const CUT_TRIS := 2500
+const SILL_CLEAR := 0.12     # a door frame's sill more than this over the floor is cut away with the doorway
 var _cs := {}
 var _vols: Array = []   # [planes (outward normals, inside <= 0), local AABB]
 func _cut_step() -> bool:
 	var hm: Array = craft.hull_meshes
+	var fr: MeshInstance3D = null
+	if hatch and is_instance_valid(hatch) and is_instance_valid(hatch.get("frame_mi")) and float(hatch.sill_top()) > sill_y + SILL_CLEAR:
+		fr = hatch.frame_mi   # the door frame's lower edge stands in the way in (a hatch leaning back over a thin rim)
+		hm = hm + [fr]
 	if _cs.is_empty():
 		_cut.resize(hm.size())
 		_cs = {"k": 0}
@@ -534,6 +541,7 @@ func _cut_step() -> bool:
 		if not _cs.has("out"):
 			_cs.out = ArrayMesh.new(); _cs.changed = false; _cs.si = 0
 			var xf: Transform3D = Transform3D(craft.basis, craft.pos) * craft.hull.transform * (craft.global_transform.affine_inverse() * m3.global_transform)
+			if m3 == fr: xf = fr.global_transform
 			_cs.li = transform.affine_inverse() * xf    # mesh -> chamber frame (y stays the world height)
 		var si: int = _cs.si
 		if si >= src.get_surface_count():
@@ -713,28 +721,43 @@ var _st_floor: SurfaceTool
 var _st_wall: SurfaceTool
 var _st_ceil: SurfaceTool
 var _st_shell: SurfaceTool
+var _st_ramp: SurfaceTool
+var _st_strip: SurfaceTool
+const SEEN := 45.0           # the room's model is not drawn from farther off than this
 
 func _build() -> void:
-	_st_floor = SurfaceTool.new(); _st_wall = SurfaceTool.new(); _st_ceil = SurfaceTool.new(); _st_shell = SurfaceTool.new()
-	for st in [_st_floor, _st_wall, _st_ceil, _st_shell]: st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_floor = SurfaceTool.new(); _st_wall = SurfaceTool.new(); _st_ceil = SurfaceTool.new(); _st_shell = SurfaceTool.new(); _st_ramp = SurfaceTool.new(); _st_strip = SurfaceTool.new()
+	for st in [_st_floor, _st_wall, _st_ceil, _st_shell, _st_ramp, _st_strip]: st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for P in polys:
 		if (P.name == "ramp" or P.name == "lip") and not ramp_drawn: continue
 		if P.get("shell", false): _egg_shell(P); continue
+		if P.name == "ramp" or P.name == "lip": _ramp(P); continue
 		_floor_ceil(P)
 		if P.walls: _walls(P)
 	var pal: Array = PALETTE.get(species, PALETTE.grey)
 	_shell_m = _hull_skin_m()
 	var mesh := ArrayMesh.new()
-	var mats := [inside(Mk.metal(pal[1], 0.7, 0.3)), inside(Mk.metal(pal[0], 0.55, 0.4)), inside(Mk.metal(pal[0] * 0.8, 0.6, 0.35)), _shell_m]
-	var sts := [_st_floor, _st_wall, _st_ceil, _st_shell]
-	for i in 4:
+	var mats := [ChamberKit.mat(species, "C_floor"), ChamberKit.mat(species, "C_wall"), ChamberKit.mat(species, "C_wall"), _shell_m, ramp_mat(species), ChamberKit.mat(species, "glow_a")]
+	var sts := [_st_floor, _st_wall, _st_ceil, _st_shell, _st_ramp, _st_strip]
+	for i in sts.size():
+		if i < 3: sts[i].generate_tangents()
+		var had := mesh.get_surface_count()
 		sts[i].commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, mats[i])
+		if mesh.get_surface_count() > had: mesh.surface_set_material(had, mats[i])
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED   # keeps the sun out of the room
+	mi.layers = ChamberKit.LAYER
 	add_child(mi)
 	room_mesh = mi
+	# everything else in the room comes ready-made and lit
+	var rm := MeshInstance3D.new()
+	rm.mesh = ChamberKit.fetch(species)
+	rm.position = Vector3(0, floor_y, z_room)
+	rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rm.layers = ChamberKit.LAYER
+	rm.visibility_range_end = SEEN
+	add_child(rm)
 	props = Node3D.new()
 	add_child(props)
 	# a dim light in the room (no shadows; the species' look adds its own glow)
@@ -746,6 +769,7 @@ func _build() -> void:
 	room_light.omni_range = maxf(3.5, depth * 0.9)
 	room_light.position = Vector3(0, ceil_y - 0.35, z_room + depth * 0.5)
 	room_light.shadow_enabled = false
+	room_light.light_cull_mask = ~ChamberKit.LAYER   # for the bodies in the room: its own light is in the model
 	add_child(room_light)
 	# occupants wait in the back half of the room, spread across it
 	spots.clear()
@@ -791,28 +815,12 @@ static func two_sided(m: BaseMaterial3D) -> BaseMaterial3D:
 	d.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return d
 
-## An interior material: both sides, and no sky light (ambient or reflected) indoors, so only the room's own lights,
-## glowing parts and the player's flashlight light it.
-static func inside(m: BaseMaterial3D) -> BaseMaterial3D:
-	var d := two_sided(m)
-	d.disable_ambient_light = true
-	return d
-
-## Restyle the room: floor, walls and ceiling materials (made interior: two-sided, no sky light).
-func restyle(floor_m: BaseMaterial3D, wall_m: BaseMaterial3D, ceil_m: BaseMaterial3D) -> void:
-	room_mesh.set_surface_override_material(0, inside(floor_m))
-	room_mesh.set_surface_override_material(1, inside(wall_m))
-	room_mesh.set_surface_override_material(2, inside(ceil_m))
-
-## Merge a tree of prop meshes (built in this node's frame) into one mesh per material and hang it in the room: a
-## handful of draw calls however many pieces a look is made of. Frees the tree.
-func bake(tree: Node3D, shadows := false) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = Mk.merge(tree)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	props.add_child(mi)
-	tree.free()
-	return mi
+## A lamp for the bodies in the room; the room's own surfaces carry their light already.
+func lamp(l: OmniLight3D, col: Color, energy: float, reach: float, at: Vector3) -> void:
+	l.light_color = col; l.light_energy = energy; l.omni_range = reach; l.position = at
+	l.shadow_enabled = false
+	l.light_cull_mask = ~ChamberKit.LAYER
+	if l.get_parent() == null: props.add_child(l)
 
 ## The room's outline (local x, z), back wall depth, and the walled outlines' floor height: for a look to lay out by.
 func room_pts() -> PackedVector2Array:
@@ -857,8 +865,12 @@ func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want
 	_tri(st, a, b, c, want, uva, Vector2(uvb.x, uva.y), uvb)
 	_tri(st, a, c, d, want, uva, uvb, Vector2(uva.x, uvb.y))
 
+const TILE := 2.4            # metres a wall or floor tile covers (tools/chamber_tiles.py)
+
+## The passage's floor and ceiling are laid here; the rooms' own are in the model, and only their outsides are laid.
 func _floor_ceil(P: Dictionary) -> void:
 	var pts: PackedVector2Array = P.pts
+	var passage: bool = P.name == "sill" or P.name == "stairs"
 	for i in range(1, pts.size() - 1):
 		var tri := [pts[0], pts[i], pts[i + 1]]
 		var fl: Array[Vector3] = []; var ce: Array[Vector3] = []
@@ -866,22 +878,80 @@ func _floor_ceil(P: Dictionary) -> void:
 		for q: Vector2 in tri:
 			fl.append(Vector3(q.x, _lin(P.floor, q.y), q.y))
 			ce.append(Vector3(q.x, _lin(P.ceil, q.y), q.y))
-			uv.append(q)
+			uv.append(q / TILE)
 		var dn := Vector3(0, 0.04, 0)
-		_tri(_st_floor, fl[0], fl[1], fl[2], Vector3.UP, uv[0], uv[1], uv[2])
 		_tri(_st_shell, fl[0] - dn, fl[1] - dn, fl[2] - dn, Vector3.DOWN, uv[0], uv[1], uv[2])
-		if P.walls:
-			_tri(_st_ceil, ce[0], ce[1], ce[2], Vector3.DOWN, uv[0], uv[1], uv[2])
-			_tri(_st_shell, ce[0] + dn, ce[1] + dn, ce[2] + dn, Vector3.UP, uv[0], uv[1], uv[2])
+		_tri(_st_shell, ce[0] + dn, ce[1] + dn, ce[2] + dn, Vector3.UP, uv[0], uv[1], uv[2])
+	if not passage: return
+	var z0 := pts[0].y; var z1 := z0; var w := 0.0
+	for q in pts: z0 = minf(z0, q.y); z1 = maxf(z1, q.y); w = maxf(w, q.x)
+	var lit: float = ChamberKit.LOOK[species].strip
+	var n := maxi(1, ceili((z1 - z0) / 0.5))
+	for k in n:
+		var za := lerpf(z0, z1, float(k) / n); var zb := lerpf(z0, z1, float(k + 1) / n)
+		for j in 6:   # darker in the middle: the light runs along the foot of the walls
+			var xa := lerpf(-w, w, j / 6.0); var xb := lerpf(-w, w, (j + 1) / 6.0)
+			for up in [true, false]:
+				var S: Vector2 = P.floor if up else P.ceil
+				var st: SurfaceTool = _st_floor if up else _st_ceil
+				var c: Array = []
+				for q in [Vector2(xa, za), Vector2(xb, za), Vector2(xb, zb), Vector2(xa, zb)]:
+					var e: float = absf(q.x) / w
+					c.append([Vector3(q.x, _lin(S, q.y), q.y), q / TILE, (0.20 + lit * e * e if up else 0.13 + 0.05 * e)])
+				_lit_quad(st, c, Vector3.UP if up else Vector3.DOWN, up)
+	# the strips: a thin line of the ship's own light along the foot of each wall
+	for sx in [-1.0, 1.0]:
+		var x: float = sx * (w - 0.012)
+		var y := 0.10
+		_quad(_st_strip, Vector3(x, _lin(P.floor, z0) + y, z0), Vector3(x, _lin(P.floor, z1) + y, z1), Vector3(x, _lin(P.floor, z1) + y + 0.022, z1), Vector3(x, _lin(P.floor, z0) + y + 0.022, z0), Vector3(-sx, 0, 0))
 
-## The egg vestibule: an ellipsoid seen from inside, open where it meets the room, standing on the floor (flattened
-## there), with the floor disc and the hull-grey outside.
+## A quad of the lit inside, corners as [place, uv, strength of the light], in the room's own paint.
+func _lit_quad(st: SurfaceTool, c: Array, want: Vector3, is_floor := false) -> void:
+	var n: Vector3 = (c[1][0] - c[0][0]).cross(c[2][0] - c[0][0]).normalized()
+	if n.dot(want) < 0.0: n = -n
+	var paint: Color = ChamberKit.LOOK[species]["floor" if is_floor else "wall"]
+	var b: float = 0.55 if species == "insectoid" else 0.0   # the violet of its tubes gets everywhere
+	for f in [[0, 1, 2], [0, 2, 3]]:
+		var t := [c[f[0]], c[f[1]], c[f[2]]]
+		if ((t[2][0] - t[0][0]) as Vector3).cross(t[1][0] - t[0][0]).dot(want) < 0.0: t = [t[0], t[2], t[1]]
+		for v in t:
+			st.set_normal(n); st.set_uv(v[1]); st.set_uv2(Vector2(v[2] * (1.0 - b), v[2] * b)); st.set_color(paint); st.add_vertex(v[0])
+
+## The boarding ramp outside: a plate with a thickness, turned-up edges and cross treads, in daylight.
+func _ramp(P: Dictionary) -> void:
+	var pts: PackedVector2Array = P.pts
+	var z0 := pts[0].y; var z1 := z0; var w := 0.0
+	for q in pts: z0 = minf(z0, q.y); z1 = maxf(z1, q.y); w = maxf(w, q.x)
+	var y := func(z: float) -> float: return _lin(P.floor, z)
+	var bar := func(xa: float, xb: float, za: float, zb: float, lo: float, hi: float) -> void:   # a box that follows the slope
+		var v := []
+		for q in [[xa, za], [xb, za], [xb, zb], [xa, zb]]:
+			for h in [lo, hi]: v.append(Vector3(q[0], y.call(q[1]) + h, q[1]))
+		var U := func(a: Vector3) -> Vector2: return Vector2(a.x, a.z) / 0.7
+		for f in [[1, 3, 5, 7, Vector3.UP], [0, 2, 3, 1, Vector3.FORWARD], [4, 6, 7, 5, Vector3.BACK], [0, 6, 7, 1, Vector3.LEFT], [2, 4, 5, 3, Vector3.RIGHT]]:
+			var a: Vector3 = v[f[0]]; var b: Vector3 = v[f[1]]; var c: Vector3 = v[f[2]]; var d: Vector3 = v[f[3]]
+			var e := Vector2(0, 0.04) if f[4] != Vector3.UP else Vector2.ZERO
+			_tri(_st_ramp, a, b, c, f[4], U.call(a), U.call(b), U.call(c) + e); _tri(_st_ramp, a, c, d, f[4], U.call(a), U.call(c) + e, U.call(d) + e)
+	bar.call(-w, w, z0, z1, -0.07, 0.0)
+	for sx in [-1.0, 1.0]: bar.call(minf(sx * w, sx * (w - 0.05)), maxf(sx * w, sx * (w - 0.05)), z0, z1, 0.0, 0.035)
+	var n := int((z1 - z0) / 0.24)
+	for k in n: bar.call(-w + 0.10, w - 0.10, z0 + (k + 0.4) * 0.24, z0 + (k + 0.4) * 0.24 + 0.05, 0.0, 0.014)
+
+static func ramp_mat(sp: String) -> StandardMaterial3D:
+	var m := Surf.mat("steel").duplicate() as StandardMaterial3D
+	m.vertex_color_use_as_albedo = false
+	m.normal_enabled = false
+	m.albedo_color = Color(ChamberKit.LOOK[sp].wall).darkened(0.15) * Surf.grey(1.0 / Surf.MEAN)
+	m.metallic = 0.5
+	return m
+
+## The outside of the egg vestibule: an ellipsoid open where it meets the room, flattened at the floor.
 func _egg_shell(P: Dictionary) -> void:
 	var fl: float = _lin(P.floor, 0.0)
 	var zb := _back_z(_room_poly().pts)
 	var c := Vector3(0, fl + EGG.cy, zb + EGG.cz)
 	var t0 := acos(EGG.cz / EGG.rz) + 0.02   # the opening at the room's back wall
-	var nt := 10; var nf := 24
+	var nt := 16; var nf := 48   # fine enough that its flats stay outside the model's shell
 	var pt := func(t: float, f: float) -> Vector3:
 		var v := Vector3(sin(t) * cos(f) * EGG.rx, sin(t) * sin(f) * EGG.ry, -cos(t) * EGG.rz)
 		var w: Vector3 = c + v
@@ -895,13 +965,8 @@ func _egg_shell(P: Dictionary) -> void:
 			if a.y <= fl + 0.001 and b.y <= fl + 0.001 and cc.y <= fl + 0.001 and d.y <= fl + 0.001: continue
 			var nin := (c - (a + cc) * 0.5).normalized()
 			var uva := Vector2(float(j) / nf * 6.0, float(i) / nt * 3.0); var uvb := Vector2(float(j + 1) / nf * 6.0, float(i + 1) / nt * 3.0)
-			_quad(_st_wall, a, b, cc, d, nin, uva, uvb)
-			var o := 0.04
+			var o := 0.06
 			_quad(_st_shell, a - nin * o, b - nin * o, cc - nin * o, d - nin * o, -nin, uva, uvb)
-	var pts: PackedVector2Array = P.pts
-	for i in range(1, pts.size() - 1):
-		var tri := [pts[0], pts[i], pts[i + 1]]
-		_tri(_st_floor, Vector3(tri[0].x, fl, tri[0].y), Vector3(tri[1].x, fl, tri[1].y), Vector3(tri[2].x, fl, tri[2].y), Vector3.UP, tri[0], tri[1], tri[2])
 
 ## Walls round an outline, left open where a bridge crosses its edge; over an opening lower than this outline's
 ## ceiling a lintel fills the gap.
@@ -940,7 +1005,22 @@ func _wall_span(P: Dictionary, a: Vector2, b: Vector2, t0: float, t1: float, u0:
 	# inside face looks into the outline (counter-clockwise outline: inward is to the left of a->b)
 	var o := Vector2(b.y - a.y, a.x - b.x).normalized()   # outward
 	var oo := Vector3(o.x, 0, o.y)
-	_quad(_st_wall, A, B, C, D, -oo, Vector2(u0, f0), Vector2(u1, c0))
+	if P.name == "sill" or P.name == "stairs" or (P.name == "room" and absf(a.y - b.y) < 0.01 and absf(a.y - z_room) < 0.01):   # the rest is in the model
+		var nx := maxi(1, ceili(p0.distance_to(p1) / 0.5))
+		var ny := maxi(1, ceili((c0 - f0) / 0.4))
+		var lit: float = ChamberKit.LOOK[species].strip
+		var low := floor_y if P.name == "room" else -INF
+		for i in nx:
+			for k in ny:
+				var q: Array = []
+				for g in [[i, k], [i + 1, k], [i + 1, k + 1], [i, k + 1]]:
+					var s := float(g[0]) / nx; var h := float(g[1]) / ny
+					var v := A.lerp(B, s).lerp(D.lerp(C, s), h)
+					var up := v.y - (low if low > -INF else lerpf(f0, f1, s))
+					var top := (ceil_y if P.name == "room" else lerpf(c0, c1, s)) - v.y
+					q.append([v, Vector2(lerpf(u0, u1, s), -up) / TILE, float(ChamberKit.LOOK[species].front if P.name == "room" else 0.24) + lit * exp(-up * 2.6) + (lit * exp(-top * 1.2) if P.name == "room" else 0.0)])
+				_lit_quad(_st_wall, q, -oo)
+	if P.name == "room" and species == "nordic" and maxf(a.y, b.y) > z_room + 1.0 and absf(a.y - b.y) < 0.01: return   # the egg opens here, wider than the way through
 	_quad(_st_shell, A + oo * 0.04, B + oo * 0.04, C + oo * 0.04, D + oo * 0.04, oo, Vector2(u0, f0), Vector2(u1, c0))
 
 ## The part [t0, t1] of segment a-b inside convex outline pts (Cyrus-Beck); empty as Vector2(1, 0).

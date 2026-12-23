@@ -5,7 +5,7 @@ extends Node
 ##   Controller: left stick move / steer, right stick look; RT fire or throttle, LT aim or brake; A jump / handbrake,
 ##   B crouch (hold: prone), X reload, Y interact; LB frag, RB flashbang, LB+RB pulse array; L3 sprint, R3 night vision;
 ##   d-pad up psionic assets, down flashlight, left / right weapon; Back map; Start pause.
-##   Touch: left 40% of the screen is a floating move stick, the rest drags the view; FIRE, AIM, JUMP, RLD, USE, PSI and a
+##   Touch: left 40% of the screen is a floating move stick (pushed well forward: sprint), the rest drags the view; FIRE, AIM, JUMP, RLD, USE, PSI and a
 ##   ••• tray (MAP, CROUCH, LIGHT, NVG, FRAG, FLASH, PULSE, MENU).
 
 ## action, label, default key (the keys the game code asks for; a rebinding maps the default onto the new key)
@@ -297,6 +297,8 @@ class TouchHud extends Control:
 	func _ready() -> void:
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sheet = load("res://textures/touch_icons.png")
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 	func _btns(s := Vector2.ZERO) -> Array:
 		if s == Vector2.ZERO: s = get_viewport_rect().size
@@ -306,15 +308,51 @@ class TouchHud extends Control:
 		var L := minf(s.y, s.x / 1.1)
 		var u := L / 720.0
 		for b in MAIN: out.append([b[0], b[1], Vector2(s.x + b[2].x * L * 1.6, s.y + b[2].y * L), b[3] * u])
-		if tray:
+		if tray or (tray_k > 0.0 and is_inside_tree()):   # also while it fades out
 			for i in TRAY.size():
 				out.append([TRAY[i][0], TRAY[i][1], Vector2(s.x - (0.18 + 0.15 * (i % 4)) * L * 1.6, s.y - L + L * (0.18 + 0.12 * int(i / 4))), 30.0 * u])
 		return out
 
 	func _hit(p: Vector2) -> Array:
 		for b in _btns():
-			if p.distance_to(b[2]) < b[3]: return b
+			if p.distance_to(b[2]) < b[3] and (tray or MAIN.any(func(m): return m[0] == b[0])): return b
 		return []
+
+	## Every finger let go: a release that lands on the pause menu or while the page is in the background never reaches
+	## the buttons here, and left the player walking or firing by itself.
+	func release_all() -> void:
+		mv = -1; lk = -1; lk_btn = false
+		ctrl.move = Vector2.ZERO; ctrl.fire = false
+		for a in btn_touch.values(): ctrl.vheld[a] = false
+		btn_touch.clear()
+		_run(false)
+		queue_redraw()
+
+	func _notification(what: int) -> void:
+		if ctrl and (what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT): release_all()
+
+	## The move stick: STICK_R px to full walk, a round dead zone, then straight on past STICK_RUN radii pushed forward is a
+	## sprint (there was no way to sprint on a touch screen). Past STICK_TRAIL radii the ring follows the thumb, so turning
+	## back answers at once.
+	const STICK_R := 50.0
+	const STICK_DZ := 0.12
+	const STICK_RUN := 1.55
+	const STICK_KEEP := 1.2   # a sprint lasts until the thumb comes back inside this
+	const STICK_TRAIL := 2.0
+	var running := false
+	func _stick() -> void:
+		var v := (mvp - mv0) / STICK_R
+		var l := v.length()
+		if l > STICK_TRAIL:
+			mv0 = mvp - v / l * STICK_TRAIL * STICK_R
+			v *= STICK_TRAIL / l; l = STICK_TRAIL
+		ctrl.move = v / l * clampf((l - STICK_DZ) / (1.0 - STICK_DZ), 0.0, 1.0) if l > STICK_DZ else Vector2.ZERO
+		_run(G.player.veh == null and l > (STICK_KEEP if running else STICK_RUN) and -v.y > l * (0.5 if running else 0.7))
+
+	func _run(on: bool) -> void:
+		if on == running: return
+		running = on
+		ctrl._pad_set("sprint", on)
 
 	func _input(e: InputEvent) -> void:
 		if not visible or G.phase == "menu" or G.player == null: return
@@ -328,6 +366,8 @@ class TouchHud extends Control:
 				if G.hud and G.hud.gun_press(e.position):
 					get_viewport().set_input_as_handled(); return
 				var b := _hit(e.position)
+				if b.is_empty() and G.hud and G.hud.tacmap.visible:   # a tap off the buttons puts the map away
+					G.hud.tacmap.toggle(); get_viewport().set_input_as_handled(); return
 				if not b.is_empty():
 					_press(b[0], e.index, e.position)
 				elif e.position.x < s.x * 0.4 and mv < 0:
@@ -336,7 +376,7 @@ class TouchHud extends Control:
 					lk = e.index; lkp = e.position; lk_btn = false   # a finger on the view takes the aim over from one dragging off FIRE / AIM
 				get_viewport().set_input_as_handled()
 			else:
-				if e.index == mv: mv = -1; ctrl.move = Vector2.ZERO
+				if e.index == mv: mv = -1; ctrl.move = Vector2.ZERO; _run(false)
 				if e.index == lk: lk = -1
 				var a = btn_touch.get(e.index)
 				if a != null:
@@ -348,8 +388,7 @@ class TouchHud extends Control:
 		elif e is InputEventScreenDrag:
 			if e.index == mv:
 				mvp = e.position
-				var dv: Vector2 = ((mvp - mv0) / 50.0).clamp(Vector2(-1, -1), Vector2(1, 1))
-				ctrl.move = dv
+				_stick()
 				queue_redraw()
 			elif e.index == lk:
 				var k: float = ctrl.TOUCH_LOOK * float(G.settings.get("touchSens", 1.0)) / (0.0022 * 450.0) * ctrl.aim_friction()
@@ -368,26 +407,65 @@ class TouchHud extends Control:
 			"menu": ctrl.vhit["pause"] = true
 			_: ctrl.vhit[a] = true; ctrl.vheld[a] = true
 
-	func _process(_dt: float) -> void:
-		var want: bool = G.phase != "menu" and G.player != null and not (G.main and G.main.paused)
-		if visible != want: visible = want
-		if visible: queue_redraw()
+	func _process(dt: float) -> void:
+		var want: bool = G.phase != "menu" and G.phase != "done" and G.player != null and not (G.main and G.main.paused)
+		if visible != want:
+			visible = want
+			if not want: release_all()
+		if visible: _ease(dt); queue_redraw()
+
+	## The buttons are cells of textures/touch_icons.png (tools/gen_touch_icons.py): a glass disc and a white picture on it.
+	const ICONS := {"fire": 2, "ads": 3, "jump": 4, "reload": 5, "interact": 6, "ping": 7, "more": 8, "map": 9, "crouch": 10, "light": 11, "nv": 12, "pulse": 13, "menu": 14}
+	const WARM := Color(1.0, 0.78, 0.68)   # FIRE stands out a little
+	var sheet: Texture2D
+	var press := {}          # action -> 0..1, eased, so a button lights and shrinks under the thumb and lets go softly
+	var tray_k := 0.0
+	var use_k := 0.0
+
+	func _cell(i: int, c: Vector2, r: float, col: Color) -> void:
+		draw_texture_rect_region(sheet, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), Rect2(i % 4 * 128, i / 4 * 128, 128, 128), col)
+
+	func _ease(dt: float) -> void:
+		var down := btn_touch.values()
+		for b in MAIN + TRAY:
+			var on: bool = down.has(b[0]) or (b[0] == "ads" and ctrl.aim) or (b[0] == "more" and tray)
+			press[b[0]] = move_toward(press.get(b[0], 0.0), 1.0 if on else 0.0, dt * (14.0 if on else 6.0))
+		tray_k = move_toward(tray_k, 1.0 if tray else 0.0, dt * 6.0)
+		var p = G.player
+		use_k = move_toward(use_k, 1.0 if p != null and G.hud != null and G.hud._prompt(p) != "" else 0.0, dt * 6.0)
 
 	func _draw() -> void:
-		var font := get_theme_default_font()
-		if mv >= 0:
-			draw_circle(mv0, 50, Color(1, 1, 1, 0.10)); draw_arc(mv0, 50, 0, TAU, 40, Color(1, 1, 1, 0.35), 2)
-			draw_circle(mv0 + ctrl.move * 30, 22, Color(1, 1, 1, 0.35))
 		var p = G.player
-		var use_on: bool = p != null and G.hud != null and G.hud._prompt(p) != ""
+		var s := get_viewport_rect().size
+		if mv >= 0:
+			_cell(0, mv0, 58.0, Color(1, 1, 1, 0.75))
+			# the outer arc ahead: push the thumb past it to sprint
+			if p != null and p.veh == null:
+				draw_arc(mv0, STICK_R * STICK_RUN, -PI / 2 - 0.6, -PI / 2 + 0.6, 20, Color(0.27, 0.96, 0.6, 0.9) if running else Color(1, 1, 1, 0.3), 4.0 if running else 2.0, true)
+			_cell(15, mv0 + (mvp - mv0).limit_length(STICK_R * STICK_RUN), 25.0, Color(0.6, 1.0, 0.8, 0.95) if running else Color(1, 1, 1, 0.95))
+		else:   # where the thumb goes
+			var c := Vector2(maxf(s.x * 0.13, 96.0), s.y - (170.0 if s.x > s.y else 340.0))
+			_cell(0, c, 58.0, Color(1, 1, 1, 0.3)); _cell(15, c, 20.0, Color(1, 1, 1, 0.3))
 		for b in _btns():
-			if b[0] == "interact" and not use_on: continue
-			var on: bool = (b[0] == "ads" and ctrl.aim) or btn_touch.values().has(b[0])
-			draw_circle(b[2], b[3], Color(0.03, 0.05, 0.06, 0.42) if not on else Color(0.9, 0.88, 0.8, 0.55))
-			draw_arc(b[2], b[3], 0, TAU, 36, Color(0.91, 0.89, 0.81, 0.5), 1.5)
-			var label: String = b[1]
-			if p != null and b[0] == "frag": label = "FRAG %d" % p.frags
-			if p != null and b[0] == "flash": label = "FLASH %d" % p.flashes
-			var fs := int(clampf(b[3] * 0.36, 10, 18))
-			var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			draw_string(font, b[2] + Vector2(-w / 2, fs * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.93, 0.91, 0.84))
+			var id: String = b[0]
+			var a := 1.0
+			if id == "interact": a = use_k
+			elif not MAIN.any(func(m): return m[0] == id): a = tray_k
+			if a <= 0.01: continue
+			var k: float = press.get(id, 0.0)
+			var r: float = b[3] * (1.0 - 0.07 * k) * lerpf(0.7, 1.0, a)
+			var tint := WARM if id == "fire" else (Color(0.75, 1.0, 0.86) if id == "interact" else Color.WHITE)
+			_cell(0, b[2], r * 1.03, Color(tint, a * (1.0 - k)))
+			if k > 0.0: _cell(1, b[2], r * 1.03, Color(tint, a * k))
+			var ink := Color.WHITE.lerp(Color(0.05, 0.07, 0.08), k); ink.a = 0.95 * a
+			var n := -1
+			if p != null and id == "frag": n = p.frags
+			if p != null and id == "flash": n = p.flashes
+			if n == 0: ink.a *= 0.4
+			var fs := int(clampf(r * 0.3, 9, 17))
+			var up := Vector2(0, -r * 0.13)
+			if n >= 0: UiKit.icon(self, UiKit.ICON_FRAG if id == "frag" else UiKit.ICON_FLASH, Rect2(b[2] + up - Vector2(r, r) * 0.52, Vector2(r, r) * 1.04), ink)
+			else: _cell(ICONS[id], b[2] + up, r * 0.52, ink)
+			var label: String = "MORE" if id == "more" else b[1]
+			if n >= 0: label += " %d" % n
+			draw_string(UiKit.semi(), b[2] + Vector2(-r, r * 0.70), label, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color(ink, ink.a * 0.9))

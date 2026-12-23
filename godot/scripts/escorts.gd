@@ -16,7 +16,6 @@ const FOLLOW_UP := Vector2(14.0, 34.0)   # height above the big hull they tumble
 const TILT := 0.32                       # random lean off the ground slope once down, radians
 const SINK := 0.45                       # metres of the escort's belly pushed into the ground
 const BURN_PTS := 10                     # flame points per burning escort
-const FLAME_COL := [Color(1.05, 0.5, 0.16, 0.85), Color(0.85, 0.27, 0.05, 0.7), Color(0.2, 0.06, 0.02, 0.0)]   # dimmer than brush_fires: dozens overlap on each wreck and burned out to white by day
 
 var craft: Node3D
 var esc: Array = []      # per escort: {node, phase (follow|wait|dive|down), off angle, up, delay, p0, p1, p2, T, s, spin}
@@ -58,14 +57,14 @@ func _build(c: Node3D) -> void:
 			"delay": 0.0, "T": 1.0, "s": 0.0, "p0": Vector3.ZERO, "p1": Vector3.ZERO, "p2": Vector3.ZERO})
 	c.drones.clear()
 	# fire and smoke trailing each one down, fed from where they are each frame
-	trail_fire = _em(int(26 * n * lerpf(0.6, 1.0, minf(q, 1.0))), 0.9, true)
+	trail_fire = _em(int(26 * n * lerpf(0.6, 1.0, minf(q, 1.0))) / 2, 0.9, PFX.blast())
 	trail_fire.spread = 25; trail_fire.initial_velocity_min = 0.5; trail_fire.initial_velocity_max = 3.0; trail_fire.gravity = Vector3(0, 3.0, 0)
-	trail_fire.scale_amount_min = 2.2; trail_fire.scale_amount_max = 4.0; trail_fire.scale_amount_curve = CrashImpact._grow(1.0, 0.35)
-	trail_fire.color_ramp = CrashImpact._ramp([Color(2.0, 1.1, 0.4, 1.0), Color(1.4, 0.5, 0.1, 0.8), Color(0.2, 0.07, 0.02, 0.0)], 0.3)
-	trail_smoke = _em(int(22 * n * lerpf(0.6, 1.0, minf(q, 1.0))), 4.5, false)
+	trail_fire.scale_amount_min = 3.0; trail_fire.scale_amount_max = 5.0; trail_fire.scale_amount_curve = CrashImpact._grow(0.6, 1.0)
+	trail_fire.color_ramp = CrashImpact._ramp([Color(2.0, 1.1, 0.4, 1.0), Color(1.8, 0.8, 0.25, 1.0), Color(1.2, 0.5, 0.15, 0.0)], 0.6)
+	trail_smoke = _em(int(22 * n * lerpf(0.6, 1.0, minf(q, 1.0))), 4.5, PFX.smoke())
 	trail_smoke.spread = 30; trail_smoke.initial_velocity_min = 0.5; trail_smoke.initial_velocity_max = 2.0; trail_smoke.gravity = Vector3(0, 0.8, 0)
 	trail_smoke.scale_amount_min = 2.2; trail_smoke.scale_amount_max = 3.6; trail_smoke.scale_amount_curve = CrashImpact._grow(1.0, 3.0)
-	trail_smoke.color_ramp = _smoke_ramp([Color(0.1, 0.09, 0.08, 0.0), Color(0.14, 0.13, 0.12, 0.6), Color(0.34, 0.33, 0.32, 0.0)], [0.0, 0.12, 1.0])
+	trail_smoke.color_ramp = _smoke_ramp([Color(0.1, 0.09, 0.08, 0.0), Color(0.14, 0.13, 0.12, 0.75), Color(0.34, 0.33, 0.32, 0.0)], [0.0, 0.12, 1.0])
 	trail_fire.emitting = true; trail_smoke.emitting = true
 	_trail_points()
 
@@ -217,22 +216,22 @@ func _burn_points() -> void:
 	var nd := sp.size()
 	if not flames:
 		var n := esc.size()
-		flames = _em(int(64 * n * q), 1.35, true)
-		flames.spread = 12; flames.initial_velocity_min = 3.0; flames.initial_velocity_max = 6.5; flames.gravity = Vector3(0, 3.0, 0)
+		flames = _em(int(22 * n * q), 1.35, PFX.flame(1.3))
+		flames.spread = 12; flames.initial_velocity_min = 0.0; flames.initial_velocity_max = 0.8; flames.gravity = Vector3.ZERO
 		flames.lifetime_randomness = 0.4
-		flames.scale_amount_min = 2.6; flames.scale_amount_max = 5.0; flames.scale_amount_curve = CrashImpact._grow(1.0, 0.3)
-		flames.color_ramp = CrashImpact._ramp(FLAME_COL, 0.3)
-		embers = _em(int(14 * n * q), 3.0, true)
+		flames.scale_amount_min = 2.4; flames.scale_amount_max = 5.0; flames.scale_amount_curve = CrashImpact._grow(0.7, 1.0)
+		flames.color_ramp = CrashImpact.flame_ramp(0.8)   # dimmer than brush_fires: dozens overlap on each wreck
+		embers = _em(int(14 * n * q), 3.0, PFX.spark(3.0))
 		embers.spread = 35; embers.initial_velocity_min = 2.0; embers.initial_velocity_max = 6.0; embers.gravity = Vector3(0.4, 0.5, 0.2)
 		embers.lifetime_randomness = 0.5
-		embers.scale_amount_min = 0.12; embers.scale_amount_max = 0.26
+		embers.scale_amount_min = 0.03; embers.scale_amount_max = 0.08
 		embers.color_ramp = CrashImpact._ramp([Color(2.2, 1.0, 0.35, 1.0), Color(1.5, 0.5, 0.12, 0.9), Color(0.4, 0.1, 0.02, 0.0)], 0.5)
-		smoke = _em(int(16 * n * lerpf(0.6, 1.0, minf(q, 1.0))), 10.0, false)
+		smoke = _em(int(16 * n * lerpf(0.6, 1.0, minf(q, 1.0))), 10.0, PFX.smoke())
 		smoke.spread = 10; smoke.initial_velocity_min = 2.0; smoke.initial_velocity_max = 3.4; smoke.gravity = Vector3(0.3, 0.35, 0.15)
 		smoke.damping_min = 0.05; smoke.damping_max = 0.12; smoke.lifetime_randomness = 0.3
 		smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
 		smoke.scale_amount_min = 3.0; smoke.scale_amount_max = 4.6; smoke.scale_amount_curve = CrashImpact._grow(1.0, 3.6)
-		smoke.color_ramp = _smoke_ramp([Color(0.08, 0.075, 0.07, 0.0), Color(0.12, 0.11, 0.1, 0.62), Color(0.36, 0.35, 0.34, 0.0)], [0.0, 0.1, 1.0])
+		smoke.color_ramp = _smoke_ramp([Color(0.08, 0.075, 0.07, 0.0), Color(0.12, 0.11, 0.1, 0.8), Color(0.36, 0.35, 0.34, 0.0)], [0.0, 0.1, 1.0])
 		_retint()
 	flames.emission_points = fp; embers.emission_points = fp; smoke.emission_points = sp
 	flames.emitting = nd > 0; embers.emitting = nd > 0; smoke.emitting = nd > 0
@@ -242,15 +241,14 @@ func burning() -> int:
 	for e in esc: if e.phase == "down": n += 1
 	return n
 
-func _em(n: int, life: float, additive: bool) -> CPUParticles3D:
+func _em(n: int, life: float, look: ShaderMaterial) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
 	add_child(c)
 	c.one_shot = false; c.explosiveness = 0.0; c.amount = maxi(1, n); c.lifetime = life
 	c.local_coords = false
 	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
 	c.direction = Vector3.UP
-	var qm := QuadMesh.new(); qm.material = PFX.puff(additive); c.mesh = qm
-	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	PFX.dress(c, look)
 	c.emitting = false
 	return c
 

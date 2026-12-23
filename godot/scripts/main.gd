@@ -9,6 +9,7 @@ extends Node
 var world: Node3D
 var hud: Control
 var layer: CanvasLayer
+var smooth: ScreenSmooth   # edge smoothing and sharpening over the 3D view
 var menu: Control
 var map_sel := "desert"
 var sp_sel := "grey"
@@ -21,7 +22,7 @@ func _ready() -> void:
 	G.root3d = null
 	var args := OS.get_cmdline_user_args()
 	drs_auto = args.is_empty()
-	get_viewport().size_changed.connect(func(): get_viewport().scaling_3d_scale = Settings.render_scale())
+	get_viewport().size_changed.connect(Settings.apply_scale)
 	if args.size() > 0 and args[0] == "--check":
 		var bad := 0
 		for f in DirAccess.get_files_at("res://scripts"):
@@ -49,6 +50,9 @@ func _ready() -> void:
 	add_child(G.controls)
 	layer = CanvasLayer.new()
 	add_child(layer)
+	smooth = ScreenSmooth.new()
+	add_child(smooth)
+	Settings.apply_scale()
 	if args.size() > 0 and args[0] == "--shot": await _shot(args); return
 	if args.size() > 0 and args[0] == "--scene": await _scene(args); return
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
@@ -61,6 +65,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--aliens": await _ops(args, true); return
 	if args.size() > 0 and args[0] == "--deaths": await _deaths_test(args); return
 	if args.size() > 0 and args[0] == "--craft": await _craft_shot(args); return
+	if args.size() > 0 and args[0] == "--built": await BuiltShots.run(self, args); return
 	if args.size() > 0 and args[0] == "--chamber": await _chamber_test(args); return
 	if args.size() > 0 and args[0] == "--hulledge": await _hulledge_test(args); return
 	if args.size() > 0 and args[0] == "--hatch": await _hatch_shots(args); return
@@ -75,12 +80,18 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sled": await _sled_rider_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
+	if args.size() > 0 and args[0] == "--vmlight": await _vmlight_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
+	if args.size() > 0 and args[0] == "--feel": await _feel_test(args); return
+	if args.size() > 0 and args[0] == "--ride": await _ride_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
+	if args.size() > 0 and args[0] == "--menus": await _menus_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
+	if args.size() > 0 and args[0] == "--motion": await _motion_test(args); return
+	if args.size() > 0 and args[0] == "--hud": await _hud_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 	if args.size() > 0 and args[0] == "--exit": await _exit_test(args); return
@@ -90,6 +101,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--crashcost": await _crashcost_test(args); return
 	if args.size() > 0 and args[0] == "--compass": await _compass_test(args); return
+	if args.size() > 0 and args[0] == "--fx": await FxTest.run(self, args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
 	if args.size() > 0 and args[0] == "--stalls": await _stalls_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return
@@ -157,8 +169,8 @@ func _pack_progress(id: String, f: float) -> void:
 		load_lbl.position += Vector2(-200, -90)
 		load_lbl.custom_minimum_size = Vector2(400, 0)
 		load_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		load_lbl.add_theme_font_size_override("font_size", 16)
-		load_lbl.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
+		load_lbl.add_theme_font_size_override("font_size", 19)
+		load_lbl.add_theme_color_override("font_color", UiKit.NEON)
 		layer.add_child(load_lbl)
 	load_lbl.text = "Loading %s … %d%%" % [Core.MAPS[id].name, roundi(f * 100)]
 	load_lbl.visible = f < 1.0
@@ -235,6 +247,7 @@ func _start_game() -> void:
 	# fill the plants round the player now, under the loading cover; the first fill otherwise ran whole on the first
 	# frame of play (14 ms here, several times that on a phone)
 	world.update_grass(G.player.pos, 99)
+	G.warm_sfx()
 	await _warm_shaders()
 	if not G.controls.touch: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -243,8 +256,7 @@ func _btn(parent: Control, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 36)
-	b.add_theme_font_size_override("font_size", 15)
+	b.custom_minimum_size = Vector2(0, 38)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
@@ -260,26 +272,23 @@ func _mark_sel() -> void:
 	for i in gfx_btns.size(): _neon(gfx_btns[i], gp[i] == G.settings.get("preset", "high"))
 
 func _neon(b: Button, on: bool) -> void:
-	if on:
-		var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.27, 0.96, 0.6, 0.16); sb.border_color = Color(0.27, 0.96, 0.6)
-		sb.set_border_width_all(2); sb.set_corner_radius_all(4); sb.shadow_color = Color(0.27, 0.96, 0.6, 0.45); sb.shadow_size = 8
-		for st in ["normal", "hover", "pressed", "focus"]: b.add_theme_stylebox_override(st, sb)
-		b.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
-	else:
-		for st in ["normal", "hover", "pressed", "focus"]: b.remove_theme_stylebox_override(st)
-		b.remove_theme_color_override("font_color")
+	b.theme_type_variation = "Picked" if on else ""
 
 var room: MenuRoom
 var tasked: Label
 var pad_hint: Label
 var site_lbls: Array = []
 var gfx_btns: Array = []
-const AMBER := Color(1.0, 0.72, 0.2)
-const DIM := Color(0.6, 0.66, 0.64)
+const AMBER := UiKit.AMBER
+const DIM := UiKit.DIM
 
 func _lab(parent: Node, text: String, sz: int, col: Color = Color(0.86, 0.9, 0.88)) -> Label:
 	var l := Label.new(); l.text = text; l.add_theme_font_size_override("font_size", sz); l.add_theme_color_override("font_color", col)
 	parent.add_child(l); return l
+
+## Four buttons of one width, side by side.
+func _row4(parent: Node) -> HBoxContainer:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 5); parent.add_child(h); return h
 
 func _col(parent: Node, w: float) -> VBoxContainer:
 	var v := VBoxContainer.new(); v.custom_minimum_size = Vector2(w, 0); v.add_theme_constant_override("separation", 6)
@@ -293,82 +302,84 @@ func _build_menu() -> void:
 	if room == null:
 		room = MenuRoom.new(); add_child(room)
 		room.globe.goto(map_sel); room.globe.user = 4.0
-	menu = Control.new()
+	menu = Control.new(); menu.theme = UiKit.theme()
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(menu)
-	var top := HBoxContainer.new(); top.position = Vector2(22, 12); top.add_theme_constant_override("separation", 12); menu.add_child(top)
-	_lab(top, "BLUE BERETS", 34, Color(0.93, 0.9, 0.84))
-	var sub := _lab(top, "CRASH RECOVERY", 20, Color(0.75, 0.78, 0.76)); sub.size_flags_vertical = Control.SIZE_SHRINK_END
-	var sign := _lab(menu, "", 13, Color(0.27, 0.96, 0.6, 0.8))
-	sign.set_anchors_preset(Control.PRESET_TOP_RIGHT); sign.position = Vector2(-330, 20); sign.custom_minimum_size = Vector2(310, 0)
-	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var u = Profile.user()
-	sign.text = ("SIGNED IN · " + String(u.name).to_upper()) if u != null else "NOT SIGNED IN · ROUNDS SAVE AS GUEST"
+	# a shade behind the title, so it reads over the room
+	var shade := TextureRect.new(); var gt := GradientTexture2D.new(); gt.width = 8; gt.height = 64; gt.fill_to = Vector2(0, 1)
+	gt.gradient = Gradient.new(); gt.gradient.set_color(0, Color(UiKit.INK, 0.97)); gt.gradient.set_color(1, Color(UiKit.INK, 0.0)); gt.gradient.add_point(0.55, Color(UiKit.INK, 0.86))
+	shade.texture = gt; shade.stretch_mode = TextureRect.STRETCH_SCALE; shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; menu.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE); shade.offset_bottom = 104
+	var bar := ColorRect.new(); bar.color = UiKit.NEON; bar.position = Vector2(24, 18); bar.size = Vector2(4, 40); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; menu.add_child(bar)
+	var name_ := _lab(menu, "BLUE BERETS", 36, Color.WHITE); name_.add_theme_font_override("font", UiKit.bold()); name_.position = Vector2(38, 8)
+	var sub := _lab(menu, "CRASH RECOVERY", 17, UiKit.NEON); sub.add_theme_font_override("font", UiKit.semi()); sub.position = Vector2(39, 43)
 	# bottom console
 	var pc := PanelContainer.new()
-	var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.03, 0.05, 0.06, 0.92); sb.border_color = Color(0.27, 0.96, 0.6, 0.35)
-	sb.border_width_top = 2; sb.set_content_margin_all(16)
+	var sb := UiKit.box(Color(UiKit.INK, 0.93), Color(UiKit.NEON, 0.5), 0, 0, 24.0, 16.0)
+	sb.border_width_top = 2; sb.shadow_color = Color(0, 0, 0, 0.5); sb.shadow_size = 18
 	pc.add_theme_stylebox_override("panel", sb)
 	pc.set_anchors_preset(Control.PRESET_BOTTOM_WIDE); pc.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	menu.add_child(pc)
 	var flow := HFlowContainer.new(); flow.add_theme_constant_override("h_separation", 28); flow.add_theme_constant_override("v_separation", 12)
 	pc.add_child(flow)
-	tasked = _lab(menu, "", 13, Color(1.0, 0.8, 0.45, 0.85))
+	tasked = _lab(menu, "", 16, Color(UiKit.AMBER, 0.95))
 	tasked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tasked.custom_minimum_size = Vector2(600, 0)
 	# the two lines over the console (set_anchors_preset doesn't make position an offset: place them from the sizes)
 	var lay := func():
-		tasked.position = Vector2(menu.size.x * 0.5 - 300, menu.size.y - pc.size.y - 30)
-		pad_hint.position = Vector2(menu.size.x * 0.5 - 380, menu.size.y - pc.size.y - 52)
+		for l: Label in [tasked, pad_hint]: l.size.x = menu.size.x
+		tasked.position = Vector2(0, menu.size.y - pc.size.y - 30)
+		pad_hint.position = Vector2(0, menu.size.y - pc.size.y - 52)
 	pc.resized.connect(lay); menu.resized.connect(lay)
 	# with a controller in hand, what each button does here (shown while one is connected)
-	pad_hint = _lab(menu, "CONTROLLER:  D-PAD LEFT / RIGHT SITE  ·  UP / DOWN CONTACT  ·  LB / RB GRAPHICS  ·  Y BRIEFING  ·  X CONTROLS  ·  A DEPLOY", 12, Color(0.27, 0.96, 0.6, 0.85))
-	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pad_hint.custom_minimum_size = Vector2(760, 0)
+	pad_hint = _lab(menu, "CONTROLLER:  D-PAD LEFT / RIGHT SITE  ·  UP / DOWN CONTACT  ·  LB / RB GRAPHICS  ·  Y BRIEFING  ·  X CONTROLS  ·  A DEPLOY", 15, Color(UiKit.NEON, 0.9))
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pad_hint.clip_text = true
 	pad_hint.visible = G.controls != null and G.controls.pad_on
 	lay.call_deferred()
 	# site card
 	var c1 := _col(flow, 360)
-	site_lbls = [_lab(c1, "", 13, AMBER), _lab(c1, "", 28, Color(0.95, 0.93, 0.88)), _lab(c1, "", 13, DIM), _lab(c1, "", 14)]
+	site_lbls = [_lab(c1, "", 16, AMBER), _lab(c1, "", 30, Color.WHITE), _lab(c1, "", 16, DIM), _lab(c1, "", 17)]
+	site_lbls[0].add_theme_font_override("font", UiKit.semi()); site_lbls[1].add_theme_font_override("font", UiKit.bold())
 	site_lbls[3].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; site_lbls[3].custom_minimum_size = Vector2(360, 0)
-	# hotspot + contact
-	var c2 := _col(flow, 300)
-	_lab(c2, "HOTSPOT", 12, DIM)
-	var hf := HFlowContainer.new(); c2.add_child(hf)
+	# hotspot + contact, each an even row of four
+	var c2 := _col(flow, 440); c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiKit.heading(c2, "Hotspot")
 	map_btns.clear(); sp_btns.clear()
+	var hf := _row4(c2)
 	for id in Core.MAPS:
 		var mid: String = id
 		map_btns.append(_btn(hf, {"desert": "US DESERT", "antarctic": "ANTARCTICA", "jungle": "AMAZON", "tundra": "SIBERIA"}.get(mid, mid.to_upper()), _pick_site.bind(mid)))
-	_lab(c2, "CONTACT TYPE", 12, DIM)
-	var sf := HFlowContainer.new(); c2.add_child(sf)
+	UiKit.heading(c2, "Contact type")
+	var sf := _row4(c2)
 	for id in Core.SPECIES:
 		var sid: String = id
 		sp_btns.append(_btn(sf, String(Core.SPECIES[id].name) + "S", func(): sp_sel = sid; _mark_sel(); _site_card()))
 	# graphics preset
-	var c3 := _col(flow, 230)
-	_lab(c3, "GRAPHICS", 12, DIM)
-	var gf := HFlowContainer.new(); c3.add_child(gf)
+	var c3 := _col(flow, 250)
+	UiKit.heading(c3, "Graphics")
+	var gf := _row4(c3)
 	gfx_btns.clear()
 	for pr in ["low", "medium", "high", "ultra"]:
 		var pp: String = pr
-		gfx_btns.append(_btn(gf, pp.to_upper(), func(): G.settings.preset = pp; Settings.apply(true); Settings.save(); _mark_sel()))
-	var expect := _lab(c3, "", 12, DIM); expect.name = "expect"
+		gfx_btns.append(_btn(gf, {"medium": "MED"}.get(pp, pp.to_upper()), func(): G.settings.preset = pp; Settings.apply(true); Settings.save(); _mark_sel()))
+	var expect := _lab(c3, "", 16, DIM); expect.name = "expect"
+	for b in map_btns + sp_btns + gfx_btns:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 17)
 	# actions
-	var c4 := _col(flow, 200)
+	var c4 := _col(flow, 220)
 	var go := _btn(c4, "DEPLOY", _deploy)
-	go.custom_minimum_size = Vector2(200, 60); go.add_theme_font_size_override("font_size", 24)
+	go.custom_minimum_size = Vector2(220, 60); go.add_theme_font_size_override("font_size", 30); go.theme_type_variation = "Primary"
 	var acts := HFlowContainer.new(); acts.add_theme_constant_override("h_separation", 6); acts.add_theme_constant_override("v_separation", 6)
 	c4.add_child(acts)
-	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
-	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
-	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
-	var bb := _btn(acts, "PLAY BRIEFING ›", _brief_open)
+	var bb := _btn(acts, "PLAY BRIEFING", _brief_open)
 	rec_btn = _btn(acts, "", _record_open)
-	var hb := _btn(acts, "README · CONTROLS", _help_open)
+	var hb := _btn(acts, "CONTROLS", _help_open)
 	for b in [bb, rec_btn, hb]: b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_ui = {"pc": pc, "flow": flow, "c1": c1, "c2": c2, "c3": c3, "c4": c4, "go": go, "acts": acts, "brief": bb, "help": hb}
 	menu.resized.connect(_menu_layout)
 	_menu_layout()
+	UiKit.appear(menu)
 	_mark_sel()
 	_record_badge()
 	_site_card()
@@ -387,17 +398,23 @@ func _menu_layout() -> void:
 	menu_compact = c
 	var sb: StyleBoxFlat = (menu_ui.pc as PanelContainer).get_theme_stylebox("panel")
 	sb.content_margin_top = 10.0 if c else 16.0; sb.content_margin_bottom = 10.0 if c else 16.0
-	(menu_ui.flow as HFlowContainer).add_theme_constant_override("h_separation", 18 if c else 28)
-	site_lbls[1].add_theme_font_size_override("font_size", 22 if c else 28)
-	site_lbls[2].visible = not c; site_lbls[3].visible = not c
-	(menu_ui.c1 as Control).custom_minimum_size.x = 250.0 if c else 360.0
-	site_lbls[3].custom_minimum_size.x = 250.0 if c else 360.0
-	(menu_ui.c2 as Control).custom_minimum_size.x = 400.0 if c else 300.0
-	(menu_ui.c4 as Control).custom_minimum_size.x = 250.0 if c else 200.0
-	(menu_ui.go as Control).custom_minimum_size = Vector2(250, 44) if c else Vector2(200, 60)
-	for b in [menu_ui.brief, rec_btn, menu_ui.help]: (b as Button).add_theme_font_size_override("font_size", 13 if c else 15)
-	(menu_ui.brief as Button).text = "BRIEFING ›" if c else "PLAY BRIEFING ›"
-	(menu_ui.help as Button).text = "CONTROLS" if c else "README · CONTROLS"
+	(menu_ui.flow as HFlowContainer).add_theme_constant_override("h_separation", 18 if c else 22)
+	# upright, every column is as wide as the screen; sideways they share a row
+	var room_ := menu.size.x - 48.0
+	var up := menu.size.x < 760.0
+	site_lbls[1].add_theme_font_size_override("font_size", 24 if c else 30)
+	site_lbls[2].visible = not c; site_lbls[3].visible = not c and not up
+	var w1 := 230.0 if c else (270.0 if menu.size.x < 1360.0 else 360.0)
+	if up: w1 = room_
+	(menu_ui.c1 as Control).custom_minimum_size.x = w1
+	site_lbls[3].custom_minimum_size.x = w1
+	(menu_ui.c2 as Control).custom_minimum_size.x = room_ if up else (400.0 if c else 380.0)
+	(menu_ui.c3 as Control).custom_minimum_size.x = room_ if up else (224.0 if c else 230.0)
+	(menu_ui.c4 as Control).custom_minimum_size.x = room_ if up else 220.0
+	(menu_ui.go as Control).custom_minimum_size = Vector2(220, 48 if c else 58)
+	for b in [menu_ui.brief, rec_btn, menu_ui.help]:
+		(b as Button).theme_type_variation = "Small"
+	(menu_ui.brief as Button).text = "BRIEFING" if c or up else "PLAY BRIEFING"
 	_record_badge()
 	for col in [menu_ui.c1, menu_ui.c2, menu_ui.c3, menu_ui.c4]: (col as VBoxContainer).add_theme_constant_override("separation", 3 if c else 6)
 	# let the console shrink back to its content (a PanelContainer keeps its old size otherwise)
@@ -420,18 +437,19 @@ func _site_card() -> void:
 	site_lbls[1].text = String(m.name).to_upper()
 	site_lbls[2].text = m.cond
 	site_lbls[3].text = m.blurb
-	tasked.text = "TASKED: %s — %s" % [String(m.site).to_upper(), "D-PAD PICKS THE SITE" if G.controls and G.controls.pad_on else "CLICK A SITE ON THE MAIN SCREEN"]
+	tasked.text = "TASKED: %s   ·   %s" % [String(m.site).to_upper(), "D-PAD PICKS THE SITE" if G.controls and G.controls.pad_on else ("TAP" if G.controls and G.controls.touch else "CLICK") + " A SITE ON THE MAIN SCREEN"]
 	var ex := menu.find_child("expect", true, false) as Label
 	if ex: ex.text = "EXPECT: " + String(Core.SPECIES[sp_sel].craft).to_upper()
 
 var help_box: Control
 func _help_open() -> void:
 	if help_box: help_box.queue_free(); help_box = null; return
-	help_box = PanelContainer.new(); help_box.position = Vector2(60, 70); menu.add_child(help_box)
-	var l := Label.new(); l.add_theme_font_size_override("font_size", 14)
-	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController (Xbox, PlayStation or any standard pad; press a button on it once the page is open):\nleft stick move / steer · right stick look · RT fire / throttle · LT aim / brake · A jump / handbrake\nB crouch (hold: prone) · X reload · Y interact / drive / man the .50 · L3 sprint · R3 night vision\nLB frag · RB flashbang · LB+RB pulse array · d-pad up psionic assets, down light, left / right weapon · Back map · Start pause\n\nTouch (phones, tablets): left half moves, right half looks, buttons on the right\n\n(click again, or B, to close)"
-	help_box.add_child(l)
-	help_box.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: _help_open())
+	var c := UiKit.card(menu, "CONTROLS", 860.0, _help_open)
+	help_box = c[0]
+	var order := ["Keyboard and mouse", "Controller", "Touch"]
+	if G.controls and G.controls.touch: order.reverse()
+	elif G.controls and G.controls.pad_on: order = ["Controller", "Keyboard and mouse", "Touch"]
+	for k in order: Settings.keys(c[1], k, menu.size.x)
 
 # ---------------------------------------------------------------- service record (Profile)
 var rec_btn: Button
@@ -439,13 +457,13 @@ var rec_box: Control
 
 func _record_badge() -> void:
 	var u = Profile.user()
-	rec_btn.text = ("RECORD" if menu_compact else "SERVICE RECORD · " + (u.name if u != null else "guest"))
+	rec_btn.text = ("RECORD" if menu_compact or menu.size.x < 760.0 else "SERVICE RECORD · " + (u.name if u != null else "guest"))
 
 ## The opening briefing, on demand from the menu (Briefing overlay; Raybon took it out of the DEPLOY path on Dec 7).
 var brief: Briefing
 func _brief_open() -> void:
 	if brief or G.phase != "menu" or playing or deploying: return
-	brief = Briefing.new()
+	brief = Briefing.new(); brief.theme = UiKit.theme()
 	menu.visible = false
 	layer.add_child(brief)
 	brief.closed.connect(func(): brief = null; if menu and not deploying: menu.visible = true)
@@ -453,22 +471,17 @@ func _brief_open() -> void:
 
 func _record_open() -> void:
 	if rec_box: rec_box.queue_free()
-	rec_box = PanelContainer.new()
-	rec_box.position = Vector2(480, 40)
-	rec_box.custom_minimum_size = Vector2(640, 0)
-	menu.add_child(rec_box)
-	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 6); rec_box.add_child(v)
-	var page := RichTextLabel.new()
-	page.bbcode_enabled = true; page.fit_content = true; page.custom_minimum_size = Vector2(620, 0)
-	page.add_theme_font_size_override("normal_font_size", 14)
-	page.text = Profile.page()
-	v.add_child(page)
+	var c := UiKit.card(menu, "SERVICE RECORD", 700.0, func(): rec_box.queue_free(); rec_box = null)
+	rec_box = c[0]
+	var v: VBoxContainer = c[1]
+	Profile.fill_page(v, 3 if menu.size.x < 760.0 else 6)
 	var msg := Label.new(); msg.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
 	var u = Profile.user()
 	if u == null:
-		var h := HBoxContainer.new(); v.add_child(h)
-		var nm := LineEdit.new(); nm.placeholder_text = "Callsign"; nm.custom_minimum_size = Vector2(220, 0); h.add_child(nm)
-		var pin := LineEdit.new(); pin.placeholder_text = "PIN (optional)"; pin.secret = true; pin.custom_minimum_size = Vector2(150, 0); h.add_child(pin)
+		UiKit.heading(v, "Keep these under a callsign")
+		var h := HFlowContainer.new(); v.add_child(h)
+		var nm := LineEdit.new(); nm.placeholder_text = "Callsign"; nm.custom_minimum_size = Vector2(200, 38); h.add_child(nm)
+		var pin := LineEdit.new(); pin.placeholder_text = "PIN (optional)"; pin.secret = true; pin.custom_minimum_size = Vector2(150, 38); h.add_child(pin)
 		var act := func(create: bool):
 			var err := Profile.login(nm.text, pin.text, create)
 			if err != "": msg.text = err
@@ -479,7 +492,6 @@ func _record_open() -> void:
 		var h2 := HBoxContainer.new(); v.add_child(h2)
 		_btn(h2, "Sign out", func(): Profile.logout(); _record_badge(); _record_open())
 	v.add_child(msg)
-	_btn(v, "Close", func(): rec_box.queue_free(); rec_box = null)
 
 var deploying := false
 
@@ -489,30 +501,33 @@ func _deploy() -> void:
 	deploying = true
 	menu.visible = false
 	G.clear_radio()
-	# a plain cover while the site builds (a second or two on a phone), so the menu doesn't sit frozen on screen
-	var cover := ColorRect.new()
-	cover.color = Color(0.012, 0.02, 0.04)
-	cover.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l := Label.new(); l.text = "DEPLOYING"
-	l.set_anchors_preset(Control.PRESET_FULL_RECT)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 22)
-	l.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
-	cover.add_child(l)
+	var cover := DeployCover.new(map_sel, sp_sel)
 	layer.add_child(cover)
 	await get_tree().process_frame; await get_tree().process_frame
 	await _start_game()
-	cover.queue_free()
 	deploying = false
+	var tw := cover.create_tween(); tw.tween_property(cover, "modulate:a", 0.0, 0.35); tw.tween_callback(cover.queue_free)
 
 # ---------------------------------------------------------------- dynamic resolution
 ## drsTick from the JS: once a second, if the frame rate stayed under 50 for two seconds running, render fewer pixels
 ## (x0.8 under 36 fps, else x0.9, down to 0.55); with headroom (over 57 fps) creep back up x1.07 at a time, but not
-## past the level that last dropped for 40 s. Off in test runs (a software renderer is always slow) and by setting.
-var _drs := {"acc": 0.0, "n": 0, "bad": 0, "hold": 0, "ceil": 1.0, "ceil_t": 0.0}
+## past the level that last dropped for a while: DRS_CEIL_S seconds, twice as long after each further drop, so the
+## picture settles instead of softening and sharpening over and over.
+## A drop must pay: a slow processor, or a browser held at 30 to save the battery, runs no faster on fewer pixels. If two
+## seconds after a drop the frame rate has gained less than DRS_PAYS of what the missing pixels should give, the
+## sharper picture comes back and is left alone for DRS_REST_S seconds (then the preset may step down instead).
+## Off in test runs (a software renderer is always slow) and by setting.
+const DRS_CEIL_S := 40.0
+const DRS_PAYS := 0.15
+const DRS_REST_S := 90.0
+var _drs := {}
 var drs_auto := true
+func _drs_reset() -> void:
+	_drs = {"acc": 0.0, "n": 0, "bad": 0, "hold": 0, "ceil": 1.0, "ceil_t": 0.0, "drops": 0, "last": 0.0, "try": [], "rest": 0.0}
+
 func _drs_tick(raw: float) -> void:
 	if raw > 0.25 or paused or not playing: return
+	if _drs.is_empty(): _drs_reset()
 	var d := _drs
 	d.acc += raw; d.n += 1
 	if d.acc < 1.0: return
@@ -520,43 +535,75 @@ func _drs_tick(raw: float) -> void:
 	d.acc = 0.0; d.n = 0
 	var was := G.drs
 	if not drs_auto or not G.settings.get("drs", true):
-		G.drs = 1.0
+		G.drs = 1.0; d.try = []
+	elif not d.try.is_empty():
+		# judging the last drop: [level before, frame rate before, samples so far, their sum]
+		var t: Array = d.try
+		t[2] += 1; t[3] += fps if t[2] > 1 else 0.0   # the first second includes the switch itself
+		if t[2] >= 3:
+			var full: float = pow(t[0] / G.drs, 2.0) - 1.0   # the gain if pixels were all that mattered
+			if t[3] / 2.0 < t[1] * (1.0 + full * DRS_PAYS) and t[3] / 2.0 < 50.0:
+				G.drs = t[0]; d.rest = G.t + DRS_REST_S
+			d.try = []; d.bad = 0
 	else:
 		if G.t > d.ceil_t: d.ceil = 1.0
 		if fps < 50:
 			d.bad += 1
-			if d.bad >= 2 and G.drs > 0.55:
+			if d.bad >= 2 and G.drs > 0.55 and G.t >= d.rest:
+				d.try = [G.drs, (fps + d.last) * 0.5, 0, 0.0]
 				G.drs = maxf(0.55, G.drs * (0.8 if fps < 36 else 0.9))
-				d.bad = 0; d.hold = 6; d.ceil = G.drs; d.ceil_t = G.t + 40.0
+				d.bad = 0; d.hold = 6; d.ceil = G.drs; d.ceil_t = G.t + DRS_CEIL_S * pow(2.0, mini(d.drops, 4))
+				d.drops += 1
 		else:
 			d.bad = 0
 			if fps > 57 and G.drs < d.ceil:
 				d.hold -= 1
 				if d.hold <= 0: G.drs = minf(d.ceil, G.drs * 1.07); d.hold = 4
-	if G.drs != was: get_viewport().scaling_3d_scale = Settings.render_scale()
+	d.last = fps
+	if G.drs != was: Settings.apply_scale()
 	_autoq_tick(fps)
 
-## Automatic preset step-down: once the resolution is already at its floor and the frame rate has still stayed under
-## AUTOQ_FPS for AUTOQ_S seconds running, drop the graphics preset one step (ultra -> high -> medium -> low), say so on
-## screen, and keep it (saved). AUTOQ_HOLD seconds between steps. Off by setting ("autoq") and in test runs.
+## Automatic preset step-down: once fewer pixels can't help any more (the resolution is at its floor, or a drop did not
+## pay) and the frame rate has still stayed under AUTOQ_FPS for AUTOQ_S seconds running, drop the graphics preset one step
+## (ultra -> high -> medium -> low), say so on screen, and keep it (saved). AUTOQ_HOLD seconds between steps. A step that
+## gains nothing either (under AUTOQ_PAYS) is taken back, and the presets are then left alone for the rest of the visit.
+## Off by setting ("autoq") and in test runs.
 const AUTOQ_FPS := 40.0
 const AUTOQ_S := 8
 const AUTOQ_HOLD := 25.0
-var _autoq := {"slow": 0, "next": 0.0}
+const AUTOQ_PAYS := 0.05
+var _autoq := {"slow": 0, "sum": 0.0, "next": 0.0, "try": [], "off": false}
 func _autoq_tick(fps: float) -> void:
-	if not drs_auto or not G.settings.get("autoq", true): return
+	if not drs_auto or not G.settings.get("autoq", true) or _autoq.off: return
 	var order := ["low", "medium", "high", "ultra"]
 	var i := order.find(str(G.settings.get("preset", "high")))
-	if fps < AUTOQ_FPS and G.drs <= 0.56: _autoq.slow += 1
-	else: _autoq.slow = 0
+	if not _autoq.try.is_empty():   # [preset before, frame rate before, samples, sum]; the first two seconds are the switch
+		var t: Array = _autoq.try
+		if order.find(t[0]) != i + 1: _autoq.try = []; return   # the player has picked another meanwhile
+		t[2] += 1; t[3] += fps if t[2] > 2 else 0.0
+		if t[2] >= 7:
+			_autoq.try = []
+			if t[3] / 5.0 < t[1] * (1.0 + AUTOQ_PAYS):
+				_autoq.off = true
+				_set_preset(t[0], "GRAPHICS BACK TO %s")
+		return
+	if fps < AUTOQ_FPS and (G.drs <= 0.56 or G.t < _drs.rest): _autoq.slow += 1; _autoq.sum += fps
+	else: _autoq.slow = 0; _autoq.sum = 0.0
 	if _autoq.slow < AUTOQ_S or G.t < _autoq.next or i <= 0: return
-	_autoq.slow = 0; _autoq.next = G.t + AUTOQ_HOLD
-	G.settings.preset = order[i - 1]
+	_autoq.try = [order[i], _autoq.sum / _autoq.slow, 0, 0.0]
+	_autoq.slow = 0; _autoq.sum = 0.0; _autoq.next = G.t + AUTOQ_HOLD
+	_set_preset(order[i - 1], "GRAPHICS SET TO %s FOR SMOOTHER PLAY")
+	print("autoq: %.0f fps with nothing left to gain from resolution, preset now %s" % [fps, order[i - 1]])
+
+func _set_preset(p: String, note: String) -> void:
+	G.settings.preset = p
 	Settings.apply(true)
-	G.drs = 1.0; _drs.ceil = 1.0; _drs.bad = 0
-	get_viewport().scaling_3d_scale = Settings.render_scale()
-	if G.controls: G.controls.note = "GRAPHICS SET TO %s FOR SMOOTHER PLAY" % String(order[i - 1]).to_upper(); G.controls.note_t = 5.0
-	print("autoq: %.0f fps at the lowest resolution, preset now %s" % [fps, order[i - 1]])
+	var rest: float = _drs.rest
+	var at: float = G.drs
+	_drs_reset(); _drs.rest = rest
+	G.drs = at if at < 1.0 else 1.0   # the resolution climbs back by itself if the new preset leaves room
+	Settings.apply_scale()
+	if G.controls: G.controls.note = note % p.to_upper(); G.controls.note_t = 5.0
 
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
@@ -682,6 +729,47 @@ func _pad_menu() -> void:
 
 ## Main menu: --menu <outdir>. The command center with the live globe, a site picked on the console and one on the
 ## screen. Prints MENU PASS / FAIL.
+func _record_text() -> String:
+	var v := VBoxContainer.new(); Profile.fill_page(v)
+	var t := ""
+	for l in v.find_children("*", "Label", true, false): t += l.text + " | "
+	v.free()
+	return t
+
+## Every menu screen, one still each, and that nothing on them runs off the screen: main menu, controls card, service
+## record, pause menu's three pages, deploying screen. run.sh [--resolution WxH] -- --menus <out>; BB_UI_TOUCH=1 for a phone.
+func _menus_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/menus"
+	DirAccess.make_dir_recursive_absolute(out)
+	var fails: Array = []
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	_build_menu()
+	var snap := func(n: String, root: Control):
+		for i in 6: await get_tree().process_frame
+		root.modulate.a = 1.0
+		var vr := get_viewport().get_visible_rect().grow(1.0)
+		for c in root.find_children("*", "Control", true, false):
+			if not (c is Button or c is Label) or not c.is_visible_in_tree() or c.size.x < 2.0: continue
+			var r: Rect2 = c.get_global_rect()
+			var p := c.get_parent()
+			while p and not p is ScrollContainer: p = p.get_parent()
+			if r.position.x < vr.position.x or r.end.x > vr.end.x or (p == null and (r.position.y < vr.position.y or r.end.y > vr.end.y)):
+				fails.append("%s: '%s' off the screen %s" % [n, String(c.text).left(24), r])
+		await _save("%s/%s.png" % [out, n])
+	await snap.call("1_menu", menu)
+	room.visible = false   # the rest is quicker without the room behind it
+	_help_open(); await snap.call("2_controls", help_box); _help_open()
+	_record_open(); await snap.call("3_record", rec_box); rec_box.queue_free(); rec_box = null
+	var pm := Settings.build_menu(layer, func(): pass, func(): pass)
+	await snap.call("4_pause", pm)
+	for b in pm.find_children("*", "Button", true, false).filter(func(q): return q.text in ["Controls", "Help"]):
+		b.emit_signal("pressed"); await snap.call("5_pause_" + b.text.to_lower(), pm)
+	pm.queue_free()
+	for id in ["desert", "antarctic"]:
+		var dc := DeployCover.new(id, "grey"); layer.add_child(dc); await snap.call("6_deploy_" + id, dc); dc.queue_free()
+	print("MENUS ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
 func _menu_test(a: Array) -> void:
 	var out: String = a[1] if a.size() > 1 else "/tmp/menu"
 	DirAccess.make_dir_recursive_absolute(out)
@@ -774,6 +862,10 @@ func _dew_test(a: Array) -> void:
 	var locked: bool = P.on_target
 	P._lmb = false
 	await _step(3)
+	var hf = P.beam.hit_fx
+	us = Time.get_ticks_usec()
+	for k in 50: hf._crawl(c.pos, Vector3.UP, Vector3.RIGHT, Vector3.BACK, 3.0, P.pos); P.beam._arcs(300.0, Vector3.ZERO)
+	print("dew: the arcs take %.2f ms to redraw, 20 times a second" % ((Time.get_ticks_usec() - us) / 50000.0))
 	print("dew: locked %s, craft systems %.0f -> %.0f, beam hidden after release %s" % [locked, dis0, c.dis, not P.beam.core.visible])
 	print("DEW %s" % ("PASS" if locked and c.dis > dis0 and not P.beam.core.visible else "FAIL"))
 	get_tree().quit()
@@ -809,6 +901,146 @@ func _brief_test(a: Array) -> void:
 
 ## Debrief exit on every input: --debrief [map]. Finishes a sortie, then checks that a tap too soon is ignored and a
 ## tap, a click and Enter each take you back to the main menu.
+## The weapon in hand through a reload, a shot, a throw and a change: stills along the way (with an outdir), that nothing
+## jumps between two frames at 60 fps, that the sights are back on the eye line after a shot, and that 24 and 120 fps
+## end in the same place. run.sh -- --motion [out] [carbine,dmr,pistol]
+func _motion_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 and a[1] != "-" else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	var P = G.player
+	var fails := []
+	world.tod = 10.0; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	await _step(12)
+	playing = false; set_process(false); G.god = true
+	hud.set_process(false); hud.visible = false
+	var ids: Array = Array(a[2].split(",")) if a.size() > 2 else ["carbine", "dmr", "pistol"]
+	for w in 3:
+		var wd: Dictionary = P.WEAPONS[w]
+		if not ids.has(wd.id): continue
+		P.select(w)
+		for i in 60: P.tick(1.0 / 60.0)
+		var g: Node3D = P.vms[w]
+		var hand := Viewmodel.part(g, "hand_l")
+		# every frame of a dry reload
+		P.ammo[w] = 0; P.reserve[w] = 60; P.reload_t = wd.rt
+		var jump := 0.0; var at := 0.0; var last := g.transform * hand.position; var lg := g.position
+		var n := 0
+		while P.reload_t > 0 and n < 400:
+			P.tick(1.0 / 60.0); n += 1
+			var h := g.transform * hand.position
+			var d := maxf(h.distance_to(last), g.position.distance_to(lg))
+			if d > jump: jump = d; at = 1.0 - P.reload_t / wd.rt
+			last = h; lg = g.position
+		print("motion %s: reload %d frames, largest step of the hand %.1f mm at %.2f, magazine %d" % [wd.id, n, jump * 1000, at, P.ammo[w]])
+		if jump > 0.05: fails.append(wd.id + " hand jumps")
+		if P.ammo[w] != wd.mag: fails.append(wd.id + " not loaded")
+		if out != "":
+			for u in [0.08, 0.2, 0.28, 0.5, 0.6, 0.7, 0.8, 0.9]:
+				P.ammo[w] = 0; P.reload_t = wd.rt * (1.0 - u); P._viewmodel(0.0, wd)
+				await _save("%s/%s_r%02d.png" % [out, wd.id, u * 100])
+			P.reload_t = 0.0; P.ammo[w] = wd.mag; P.motion.throw_t = 9.0
+			for i in 60: P.tick(1.0 / 60.0)
+			if w == 0:
+				for u in [0.2, 0.45, 0.6]:
+					P.motion.throw_t = u * VmMotion.THROW_T; P._viewmodel(0.0, wd); await _save("%s/throw_%02d.png" % [out, u * 100])
+				P.motion.throw_t = 9.0
+		# a shot: how far the gun kicks, and that it settles; the same at 24 and 120 fps
+		var rest := []
+		for fps in [24, 120]:
+			P._rmb = true
+			for i in 90: P.tick(1.0 / 60.0)
+			var p0 := g.position; var r0 := g.rotation
+			P.motion.kick(wd.id, P.ads)
+			var pk := 0.0; var pr := 0.0
+			for i in fps:
+				P._viewmodel(1.0 / fps, wd)
+				pk = maxf(pk, g.position.z - p0.z); pr = maxf(pr, g.rotation.x - r0.x)
+				if out != "" and fps == 120 and i == 5: await _save("%s/%s_shot_ads.png" % [out, wd.id])
+			var off := g.position.distance_to(g.get_meta("ads"))
+			rest.append(g.position)
+			print("motion %s at %d fps: aimed kick %.1f mm, rise %.2f deg, %.2f mm off the eye line a second later" % [wd.id, fps, pk * 1000, rad_to_deg(pr), off * 1000])
+			if off > 0.0015: fails.append("%s sights off the eye line" % wd.id)
+		P._rmb = false
+		for i in 60: P.tick(1.0 / 60.0)
+		if out != "":
+			P.motion.kick(wd.id, 0.0)
+			for i in 5: P._viewmodel(1.0 / 120, wd)
+			await _save("%s/%s_shot_hip.png" % [out, wd.id])
+	print("MOTION ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
+## Every state of the HUD, one still each, and the hit mark and damage arcs through the real damage calls:
+## run.sh [--resolution WxH] -- --hud <map> [out]; BB_UI_TOUCH=1 for the phone layout.
+func _hud_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = "grey"
+	var out: String = a[2] if a.size() > 2 else "/tmp/hud"
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	var P = G.player
+	var fails := []
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	world.tod = 10.0; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	await _step(20)
+	playing = false; set_process(false); hud.set_process(false); Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var say := func(role: String, t: String): hud.radio_line({"role": role, "text": t}); hud.radio_t = 0.5
+	var snap := func(n: String, dt := 0.0):
+		hud._process(dt)
+		await _save("%s/%s.png" % [out, n])
+	hud.slots_t = 2.0
+	say.call(G.ROLES.keys()[1], "Eyes on the craft. It is holding over the ridge, no lights, no sound, and the birds have stopped.")
+	await snap.call("1_carbine")
+	hud.radio_line({}); hud.radio_t = 1.0
+	# hits and damage through the game's own calls
+	var foe: Char = G.aliens[0] if G.aliens.size() > 0 else null
+	if foe:
+		foe.hp = 60.0; hud.hit_t = 0.0
+		G.mission.damage_char(foe, 10, Vector3.FORWARD, "player")
+		if hud.hit_t <= 0.0 or hud.hit_kill: fails.append("no hit mark")
+	var c0: Vector3 = P.cam.global_position; var cb: Basis = P.cam.global_basis
+	P.hurt(22.0, "bolt", c0 - cb.x * 30.0)
+	P.hurt(22.0, "blast", c0 + cb.z * 20.0 + cb.x * 20.0)
+	if hud.hurts.size() != 2: fails.append("damage arcs %d, not 2" % hud.hurts.size())
+	P.hurt_flash = 0.0; P.ammo[0] = 6; hud.hit_t = 0.3; hud.hit_kill = false
+	await snap.call("2_hit")
+	hud.hit_head = true; hud.hit(true)
+	P.hp = 24.0; P.ammo[0] = 0; P.reload_t = 0.7; P.stamina = 40.0; hud.stam_a = 1.0
+	await snap.call("3_kill_low_reload")
+	hud.hurts.clear(); hud.hit_t = 0.0; P.hp = 100.0; P.stamina = 100.0; P.reload_t = 0.0; P.ammo[0] = 30
+	for w in (range(1, P.WEAPONS.size()) if a.size() < 4 else []):   # a fourth argument skips the other weapons
+		P.select(w); P.swap_t = 0.0; P.tick(1.0 / 60.0)
+		P.radm.on = P.WEAPONS[w].id == "rad"
+		if P.WEAPONS[w].id == "emitter": G.craft.dis = 38.0; P.beam_on = true; P.on_target = true
+		if P.WEAPONS[w].id == "designator": P.beam_on = false; P.des = 1.7; P.des_on_target = true
+		await snap.call("4_" + P.WEAPONS[w].id)
+	P.select(0)
+	if G.controls.touch and G.controls.hud_touch:   # the buttons, some of them down, and the tray
+		var th = G.controls.hud_touch
+		th.tray = true; th.btn_touch = {0: "fire"}
+		for i in 20: th._process(0.05)
+		await snap.call("6_tray")
+		th.tray = false; th.btn_touch = {}
+		for i in 20: th._process(0.05)
+	G.wreck = {"pos": Vector3(F.x - 300, 0, F.z + 420), "R": 15.0, "species": "grey"}
+	hud.tacmap.toggle(); hud.tacmap._process(0.5)
+	await snap.call("7_map")
+	if G.controls.touch and G.controls.hud_touch:
+		var tap := InputEventScreenTouch.new(); tap.index = 0; tap.pressed = true; tap.position = get_viewport().get_visible_rect().size * Vector2(0.45, 0.5)
+		G.controls.hud_touch._input(tap)
+		if hud.tacmap.visible: fails.append("a tap did not close the map")
+	else: hud.tacmap.toggle()
+	G.wreck = {}
+	G.phase = "done"; hud.debrief()
+	for i in 4: hud._process(0.0); await get_tree().process_frame
+	await snap.call("5_debrief")
+	print("HUD ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
 func _debrief_test(a: Array) -> void:
 	map_sel = a[1] if a.size() > 1 else "desert"
 	await _start_game()
@@ -935,7 +1167,7 @@ func _sled_rider_test(a: Array) -> void:
 		if pel.y < 0.62 or pel.y > 0.85 or pel.z < 0.0 or pel.z > 0.9: fails.append("pelvis off the seat")
 		if hl.distance_to(grip_l) > 0.12 or hr.distance_to(grip_r) > 0.12: fails.append("hands off the grips")
 		if absf(fl.y - 0.33) > 0.08 or absf(fr.y - 0.33) > 0.08 or absf(fl.x) < 0.25 or absf(fr.x) < 0.25: fails.append("boots off the running boards")
-		if rg.parts.has("gun") and rg.parts.gun.visible: fails.append("rifle in hand while riding")
+		if rg.gun_on: fails.append("rifle in hand while riding")
 	await _save(out + "/sled_chase.png")
 	var cam := Camera3D.new(); cam.far = 4000; world.add_child(cam)
 	G.hud.visible = false
@@ -1039,7 +1271,28 @@ func _controls_test(a: Array) -> void:
 	print("touch walk %.2f m" % walked)
 	if walked < 1.0: fails.append("touch stick did not move the player (%.2f m)" % walked)
 	await _save(out + "/touch_hud.png")
-	_touch(0, Vector2(200, 460), false)
+	# the thumb on past the outer arc: a sprint, over as the thumb comes back; and a side push never is one
+	P.stamina = 100.0
+	var y9: float = P.yaw
+	P.yaw += PI; p0 = P.pos   # back across the room
+	_drag(0, Vector2(200, 420), Vector2(0, -40))
+	await _step(20)
+	print("touch sprint %s, speed %.1f m/s" % [P.sprinting, Vector2(P.vel.x, P.vel.z).length()])
+	if not P.sprinting: fails.append("a full push did not sprint")
+	_drag(0, Vector2(200, 480), Vector2(0, 60))
+	await _step(4)
+	if P.sprinting: fails.append("the sprint did not end")
+	_drag(0, Vector2(300, 480), Vector2(100, 0))
+	await _step(4)
+	if P.sprinting: fails.append("a sideways push sprints")
+	P.yaw = y9
+	# paused with a finger down: nothing may stay held
+	set_paused(true)
+	await get_tree().process_frame; await get_tree().process_frame
+	set_paused(false)
+	if G.controls.move != Vector2.ZERO: fails.append("the stick stayed pushed through a pause")
+	_touch(0, Vector2(300, 480), false)
+	await _step(2)
 	var y0: float = P.yaw
 	_touch(1, Vector2(800, 300), true)
 	_drag(1, Vector2(900, 300), Vector2(100, 0))
@@ -1461,6 +1714,7 @@ func _soak(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var mins := float(a[3]) if a.size() > 3 else 4.0
 	await _start_game()
+	if G.prof_on: get_viewport().disable_3d = true   # only the scripts are timed: don't spend the run drawing
 	var P = G.player; var M = G.mission
 	G.god = false
 	var rng := RandomNumberGenerator.new(); rng.seed = 7
@@ -1514,7 +1768,7 @@ func _soak(a: Array) -> void:
 		var us := Time.get_ticks_usec() - t0
 		if G.prof_on: _prof_add(us)
 		seen[G.phase] = true   # every phase reached, however short (recover can pass between two samples)
-		if i % 10 == 0: await get_tree().process_frame
+		if i % (1 if G.prof_on else 10) == 0: await get_tree().process_frame   # (--hitch: the craft falls by real frames, run with --fixed-fps 30)
 		worst.append(us); if worst.size() > 9000: worst = worst.slice(-9000)
 		if P.dead and not was_dead: deaths += 1
 		was_dead = P.dead
@@ -1547,7 +1801,8 @@ func _ops(a: Array, aliens := false) -> void:
 	add_child(world)
 	G.world = world; G.root3d = world
 	world.build(a[1])
-	world.tod = 14.5; world.update_time(0.0)
+	world.tod = float(OS.get_environment("BB_TOD")) if OS.get_environment("BB_TOD") != "" else 14.5
+	world.update_time(0.0)
 	var F: Vector3 = Core.LM.fob + Vector3(40, 0, 30)
 	var roles := ["lead", "a1", "a2", "a3", "tech", "a1"]
 	var setups := [[0.0, 0.0, "stand"], [1.4, 0.0, "stand"], [4.5, 0.0, "stand"], [0.0, 1.0, "stand"], [0.0, 0.0, "kneel"], [0.0, 0.0, "stand"]]
@@ -1581,9 +1836,7 @@ func _ops(a: Array, aliens := false) -> void:
 				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
 				sf += 1
 		var top := -INF
-		for mi in c.find_children("*", "MeshInstance3D", true, false):
-			var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
-			top = maxf(top, bb.end.y)
+		for bb: AABB in _part_boxes(c): top = maxf(top, bb.end.y)
 		print("figure %s: %d triangles, %d surfaces, stands %.2f m (%.1f ft)" % [roles[cs.find(c)], tri, sf, top - c.global_position.y, (top - c.global_position.y) / 0.3048])
 	for k in 30:
 		await get_tree().process_frame
@@ -1660,19 +1913,19 @@ func _deaths_test(a: Array) -> void:
 	print("DEATHS %s %s" % ["PASS" if fails.is_empty() else "FAIL", ", ".join(fails)])
 	get_tree().quit()
 
+## World boxes of a figure's parts where its pose has them (a body is one skinned mesh, scripts/people.gd).
+func _part_boxes(c: Node3D) -> Array:
+	return (c as Char).rig.body.world_boxes()
+
 func _top_above_ground(c: Node3D) -> float:
 	var top := -INF
-	for mi in c.find_children("*", "MeshInstance3D", true, false):
-		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
-		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+	for bb: AABB in _part_boxes(c):
 		top = maxf(top, bb.end.y - Core.height_at(bb.get_center().x, bb.get_center().z))
 	return top
 
 func _lowest_below_ground(c: Node3D) -> float:
 	var low := 0.0
-	for mi in c.find_children("*", "MeshInstance3D", true, false):
-		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
-		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+	for bb: AABB in _part_boxes(c):
 		# the part's middle under the ground means it is buried (an edge dipping in is normal contact)
 		low = maxf(low, Core.height_at(bb.get_center().x, bb.get_center().z) - bb.get_center().y)
 	return low
@@ -1723,6 +1976,7 @@ func _chamber_test(a: Array) -> void:
 	var torch := SpotLight3D.new()
 	torch.spot_range = 60; torch.spot_angle = 22; torch.light_energy = 3.0; torch.light_color = Color(1.0, 0.95, 0.85); torch.shadow_enabled = true
 	cam.add_child(torch); torch.position = Vector3(0.15, -0.1, 0)
+	ChamberKit.torch = torch
 	for sp in sps:
 		for s in seeds:
 			seed(1000 + s)
@@ -1857,6 +2111,11 @@ func _chamber_test(a: Array) -> void:
 				cam.position = Vector3(p0.x, gy + 1.65, p0.z)
 				cam.look_at(v[2], Vector3.UP)
 				torch.visible = v[3] > 0.5
+				for i in 3: await get_tree().process_frame
+				var tf := Time.get_ticks_usec()
+				for i in 8: await get_tree().process_frame
+				var rid := get_viewport().get_viewport_rid()
+				print("VIEW %-9s %-9s draws %4d  %.0f ms a frame" % [sp, v[0], RenderingServer.viewport_get_render_info(rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), (Time.get_ticks_usec() - tf) / 8000.0])
 				for k in 4: await get_tree().process_frame
 				await _save("%s/%s_s%d_%s.png" % [out, sp, s, v[0]])
 			item.queue_free()
@@ -2138,6 +2397,25 @@ func _craft_shot(a: Array) -> void:
 	cam.current = true
 	for k in 5: await get_tree().process_frame
 	await _save(a[2])
+	# <name>_close: the hull from five metres; <name>_night: the first view again after dark
+	if a.size() > 5 and a[5] == "more":
+		var d := (cam.position - ctr).normalized()
+		var from := cam.position
+		var hit := INF
+		for mi: MeshInstance3D in c.hull_meshes:
+			var inv: Transform3D = mi.global_transform.affine_inverse()
+			var r = mi.mesh.generate_triangle_mesh().intersect_ray(inv * from, (inv.basis * -d).normalized())
+			if not r.is_empty(): hit = minf(hit, from.distance_to(mi.global_transform * (r["position"] as Vector3)))
+		cam.position = from - d * (hit - 5.0)
+		for k in 5: await get_tree().process_frame
+		var t1 := Time.get_ticks_usec()
+		for k in 20: await get_tree().process_frame
+		print("CRAFT %s five metres off: %.1f ms a frame, %d draws" % [a[1], (Time.get_ticks_usec() - t1) / 20000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
+		await _save((a[2] as String).replace(".png", "_close.png"))
+		cam.position = from
+		world.tod = 23.0; world.update_time(0.0)
+		for k in 5: await get_tree().process_frame
+		await _save((a[2] as String).replace(".png", "_night.png"))
 	get_tree().quit()
 
 ## The breach point on each species' wreck as the player walks up to it: --hatch <outdir> [species,...] [seed]
@@ -2277,16 +2555,16 @@ func _record_test() -> void:
 	print("second round: ", Profile.debrief_note(r2))
 	Profile.db = {}
 	ok = ok and Profile.user() != null and Profile.rounds().size() == 2
-	print(Profile.page())
+	print(_record_text())
 	# a broken file and malformed rows must not break loading or the record page
 	var fw := FileAccess.open(Profile.path, FileAccess.WRITE); fw.store_string("{not json"); fw.close()
 	Profile.db = {}
-	ok = ok and Profile.rounds().is_empty() and Profile.page() != ""
+	ok = ok and Profile.rounds().is_empty() and _record_text() != ""
 	fw = FileAccess.open(Profile.path, FileAccess.WRITE)
 	fw.store_string(JSON.stringify({"current": "ghost", "users": {"ace": {"name": "Ace", "rounds": [1, {"time": 3}, {"outcome": "complete", "map": "desert", "species": "alien?", "time": 5, "shots": 0, "hits": 0}]}, "b": 7}, "guest": "x"}))
 	fw.close()
 	Profile.db = {}
-	ok = ok and Profile.user() == null and Profile.rounds().is_empty() and Profile.load_db().users.size() == 1 and Profile.login("Ace", "", false) == "" and Profile.page() != ""
+	ok = ok and Profile.user() == null and Profile.rounds().is_empty() and Profile.load_db().users.size() == 1 and Profile.login("Ace", "", false) == "" and _record_text() != ""
 	print("broken file handled: ", ok)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Profile.path))
 	Profile.path = real
@@ -2314,14 +2592,14 @@ func _scene(a: Array) -> void:
 		var goal := Vector3(bx, 0, bz + float(B.BK.s1) - 0.6)
 		var ks := 0
 		P.held[KEY_W] = true
-		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.8:
+		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.5:
 			var tgt_ := goal
 			if P.pos.z - bz < float(B.BK.hc) - 1.0: tgt_ = Vector3(bx, 0, bz + float(B.BK.hc))  # through the hall to the stair foot first
 			P.yaw = Core.yaw_to(tgt_.x - P.pos.x, tgt_.z - P.pos.z)
 			await _step(1); ks += 1
 			if ks == 150: await _save(out + "/01b_stairs.png")
 		P.held[KEY_W] = false
-		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.8, ks, P.pos, B.under, B.can_open(P.pos)])
+		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.5, ks, P.pos, B.under, B.can_open(P.pos)])
 		M.interact()
 		await _step(int(2.2 * 30))
 		P.held[KEY_W] = true
@@ -2648,7 +2926,7 @@ func _grass_test(a: Array) -> void:
 		var lag := 0
 		for ns in pl.near_sets: if ns.get("job") != null: lag += 1
 		var inst := 0
-		for ns in pl.near_sets: inst += (ns.mm as MultiMesh).instance_count
+		for ns in pl.near_sets: inst += int(ns.n)
 		ts.sort()
 		var over := 0
 		for t in ts: if t > 4000: over += 1
@@ -2893,6 +3171,7 @@ func _lag_test(a: Array) -> void:
 	G.god = true
 	P.spawn_at(M.fob.spawn + M.fob.fwd * 30.0, 0.0)
 	for i in 30: await get_tree().process_frame
+	if a.size() > 3 and a[3] == "res": _lag_res(); return   # only the resolution and preset part
 	# walk + turn: 3 laps of 360 degrees at a steady rate, real frames
 	P.held[KEY_W] = true
 	var sens: float = 0.0022 * float(G.settings.sens)
@@ -2915,31 +3194,39 @@ func _lag_test(a: Array) -> void:
 		var hitch := 0
 		for v in l: if v > med * 2: hitch += 1
 		print("lag lap %d: frames=%d median=%.1f ms p99=%.1f ms max=%.1f ms hitches=%d" % [li + 1, l.size(), l[l.size() / 2] / 1000.0, l[int(l.size() * 0.99)] / 1000.0, l[-1] / 1000.0, hitch])
-	# dynamic resolution: feed it 30 fps for 6 s, then 60 fps for a minute
+	_lag_res()
+
+func _lag_res() -> void:
+	# dynamic resolution and preset steps against three made-up machines, two minutes each from High. fps(resolution,
+	# preset step): one short of pixels, one short of processor, one whose browser holds it at 30
 	drs_auto = true
-	var sc0 := get_viewport().scaling_3d_scale
-	for i in 180: _drs_tick(1.0 / 30.0)
-	var low := G.drs; var sc_low := get_viewport().scaling_3d_scale
-	G.t += 41.0
-	for i in 3600: _drs_tick(1.0 / 60.0)
-	print("lag drs: 30 fps -> drs %.2f (3D scale %.2f -> %.2f), 60 fps for 60 s -> drs %.2f (scale %.2f)" % [low, sc0, sc_low, G.drs, get_viewport().scaling_3d_scale])
-	# preset step-down: 25 fps steady drops the preset one step at a time (resolution floor first), 25 s apart
 	var pre0: String = G.settings.preset
-	G.settings.preset = "high"; Settings.apply(true)
-	var steps := []
-	for i in 80 * 25:
-		_drs_tick(1.0 / 25.0)
-		if i % 25 == 24: G.t += 1.0
-		if steps.is_empty() or steps[-1][1] != G.settings.preset: steps.append([snappedf(G.t, 1.0), G.settings.preset])
-	print("lag autoq: 25 fps for 80 s from high -> %s; msaa %d, shadow splits %d, sun shadow reach %.0f m" % [str(steps), get_viewport().msaa_3d, 2 if world.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS else 4, world.sun.directional_shadow_max_distance])
+	var order := ["low", "medium", "high", "ultra"]
+	var machines := {
+		"slow graphics chip": func(k: float, q: int) -> float: return 1000.0 / (6.0 + 20.0 * k * k * [0.35, 0.6, 1.0, 1.4][q]),
+		"weak graphics chip": func(k: float, q: int) -> float: return 1000.0 / (8.0 + 60.0 * k * k * [0.35, 0.6, 1.0, 1.4][q]),
+		"slow processor": func(k: float, q: int) -> float: return 1000.0 / (3.0 * k * k + 32.0 * [0.55, 0.75, 1.0, 1.0][q]),
+		"browser held at 30": func(_k: float, _q: int) -> float: return 30.0,
+	}
+	for nm in machines:
+		G.settings.preset = "high"; Settings.apply(true); G.drs = 1.0; _drs_reset()
+		_autoq = {"slow": 0, "sum": 0.0, "next": 0.0, "try": [], "off": false}
+		var steps := []; var moves := 0; var tt := 0.0; var f := 0.0
+		while tt < 120.0:
+			f = minf(60.0, machines[nm].call(G.drs, order.find(G.settings.preset)))
+			var d0 := G.drs
+			_drs_tick(1.0 / f); G.t += 1.0 / f; tt += 1.0 / f
+			if G.drs != d0: moves += 1
+			if steps.is_empty() or steps[-1][1] != G.settings.preset: steps.append([int(tt), G.settings.preset])
+		print("lag machine %-19s -> %.0f fps, resolution x%.2f after %d changes, presets %s" % [nm, f, G.drs, moves, str(steps)])
 	G.settings.preset = pre0; Settings.apply(true)
 	drs_auto = false
 	G.drs = 1.0
 	# pixel budget: [preset, scale, canvas px, devicePixelRatio, name]
-	for c in [["medium", 0.85, Vector2(2403, 1082), 2.625, "Pixel 7 landscape"], ["high", 1.0, Vector2(1920, 1080), 1.0, "1080p desktop"], ["high", 1.0, Vector2(3840, 2160), 1.5, "4K desktop"]]:
+	for c in [["medium", 1.0, Vector2(2403, 1082), 2.625, "Pixel 7 landscape"], ["high", 1.0, Vector2(1920, 1080), 1.0, "1080p desktop"], ["high", 1.0, Vector2(3840, 2160), 1.5, "4K desktop"]]:
 		var k := Settings.scale_for(c[1], 1.0, c[2], c[3], c[0])
-		var before: float = c[1]
-		print("lag budget %s (%s): 3D pixels before %.2f M, after %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
+		var before: float = c[1]   # with no cap on the pixel density or the total
+		print("lag budget %s (%s): 3D pixels uncapped %.2f M, drawn %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
 	print("LAG DONE")
 	get_tree().quit()
 
@@ -3066,6 +3353,121 @@ func _scope_test(a: Array) -> void:
 	print("SCOPE DONE")
 	get_tree().quit()
 
+## --feel [map]: how steadily the view moves on foot, stepped by hand at 30, 60 and 120 frames a second: the worst jolt
+## of the eye (change of its vertical speed between frames, m/s) running over open ground and on landing a jump, the
+## speed left against the side of a truck, the gun's sway in the same turn, and how far the shaken view jumps a frame.
+func _feel_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = true
+	var P = G.player
+	if "shake_clock_test" in P: P.shake_clock_test = true
+	G.craft.visible = false; G.craft.set_process(false)
+	var F: Vector3 = Core.LM.fob
+	var tv = G.mission.trucks[0]
+	for fps in [30, 60, 120]:
+		var dt: float = 1.0 / fps
+		var jolt := func(secs: float, each: Callable) -> float:
+			var y0: float = P.cam.global_position.y; var v0 := INF; var worst := 0.0
+			for i in int(secs * fps):
+				each.call(i * dt)
+				G.t += dt; P.tick(dt)
+				var v: float = (P.cam.global_position.y - y0) * fps
+				y0 = P.cam.global_position.y
+				if v0 != INF: worst = maxf(worst, absf(v - v0))
+				v0 = v
+			return worst
+		P.spawn_at(Vector3(F.x + 200, 0, F.z + 260), 0.6)
+		P.held[KEY_W] = true; P.held[KEY_SHIFT] = true
+		jolt.call(0.6, func(_t): pass)
+		var run: float = jolt.call(6.0, func(_t): P.stamina = 100.0)
+		P.held[KEY_SHIFT] = false; P.held[KEY_W] = false
+		jolt.call(0.8, func(_t): pass)
+		P._pressed[KEY_SPACE] = true
+		P.tick(dt); P._place_cam(0.0, 0.0)
+		var land: float = jolt.call(1.4, func(_t): pass)
+		# square on to the truck's side, running
+		var sd: Vector3 = Core.right_of(tv.yaw)
+		P.spawn_at(tv.pos + sd * 4.0, Core.yaw_to(-sd.x, -sd.z))
+		P.held[KEY_W] = true
+		jolt.call(1.5, func(_t): pass)
+		var wall := Vector2(P.vel.x, P.vel.z).length()
+		P.held[KEY_W] = false
+		P.spawn_at(Vector3(F.x + 200, 0, F.z + 260), 0.6)
+		jolt.call(0.6, func(_t): P._mouse = Vector2(600.0 * dt, 0))
+		var sway: float = P.swx
+		var sh := [P.cam.rotation.x, 0.0, 0]
+		jolt.call(0.5, func(_t):
+			P.shake = 1.0
+			sh[1] += pow(rad_to_deg(P.cam.rotation.x - sh[0]), 2.0); sh[0] = P.cam.rotation.x; sh[2] += 1)
+		print("FEEL %3d fps: jolt running %.2f, landing %.2f m/s; speed against a truck %.2f m/s; gun sway %.4f; shaken view %.3f deg a frame" % [fps, run, land, wall, sway, sqrt(sh[1] / sh[2])])
+	print("FEEL DONE")
+	get_tree().quit()
+
+## --ride [map]: the player drives a 4x4, stepped by hand at 30, 60 and 120 frames a second and at an uneven rate: how
+## much the truck's distance from the chase camera shakes at a steady speed (biggest change between frames, cm), the
+## time to 20 m/s, the speed left after brushing a wall at 20 degrees and after hitting it square, and the field of
+## view a second after climbing in from a marksman scope.
+func _ride_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = true
+	var P = G.player; var M = G.mission
+	var v = M.trucks[0]
+	G.craft.visible = false; G.craft.set_process(false)
+	var F: Vector3 = Core.LM.fob
+	var at := Vector3(F.x + 230, 0, F.z + 260)
+	const HD := 3.74   # away from the camp, over open ground
+	for rate in [30, 60, 120, 0]:
+		var n := [0]
+		var step := func() -> void:
+			n[0] += 1
+			var dt: float = 1.0 / rate if rate > 0 else [1.0 / 60.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 60.0, 1.0 / 90.0][n[0] % 5]
+			G.t += dt
+			P.tick(dt); v.tick(dt)
+			P.pos = v.pos; P.position = v.position
+			v.chase_cam(P.cam, P.vyaw, P.pitch, dt)
+		var put := func(p: Vector3, y: float) -> void:
+			v.pos = p; v.yaw = y; v.speed = 0.0; v.steer = 0.0; v._place(0.0)
+			P.veh = v; v.driver = true
+		P.veh = null
+		P.spawn_at(at, 0.6); P.select(1); P._rmb = true
+		P.tick(1.0 / 60.0); P._rmb = true
+		for i in 90: P.tick(1.0 / 60.0)
+		put.call(at, HD)
+		var t0: float = G.t
+		while G.t - t0 < 1.0: step.call()
+		var fov: float = P.cam.fov
+		P.held[KEY_W] = true
+		t0 = G.t; var t20 := -1.0; var d0 := -1.0; var worst := 0.0
+		while G.t - t0 < 9.0:
+			step.call()
+			if v.speed > 20.0 and t20 < 0.0: t20 = G.t - t0
+			if G.t - t0 > 5.0:
+				var d: float = Vector2(P.cam.global_position.x - v.position.x, P.cam.global_position.z - v.position.z).length()
+				if d0 >= 0.0: worst = maxf(worst, absf(d - d0))
+				d0 = d
+		# a long wall laid down ahead: brushed at 20 degrees, then hit square
+		var left := []
+		for slant in [deg_to_rad(20.0), PI / 2]:
+			put.call(at, HD); v.speed = 15.0
+			var wy: float = HD + slant   # the wall's length runs along this heading
+			var ln := Core.fwd_of(wy)
+			var c := at + Core.fwd_of(HD) * 25.0 + ln * (20.0 if slant < 1.0 else 0.0)
+			var wall := {"x": c.x, "z": c.z, "hw": 0.3, "hd": 40.0, "cs": cos(wy), "sn": sin(wy), "rad": 41.0, "y1": 1e6}
+			world.colliders.append(wall)
+			t0 = G.t
+			while G.t - t0 < 3.0: step.call()
+			left.append(absf(v.speed))
+			world.colliders.erase(wall)
+		P.held[KEY_W] = false
+		print("RIDE %s: camera shake %.1f cm a frame, 20 m/s in %.1f s, after brushing a wall %.1f m/s, square on %.1f m/s, view %.0f deg after a scope" % ["uneven" if rate == 0 else "%d fps" % rate, worst * 100.0, t20, left[0], left[1], fov])
+		v.driver = false
+	print("RIDE DONE")
+	get_tree().quit()
+
 ## Sprint motion: the player stands, walks, sprints, then drops back to a walk and stops (own tick at 60 Hz, W and
 ## Shift held through P.held), saving a still every STEP ticks as sprint_<n>.png and printing how the view moves: head
 ## rise/dip, side drift and roll over a stride, steps per second, field of view, and how long the gun takes to settle
@@ -3163,6 +3565,50 @@ func _knife_test(a: Array) -> void:
 			P.tick(1.0 / 60.0)
 		while P.fire_cd > 0: P.tick(1.0 / 60.0)
 	print("KNIFE DONE")
+	get_tree().quit()
+
+## Is the weapon readable in the real game's light? Stills in the starting bunker and outdoors at noon, sunset,
+## dusk and night, with the average brightness (0-255) of the weapon and arms only: the pixels that change when they're hidden.
+## run.sh -- --vmlight <out> [map]. BB_VMFILL=0 switches the weapon's own light off to compare. VMLIGHT PASS / FAIL.
+func _vmlight_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/vmlight"
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = a[2] if a.size() > 2 else "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true; hud.visible = false
+	var P = G.player
+	var fails: Array = []
+	var shoot := func(n: String, lo: float, hi: float):
+		playing = false
+		await _save(out + "/%s.png" % n)
+		var im := get_viewport().get_texture().get_image()
+		P.vm_root.visible = false
+		for i in 2: await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var bg := get_viewport().get_texture().get_image()
+		P.vm_root.visible = true
+		var sum := 0.0; var cnt := 0; var black := 0
+		for y in range(im.get_height() / 3, im.get_height(), 3):
+			for x in range(im.get_width() / 3, im.get_width(), 3):
+				var c := im.get_pixel(x, y); var b := bg.get_pixel(x, y)
+				if absf(c.r - b.r) + absf(c.g - b.g) + absf(c.b - b.b) < 0.05: continue
+				var l := c.get_luminance() * 255.0
+				sum += l; cnt += 1
+				if l < 8.0: black += 1
+		var mean := sum / maxf(cnt, 1.0)
+		print("vmlight %s: weapon brightness %.1f, near-black %.0f%% of %d px" % [n, mean, 100.0 * black / maxf(cnt, 1.0), cnt])
+		if mean < lo or mean > hi: fails.append("%s %.1f outside %.0f-%.0f" % [n, mean, lo, hi])
+		playing = true
+	P.pitch = -0.05
+	await _step(40)
+	await shoot.call("bunker", 26.0, 90.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6); P.pitch = -0.05
+	world.under_k = 0.0
+	for h in [["noon", 12.0, 30.0, 130.0], ["sunset", Core.MAP.tod, 24.0, 110.0], ["dusk", 18.6, 11.0, 90.0], ["night", 0.5, 10.0, 60.0]]:
+		world.tod = h[1]; await _step(15)
+		await shoot.call(h[0], h[2], h[3])
+	print("VMLIGHT ", "PASS" if fails.is_empty() else "FAIL", " ", fails)
 	get_tree().quit()
 
 ## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a
@@ -3263,6 +3709,7 @@ func _compass_test(a: Array) -> void:
 	var SPS := ["grey", "insectoid", "reptilian", "nordic"]
 	for sp in (a[2].split(",") if a.size() > 2 else SPS):
 		var res := {"straight": [0, 0, 0.0], "route": [0, 0, 0.0]}
+		var step_us: Array[int] = []; var far_us: Array[int] = []   # cost of each look at the way
 		for s in seeds:
 			seed(2000 + s)
 			var c = load("res://scripts/craft.gd").new()
@@ -3279,6 +3726,12 @@ func _compass_test(a: Array) -> void:
 			c.position = c.pos; c.visible = true
 			c._settle()
 			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint(), "mask": c.mask}
+			for k in 48:   # and from the walk in, 45-150 m off
+				var from: Vector3 = c.pos + Vector3(cos(k * 0.7), 0, sin(k * 0.7)) * (45.0 + k * 2.2)
+				var u0 := Time.get_ticks_usec()
+				var stp: Array = c._route_step(from)
+				if k > 0: far_us.append(Time.get_ticks_usec() - u0)
+				if OS.has_environment("BB_DBG"): print("LOOK ", sp, s, " ", k, " ", (stp[0] as Vector3).snapped(Vector3.ONE * 0.01), " ", snappedf(stp[1], 0.01))
 			var pl = load("res://scripts/player.gd").new()
 			for mode in ["straight", "route"]:
 				for k in 8:
@@ -3288,7 +3741,9 @@ func _compass_test(a: Array) -> void:
 					var walked := 0.0; var got := false
 					while walked < 250.0:
 						if c.near_hatch(pl.pos): got = true; break
+						var u0 := Time.get_ticks_usec()
 						var tgt: Vector3 = c.hatch_p if mode == "straight" else c.hatch_route(pl.pos)
+						if mode == "route": step_us.append(Time.get_ticks_usec() - u0)
 						var to := Vector3(tgt.x - pl.pos.x, 0, tgt.z - pl.pos.z)
 						if to.length() < 0.05: break
 						var p0: Vector3 = pl.pos
@@ -3309,6 +3764,8 @@ func _compass_test(a: Array) -> void:
 		for mode in ["straight", "route"]:
 			var r: Array = res[mode]
 			print("COMPASS %-10s %-8s reached the breach point %d/%d  mean walk %.0f m" % [sp, mode, r[0], r[1], r[2] / maxf(1, r[0])])
+		step_us.sort(); far_us.sort()
+		print("COMPASS %-10s cost of a look at the way: median %.2f ms, p99 %.2f, max %.2f; from 45-150 m median %.2f, max %.2f" % [sp, step_us[step_us.size() / 2] / 1000.0, step_us[int(step_us.size() * 0.99)] / 1000.0, step_us[-1] / 1000.0, far_us[far_us.size() / 2] / 1000.0, far_us[-1] / 1000.0])
 		if res.route[0] < res.route[1]: all_ok = false
 	print("COMPASS DONE ", "PASS" if all_ok else "FAIL")
 	get_tree().quit(0 if all_ok else 1)
@@ -3887,7 +4344,7 @@ func _chatter_report() -> void:
 	print("CHATTER DONE")
 
 func _exit_tree() -> void:
-	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks
+	People.clear()   # the shared bodies (scripts/people.gd), released before the engine checks for leaks
 
 ## The on-screen .50 cal button: where around a parked 4x4 it shows (old reach vs the tailgate rule), that a tap on it
 ## mounts the gun and a tap on LEAVE GUN gets off, that it never shows beside the cab. run.sh [--resolution WxH] --
@@ -3934,7 +4391,8 @@ func _gunbtn_test(a: Array) -> void:
 	if H.gun_rect.size == Vector2.ZERO: fails.append("no button at the tailgate")
 	# a tap on it
 	var c: Vector2 = H.gun_rect.get_center()
-	var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = c; ev.pressed = true
+	var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = get_tree().root.get_final_transform() * c;   # raw input is in window pixels
+	ev.pressed = true
 	G.controls.touch_on()
 	Input.parse_input_event(ev)
 	await get_tree().process_frame
@@ -3948,7 +4406,7 @@ func _gunbtn_test(a: Array) -> void:
 	for i in 3: await get_tree().process_frame
 	print("gunbtn: on the gun, leave button %s" % [H.gun_rect])
 	if H.gun_rect.size == Vector2.ZERO: fails.append("no leave button")
-	ev.position = H.gun_rect.get_center(); Input.parse_input_event(ev)
+	ev.position = get_tree().root.get_final_transform() * H.gun_rect.get_center(); Input.parse_input_event(ev)
 	await get_tree().process_frame
 	Input.parse_input_event(up)
 	for i in 6: await get_tree().process_frame
@@ -4196,6 +4654,7 @@ func _exit_test(a: Array) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	await _start_game()
 	playing = false
+	get_viewport().disable_3d = true   # only the stills are drawn: minutes instead of a quarter of an hour
 	G.god = true
 	world.tod = 14.0; world.update_time(0.0)
 	var P = G.player; var M = G.mission; var c = G.craft
@@ -4207,7 +4666,15 @@ func _exit_test(a: Array) -> void:
 	var k := 0
 	while c.state != "wrecked" and k < 4000:
 		await _step(1); k += 1
+	# the wreck is seated, its hatch and its chamber built over a run of drawn frames: wait for them
+	k = 0
+	while (not G.wreck.has("pos") or M.hatch == null or M.chamber == null) and k < 900:
+		await _step(1); k += 1
 	await _step(30)
+	k = 0
+	while M.hatch == null and k < 600:   # the hatch is found and built over the next couple of hundred frames
+		await _step(1); k += 1
+	await _step(60)
 	var hp: Vector3 = c.hatch_p
 	var hs: Vector3 = c.hatch_stand_p if c.hatch_stand_p != Vector3.ZERO else hp + c.hatch_n * 3.0
 	P.spawn_at(hs, Core.yaw_to(hp.x - hs.x, hp.z - hs.z))
@@ -4234,7 +4701,6 @@ func _exit_test(a: Array) -> void:
 			var e0: Vector2 = poly[i]; var e1: Vector2 = poly[(i + 1) % poly.size()]
 			if (e0.y > p2.y) != (e1.y > p2.y) and p2.x < e0.x + (p2.y - e0.y) * (e1.x - e0.x) / (e1.y - e0.y): inside_w = not inside_w
 		return inside_w
-	var vcache := {}
 	var door_poke := 0.0; var door_clear := INF; var door_frames := 0; var door_bad := 0
 	var door_low := INF; var door_high := -INF; var door_at := Vector3.ZERO; var door_stoop := 0.0
 	if hatch_ok:
@@ -4260,12 +4726,9 @@ func _exit_test(a: Array) -> void:
 				var hx: Transform3D = M.hatch.global_transform.affine_inverse()
 				var any_out := false
 				var any_in := false
-				for mi: MeshInstance3D in al.find_children("*", "MeshInstance3D", true, false):
-					if not mi.is_visible_in_tree() or mi.mesh == null: continue
-					if not vcache.has(mi.mesh): vcache[mi.mesh] = mi.mesh.get_faces()
-					var xf: Transform3D = hx * mi.global_transform
-					for v: Vector3 in vcache[mi.mesh]:
-						var q: Vector3 = xf * v
+				if al.is_visible_in_tree():
+					for v: Vector3 in al.rig.body.world_points():
+						var q: Vector3 = hx * v
 						var fz: float = M.hatch._depth(q.x, q.y)   # the frame is bent onto the skin: its back at -0.3, front +0.16
 						if q.z < fz - 0.3 or q.z > fz + 0.16: continue
 						any_in = true
@@ -4291,6 +4754,7 @@ func _exit_test(a: Array) -> void:
 				if Vector2(q.x - al.pos.x, q.z - al.pos.z).length() > 0.05: inside += 1
 			samples += 1
 		if shots.has(f):
+			get_viewport().disable_3d = false
 			await _save(out + "/exit_" + shots[f] + ".png")
 			# close, low look at the doorway: feet against the ground
 			var cc := Camera3D.new(); cc.fov = 50; cc.near = 0.05; add_child(cc)
@@ -4302,6 +4766,7 @@ func _exit_test(a: Array) -> void:
 			cc.current = true
 			await _save(out + "/exit_" + shots[f] + "_close.png")
 			cc.queue_free(); P.cam.current = true
+			get_viewport().disable_3d = true
 	var outs: Array = G.aliens.filter(func(x): return not x.dead and not x.hidden and x.emerge.is_empty())
 	var sep := INF; var door_d := INF
 	for i in outs.size():
@@ -4450,13 +4915,14 @@ func _perf_test(a: Array) -> void:
 	var measure := func() -> Dictionary:
 		for i in 2: await RenderingServer.frame_post_draw
 		var ms := 0.0; var gpu := 0.0
+		var cpu0 := _cpu_ms()
 		for i in nf:
 			var t0 := Time.get_ticks_usec()
 			await RenderingServer.frame_post_draw
 			ms += (Time.get_ticks_usec() - t0) / 1000.0
 			gpu += RenderingServer.viewport_get_measured_render_time_gpu(rid)
 		var R := RenderingServer
-		return {"ms": ms / nf, "gpu": gpu / nf,
+		return {"ms": ms / nf, "gpu": gpu / nf, "cpu": (_cpu_ms() - cpu0) / nf,
 			"dc": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			"tri": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
 			"obj": R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME),
@@ -4472,6 +4938,7 @@ func _perf_test(a: Array) -> void:
 		["shadow 1 split 90m", func(on): W.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if on else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS; W.sun.directional_shadow_max_distance = 90.0 if on else 220.0],
 		["plants no shadow", func(on): for mi in W.plants.get_children(): if mi is GeometryInstance3D: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if on else (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if mi.has_meta("sh") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)],
 		["no msaa", func(on): vp.msaa_3d = Viewport.MSAA_DISABLED if on else ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")],
+		["no smooth pass", func(on): smooth.visible = not on],
 		["no glow", func(on): W.env.glow_enabled = not on],
 		["sky not realtime", func(on): sky.process_mode = Sky.PROCESS_MODE_QUALITY if on else Sky.PROCESS_MODE_REALTIME],
 		["no fog", func(on): W.env.fog_enabled = not on],
@@ -4493,10 +4960,18 @@ func _perf_test(a: Array) -> void:
 			c[1].call(true)
 			var r: Dictionary = await measure.call()
 			c[1].call(false)
-			print("perf %-5s %-17s %7.1f ms (gpu %6.1f)  draws %4d  tris %7d  objs %4d  shadow draws %4d  shadow tris %7d  2d draws %3d" % [v[0], c[0], r.ms, r.gpu, r.dc, r.tri, r.obj, r.sdc, r.stri, r.cdc])
+			print("perf %-5s %-17s %7.1f ms (cpu %6.0f)  draws %4d  tris %7d  objs %4d  shadow draws %4d  shadow tris %7d  2d draws %3d" % [v[0], c[0], r.ms, r.cpu, r.dc, r.tri, r.obj, r.sdc, r.stri, r.cdc])
 		playing = true
 	print("PERF DONE")
 	get_tree().quit()
+
+## CPU time this process has used, over all its threads, in ms (Linux). With a software renderer this is the drawing's
+## real cost; unlike the clock it doesn't change when something else is running on the machine.
+func _cpu_ms() -> float:
+	var f := FileAccess.open("/proc/self/stat", FileAccess.READ)
+	if f == null: return 0.0
+	var p := f.get_line().get_slice(") ", 1).split(" ")
+	return (float(p[11]) + float(p[12])) * 10.0
 
 ## Which nodes the frame's objects come from: every visible mesh in front of the camera within its visibility range,
 ## grouped by the world's child it hangs under (and the mesh owner's name), with surface and triangle counts.
@@ -4557,7 +5032,7 @@ func _stalls_test(a: Array) -> void:
 	G.settings.preset = OS.get_environment("BB_PRESET") if OS.get_environment("BB_PRESET") != "" else "low"; G.settings.scale = 0.5
 	await _start_game()
 	Settings.apply(true); G.settings.scale = 0.5; G.drs = 0.7
-	get_viewport().scaling_3d_scale = Settings.render_scale()
+	Settings.apply_scale()
 	G.god = true
 	var P = G.player; var M = G.mission
 	var frames := func(n: int) -> Array:
@@ -4617,7 +5092,7 @@ func _warm_lighting(cam: Camera3D) -> void:
 		var key := ""
 		if gi is MeshInstance3D:
 			var mi := gi as MeshInstance3D
-			if mi.mesh == null or mi.skin != null or mi.mesh.get_surface_count() == 0: continue
+			if mi.mesh == null or mi.mesh.get_surface_count() == 0: continue   # (a skinned body stands in at rest: same shader)
 			var ids := []
 			for si in mi.mesh.get_surface_count():
 				var m := mi.get_active_material(si)
@@ -4643,6 +5118,9 @@ func _warm_lighting(cam: Camera3D) -> void:
 		seen[key] = true
 		stand.cast_shadow = gi.cast_shadow
 		reps.append(stand)
+	if G.craft:   # the room inside the craft, first seen when the hatch blows
+		var rm := MeshInstance3D.new(); rm.mesh = ChamberKit.fetch(G.craft.species)
+		reps.append(rm)
 	# a grid 3-9 m in front of the camera, each stand-in shrunk to about a metre
 	var fw := -cam.global_basis.z; var rt := cam.global_basis.x; var up := cam.global_basis.y
 	var cols := 24
@@ -4862,7 +5340,7 @@ func _crashcost_test(a: Array) -> void:
 	for t in slow.slice(0, 6):
 		var parts: Array = []
 		for k in t[2]: if t[2][k] > 1000: parts.append("%s %.1f" % [k, t[2][k] / 1000.0])
-		print("crashcost tick %.1f ms (%s, craft %s): %s" % [t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
+		print("crashcost tick #%d %.1f ms (%s, craft %s): %s" % [ticks.find(t), t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
 	print("crashcost %s %s: %d ticks, wreck settled at tick %d, worst %.1f ms, time in ticks over 8 ms %.0f ms" % [map_sel, sp_sel, ticks.size(), settled_at, slow[0][0] / 1000.0, over])
 	print("CRASHCOST DONE")
 	get_tree().quit()

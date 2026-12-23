@@ -222,13 +222,14 @@ func animate(dt: float) -> void:
 			return
 	dt = _lod_dt; _lod_dt = 0.0
 	_animate_joints(dt)
-	if rig: rig.draw(self, dt)
+	if rig:
+		People.relight()
+		rig.draw(self, dt)
 
 func _animate_joints(dt: float) -> void:
 	var sp := speed_now
 	var run := Core.sstep(2.0, 3.0, sp)
-	var cad := lerpf(1.25 + 0.45 * sp, 2.45 + 0.12 * sp, run) * minf(1.0, sp / 0.3)  # GAIT cadWalk / cadRun (04_chars.js)
-	phase_t += dt * cad * PI
+	phase_t += dt * Motion.cadence(sp, height) * PI
 	var mv := Core.sstep(0.05, 0.7, sp)
 	var s := sin(phase_t)
 	var c := cos(phase_t)
@@ -317,17 +318,21 @@ func face(p: Vector3, dt: float) -> void:
 
 func collide() -> void:
 	if G.world == null: return
-	for c in G.world.colliders:
+	for c in G.world.near(pos):
 		_push_box(c)
 	if G.wreck.has("pos") and not inside:
 		var q := G.wreck_push(pos, radius)
 		pos.x = q.x; pos.z = q.z
 
 func _push_box(c: Dictionary) -> void:
-	if c.get("dead", false): return
-	var dx: float = pos.x - c.x
-	var dz: float = pos.z - c.z
-	if absf(dx) > c.rad + radius or absf(dz) > c.rad + radius: return
+	pos = push_box(pos, radius, c)
+
+## p moved out of box c for a body of radius rad (the player and the trucks use it too).
+static func push_box(p: Vector3, rad: float, c: Dictionary) -> Vector3:
+	var dx: float = p.x - c.x
+	var dz: float = p.z - c.z
+	var reach: float = c.rad + rad
+	if absf(dx) > reach or absf(dz) > reach or c.get("dead", false): return p
 	var cs: float = c.cs
 	var sn: float = c.sn
 	var lx := dx * cs - dz * sn
@@ -337,16 +342,17 @@ func _push_box(c: Dictionary) -> void:
 	var ox := lx - qx
 	var oz := lz - qz
 	var d := sqrt(ox * ox + oz * oz)
-	if d >= radius: return
+	if d >= rad: return p
 	var nx: float; var nz: float; var pen: float
-	if d > 1e-5: nx = ox / d; nz = oz / d; pen = radius - d
+	if d > 1e-5: nx = ox / d; nz = oz / d; pen = rad - d
 	else:
 		var px: float = c.hw - absf(lx)
 		var pz: float = c.hd - absf(lz)
-		if px < pz: nx = signf(lx) if lx != 0 else 1.0; nz = 0; pen = px + radius
-		else: nx = 0; nz = signf(lz) if lz != 0 else 1.0; pen = pz + radius
-	pos.x += (nx * cs + nz * sn) * pen
-	pos.z += (-nx * sn + nz * cs) * pen
+		if px < pz: nx = signf(lx) if lx != 0 else 1.0; nz = 0; pen = px + rad
+		else: nx = 0; nz = signf(lz) if lz != 0 else 1.0; pen = pz + rad
+	p.x += (nx * cs + nz * sn) * pen
+	p.z += (-nx * sn + nz * cs) * pen
+	return p
 
 # ---------------------------------------------------------------- hits
 ## Approximate hit volumes: head sphere + torso capsule (as two spheres). Returns [t, part] or [].

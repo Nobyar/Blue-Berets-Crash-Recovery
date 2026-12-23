@@ -331,11 +331,28 @@ func edge(c: Vector3, dir: Vector3) -> float:
 		t -= CELL * 0.5
 	return 0.0
 
-## Does the straight walk a-b pass within clear of a blocked cell?
+## Does the straight walk a-b pass within clear of a blocked cell? Only the part of it over the grid is walked, in steps
+## as long as the hull is far away there: checked every 0.2 m from end to end, looking for a way round the wreck from
+## 100 m off took 45-70 ms, every tick.
+const SEG_STRIDE := 0.8   # of the distance to the hull, under 1 because the smoothed field can read a little long
 func seg_hits(a: Vector3, b: Vector3, clear: float) -> bool:
-	var L := Vector2(b.x - a.x, b.z - a.z).length()
-	var n := maxi(1, int(L / (CELL * 0.75)))
-	for k in n + 1:
-		var p := a.lerp(b, float(k) / n)
-		if near(p.x, p.z, clear): return true
+	var ab := Vector2(b.x - a.x, b.z - a.z)
+	var L := ab.length()
+	if L < 0.001: return near(a.x, a.z, clear)
+	var t0 := 0.0; var t1 := 1.0
+	var lo := Vector2(ox - CELL, oz - CELL); var hi := Vector2(ox + (nx + 1) * CELL, oz + (nz + 1) * CELL)
+	for k in 2:
+		var p0: float = a.x if k == 0 else a.z
+		if absf(ab[k]) < 1e-5:
+			if p0 < lo[k] or p0 > hi[k]: return false
+			continue
+		var u := (lo[k] - p0) / ab[k]; var v := (hi[k] - p0) / ab[k]
+		t0 = maxf(t0, minf(u, v)); t1 = minf(t1, maxf(u, v))
+	if t0 > t1: return false
+	var s := t0 * L
+	while true:
+		var d := dist(a.x + ab.x * s / L, a.z + ab.y * s / L)
+		if d < clear: return ready
+		if s >= t1 * L: return false
+		s = minf(t1 * L, s + maxf(CELL * 0.75, (d - clear) * SEG_STRIDE if d < 90.0 else 0.0))
 	return false

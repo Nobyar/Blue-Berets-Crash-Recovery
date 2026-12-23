@@ -17,7 +17,6 @@ const BURN_T := Vector2(70.0, 170.0)     # how long one patch burns, s
 const CATCH_T := Vector2(0.3, 5.0)       # when it catches after the craft comes to rest, s
 const PLUME_T := 200.0       # the plumes keep feeding this long, s (the wreck's own lasts 1.5x)
 const PLUME_LIFE := 34.0     # one plume puff's life, s: rises ~160 m, spreading to ~35 m across
-const FLAME_COL := [Color(1.6, 0.8, 0.28, 1.0), Color(1.25, 0.42, 0.08, 0.85), Color(0.25, 0.08, 0.02, 0.0)]
 
 var t := 0.0
 var patches: Array = []      # [centre, points (PackedVector3Array), catch t, out t]
@@ -99,19 +98,19 @@ func _build(pts: Array[Vector3], hws: PackedFloat32Array, wreck: Vector3, R: flo
 	print("brush fires: %d patches along %.0f m (fuel %.2f, quality %.2f)" % [patches.size(), tot, fuel, q])
 	var n := patches.size()
 	if n > 0:
-		flames = _em(mini(300, n * 11), 1.1, true)
+		flames = _em(mini(140, n * 6), 1.3, PFX.flame(1.3))
 		flames.direction = Vector3.UP; flames.spread = 10
-		flames.initial_velocity_min = 1.8; flames.initial_velocity_max = 3.8; flames.gravity = Vector3(wind.x * 0.4, 2.2, wind.z * 0.4)
+		flames.initial_velocity_min = 0.0; flames.initial_velocity_max = 0.5; flames.gravity = Vector3(wind.x * 0.3, 0.0, wind.z * 0.3)
 		flames.lifetime_randomness = 0.45
-		flames.scale_amount_min = 1.1; flames.scale_amount_max = 2.2; flames.scale_amount_curve = CrashImpact._grow(1.0, 0.2)
-		flames.color_ramp = CrashImpact._ramp(FLAME_COL, 0.3)
-		embers = _em(mini(70, n * 3), 3.0, true)
+		flames.scale_amount_min = 0.9; flames.scale_amount_max = 2.8; flames.scale_amount_curve = CrashImpact._grow(0.7, 1.0)
+		flames.color_ramp = CrashImpact.flame_ramp()
+		embers = _em(mini(70, n * 3), 3.0, PFX.spark(3.0))
 		embers.direction = Vector3.UP; embers.spread = 30
 		embers.initial_velocity_min = 1.5; embers.initial_velocity_max = 5.0; embers.gravity = Vector3(wind.x * 0.6, 0.4, wind.z * 0.6)
 		embers.lifetime_randomness = 0.5
-		embers.scale_amount_min = 0.1; embers.scale_amount_max = 0.22
+		embers.scale_amount_min = 0.025; embers.scale_amount_max = 0.07
 		embers.color_ramp = CrashImpact._ramp([Color(2.2, 1.0, 0.35, 1.0), Color(1.5, 0.5, 0.12, 0.9), Color(0.4, 0.1, 0.02, 0.0)], 0.5)
-		smoke = _em(mini(90, n * 4), 8.0, false)
+		smoke = _em(mini(90, n * 4), 8.0, PFX.smoke())
 		smoke.direction = Vector3.UP; smoke.spread = 10
 		smoke.initial_velocity_min = 1.2; smoke.initial_velocity_max = 2.4; smoke.gravity = Vector3(wind.x * 0.35, 0.3, wind.z * 0.35)
 		smoke.damping_min = 0.05; smoke.damping_max = 0.15
@@ -146,7 +145,7 @@ func _build(pts: Array[Vector3], hws: PackedFloat32Array, wreck: Vector3, R: flo
 ## A tall column: puffs fed from just above the fire, rising ~5 m/s and slowing, leaning down-wind, growing from
 ## ~8 m to ~40 m across; dark and dense low down, thinning to pale grey high up.
 func _plume(at: Vector3, r: float, big: bool, q: float) -> CPUParticles3D:
-	var p := _em(int((120 if big else 75) * lerpf(0.6, 1.0, clampf(q, 0.0, 1.0))), PLUME_LIFE * (1.0 if big else 0.8), false)
+	var p := _em(int((110 if big else 75) * lerpf(0.6, 1.0, clampf(q, 0.0, 1.0))), PLUME_LIFE * (1.0 if big else 0.8), PFX.smoke())
 	p.global_position = at + Vector3(0, 3.0 if big else 1.5, 0)
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; p.emission_sphere_radius = clampf(r * 0.35, 1.5, 7.0)
 	p.direction = Vector3.UP; p.spread = 5
@@ -155,23 +154,22 @@ func _plume(at: Vector3, r: float, big: bool, q: float) -> CPUParticles3D:
 	p.gravity = Vector3(wind.x * 0.14, 0.25, wind.z * 0.14)
 	p.lifetime_randomness = 0.25
 	var s0 := 8.0 if big else 5.0
-	p.scale_amount_min = s0 * 0.85; p.scale_amount_max = s0 * 1.2
+	p.scale_amount_min = s0 * 1.1; p.scale_amount_max = s0 * 1.8
 	p.scale_amount_curve = CrashImpact._grow(1.0, 5.0)
 	p.angle_min = 0.0; p.angle_max = 360.0
 	p.preprocess = 0.0
-	var d := 0.62 if big else 0.5
+	var d := 0.8 if big else 0.65
 	# dense low down, still holding together well up the column, then thinning away at the top
 	p.color_ramp = _smoke_ramp([Color(0.09, 0.08, 0.075, 0.0), Color(0.13, 0.12, 0.11, d), Color(0.3, 0.29, 0.28, d * 0.7), Color(0.5, 0.49, 0.48, 0.0)], [0.0, 0.08, 0.55, 1.0])
 	return p
 
-func _em(n: int, life: float, additive: bool) -> CPUParticles3D:
+func _em(n: int, life: float, look: ShaderMaterial) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
 	add_child(c)
 	c.one_shot = false; c.explosiveness = 0.0; c.amount = maxi(1, n); c.lifetime = life
 	c.local_coords = false
 	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
-	var qm := QuadMesh.new(); qm.material = PFX.puff(additive); c.mesh = qm
-	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	PFX.dress(c, look)
 	c.emitting = false
 	return c
 

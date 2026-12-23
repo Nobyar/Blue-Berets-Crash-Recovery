@@ -66,6 +66,7 @@ func _new_leaf_mat(fade: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/plant.gdshader")
 	m.set_shader_parameter("atlas", load("res://textures/leaf_atlas.png"))
+	m.set_shader_parameter("leaf_n", load("res://textures/leaf_n.png"))
 	m.set_shader_parameter("fade_far", fade)
 	mats.append(m)
 	return m
@@ -75,19 +76,27 @@ func _mat_for(md: Dictionary, cache: Dictionary, fade: float = 0.0) -> Material:
 	var key := JSON.stringify(md)
 	if cache.has(key): return cache[key]
 	var c: Array = md.col
-	var m: StandardMaterial3D
-	if md.kind == "ice":
-		m = StandardMaterial3D.new()
-		m.albedo_color = Color(c[0], c[1], c[2])
-		m.roughness = 0.25
-		m.metallic_specular = 0.7
-		m.clearcoat_enabled = true
-	elif md.kind == "rock":
-		m = Mk.rock(Color(c[0], c[1], c[2])).duplicate()
-	else:
-		m = Mk.mat(Color(c[0], c[1], c[2]), md.rough)
+	if md.kind != "plain" or c[2] > 0.9:   # the only near-white plain set is the snow lumps
+		cache[key] = _stone_mat({"rock": 0, "ice": 1, "plain": 2}[md.kind])
+		return cache[key]
+	var m: StandardMaterial3D = Mk.mat(Color(c[0], c[1], c[2]), md.rough)
 	m.vertex_color_use_as_albedo = true
 	cache[key] = m
+	return m
+
+## What lies on top of the stones: dust, snow, moss.
+const CAP := {"desert": 0.15, "antarctic": 0.75, "jungle": 0.6, "tundra": 0.6}
+
+## Stones, ice and snow lumps wear the ground's own materials (shaders/stone.gdshader).
+func _stone_mat(kind: int) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/stone.gdshader")
+	var g: ShaderMaterial = get_parent().terrain_mat
+	for k in ["mat_a", "mat_n", "tint_map", "half_map", "rock_col", "snow_col", "snow_cover"]:
+		var v = g.get_shader_parameter(k)
+		if v != null: m.set_shader_parameter(k, v)
+	m.set_shader_parameter("kind", kind)
+	m.set_shader_parameter("cap", CAP.get(Core.map_id, 0.4))
 	return m
 
 var dens := 1.0          # Settings plant density (preset low 0.35, medium 0.65, high 1, ultra 1.4)
@@ -96,7 +105,8 @@ var far_mis: Array = []   # [MultiMeshInstance3D, base draw distance, casts shad
 
 ## The preset's plant draw distance factor and whether far plants cast shadows (Settings.QUALITY prange / pshadow).
 ## The near dressing round the player keeps its own reach and shadows.
-func set_quality(prange: float, pshadow: bool) -> void:
+func set_quality(prange: float, pshadow: bool, relief: float = 1.0) -> void:
+	for m in mats: m.set_shader_parameter("relief", 22.0 * relief)   # how far out leaf folds and veins are drawn
 	for e in far_mis:
 		var mi: MultiMeshInstance3D = e[0]
 		mi.visibility_range_end = float(e[1]) * prange
@@ -162,18 +172,24 @@ func _far(buf: PackedByteArray, base: int, s: Dictionary, cache: Dictionary) -> 
 		add_child(mi)
 
 # ---------------------------------------------------------------- near scatter
+## A near set's ring is drawn as SECTORS quarters round the player, each culled on its own: as one mesh all of it was
+## drawn whichever way the player looked, about two thirds of it off screen.
+const SECTORS := 4
 func _near_init(s: Dictionary) -> void:
-	var mi := MultiMeshInstance3D.new()
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = _meshes[int(s.geo)]
-	mm.instance_count = 0
-	mi.multimesh = mm
-	mi.material_override = _mat_for(s.mat, {}, float(s.radius) if s.fade else 0.0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if s.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.extra_cull_margin = 16384.0  # instances move with the player; never cull the whole set by its old bounds
-	add_child(mi)
-	near_sets.append({ "s": s, "mi": mi, "mm": mm, "cx": 999999, "cz": 999999 })
+	var mat := _mat_for(s.mat, {}, float(s.radius) if s.fade else 0.0)
+	var mms := []
+	for q in SECTORS:
+		var mi := MultiMeshInstance3D.new()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _meshes[int(s.geo)]
+		mm.instance_count = 0
+		mi.multimesh = mm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if s.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		mms.append(mm)
+	near_sets.append({ "s": s, "mms": mms, "n": 0, "cx": 999999, "cz": 999999 })
 
 ## Refill every near set on the next update (after the crash furrow clears ground).
 func refill_near() -> void:
@@ -195,7 +211,7 @@ func update_near(c: Vector3, budget: int = 2) -> void:
 		var cz := roundi(c.z / (cell * 3.0))
 		if cx == ns.cx and cz == ns.cz: continue
 		if ns.get("job") != null and not now: continue   # let the running refill finish, then catch up
-		var first: bool = ns.cx == 999999 and (ns.mm as MultiMesh).instance_count == 0
+		var first: bool = ns.cx == 999999 and int(ns.n) == 0
 		ns.cx = cx; ns.cz = cz
 		ns.job = _near_job(ns, c)
 		if now or first: _near_run(ns, 1 << 40)
@@ -221,7 +237,9 @@ func _near_job(ns: Dictionary, c: Vector3) -> Dictionary:
 	var maxn := ceili(PI * pow(R / cell, 2) * prob * 1.25) + 16
 	var out := PackedFloat32Array()
 	out.resize(maxn * 12)
-	return {"c": c, "prob": prob, "maxn": maxn, "out": out, "n": 0,
+	var outs := []
+	for q in SECTORS: outs.append(out.duplicate())
+	return {"c": c, "prob": prob, "maxn": maxn, "outs": outs, "ns": PackedInt32Array([0, 0, 0, 0]), "lo": INF, "hi": -INF, "n": 0,
 		"i0": floori((c.x - R) / cell), "i1": ceili((c.x + R) / cell), "j": floori((c.z - R) / cell), "j1": ceili((c.z + R) / cell)}
 
 ## Work on a set's refill job, a row at a time, until the clock passes t_end; swap it in once every row is done.
@@ -236,7 +254,10 @@ func _near_run(ns: Dictionary, t_end: int) -> void:
 	var s0: float = s.s0
 	var s1: float = s.s1
 	var c: Vector3 = jb.c
-	var out: PackedFloat32Array = jb.out
+	var outs: Array = jb.outs
+	var cnt: PackedInt32Array = jb.ns
+	var lo: float = jb.lo
+	var hi: float = jb.hi
 	var n: int = jb.n
 	var maxn: int = jb.maxn
 	var R2 := R * R
@@ -257,20 +278,32 @@ func _near_run(ns: Dictionary, t_end: int) -> void:
 			var sc := lerpf(s0, s1, h / prob)
 			var a := h * 97.0
 			var ca := cos(a) * sc; var sa := sin(a) * sc
-			var o := n * 12
+			var y := Core.height_at(x, z) - sc * 0.05
+			lo = minf(lo, y); hi = maxf(hi, y)
+			var q := (1 if x > c.x else 0) + (2 if z > c.z else 0)
+			var o := cnt[q] * 12
+			cnt[q] += 1
 			# rows of the 3x4 matrix (Godot multimesh buffer layout): rotation about Y, uniform scale
+			var out: PackedFloat32Array = outs[q]
 			out[o] = ca; out[o + 1] = 0.0; out[o + 2] = sa; out[o + 3] = x
-			out[o + 4] = 0.0; out[o + 5] = sc; out[o + 6] = 0.0; out[o + 7] = Core.height_at(x, z) - sc * 0.05
+			out[o + 4] = 0.0; out[o + 5] = sc; out[o + 6] = 0.0; out[o + 7] = y
 			out[o + 8] = -sa; out[o + 9] = 0.0; out[o + 10] = ca; out[o + 11] = z
 			n += 1
 		j += 1
 		if Time.get_ticks_usec() >= t_end: break
-	jb.j = j; jb.n = n; jb.out = out
+	jb.j = j; jb.n = n; jb.ns = cnt; jb.lo = lo; jb.hi = hi
 	if j <= j1 and n < maxn: return
-	out.resize(n * 12)
-	var mm: MultiMesh = ns.mm
-	mm.instance_count = n
-	if n > 0: mm.buffer = out
+	for q in SECTORS:
+		var out: PackedFloat32Array = outs[q]
+		out.resize(cnt[q] * 12)
+		var mm: MultiMesh = ns.mms[q]
+		mm.instance_count = cnt[q]
+		if cnt[q] == 0: continue
+		mm.buffer = out
+		# its bounds: the quarter of the ring, plus a plant's own size
+		var pad: float = (mm.mesh.get_aabb().size.length()) * s1
+		mm.custom_aabb = AABB(Vector3(c.x if q & 1 else c.x - R, lo, c.z if q & 2 else c.z - R), Vector3(R, hi - lo, R)).grow(pad)
+	ns.n = n
 	ns.job = null
 	ns.fc = jb.c   # where the ring now shown is centred
 

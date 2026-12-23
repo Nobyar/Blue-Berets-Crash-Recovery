@@ -173,15 +173,28 @@ func scene(path: String) -> Node3D:
 	var ps = load(path) if ResourceLoader.exists(path) else null
 	if ps is PackedScene:
 		var n = ps.instantiate()
-		if n is Node3D: return n
+		if n is Node3D:
+			_crisp(n)
+			return n
 		if n: n.free()
 	push_error("missing model " + path)
 	return Node3D.new()
+
+## Textures of an exported model filtered for slanted views (roads, floors, hulls seen end on went to a blur); how far is
+## the quality preset's `aniso`. Materials are shared by every copy of a model, so each is set once.
+func _crisp(root: Node) -> void:
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m := (mi as MeshInstance3D).mesh
+		if m == null: continue
+		for i in m.get_surface_count():
+			var bm := m.surface_get_material(i) as BaseMaterial3D
+			if bm and bm.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 ## Loads the height field, biome ids, trails and colour map baked by tools/bake_terrain.mjs from the browser game's own code.
 func load_terrain() -> void:
 	var f := FileAccess.open("res://data/%s.hgt" % map_id, FileAccess.READ)
 	H = f.get_buffer(NV * NV * 4).to_float32_array()
+	PFX.ground_dirty = true
 	BIO = f.get_buffer(NV * NV)
 	var n := f.get_32()
 	var meta: Dictionary = JSON.parse_string(f.get_buffer(n).get_string_from_utf8())
@@ -354,6 +367,7 @@ func deform(x: float, z: float, rad: float, depth: float, rim: float = 0.3) -> R
 			var g := gi(i, j)
 			var kp: float = KEEP[g] if KEEP.size() == NV * NV else 1.0
 			H[g] += (-depth * (1.0 - k * k) if k < 1.0 else depth * rim * sin((k - 1.0) / 0.6 * PI)) * kp
+	PFX.ground_dirty = true      # the smoke fades out along the new ground
 	return Rect2i(i0, j0, i1 - i0, j1 - j0)
 
 # ---------------------------------------------------------------- headings (JS convention: yaw 0 looks to -Z)

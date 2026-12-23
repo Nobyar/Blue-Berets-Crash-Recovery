@@ -56,8 +56,10 @@ var dew_grace := 0.0
 var on_target := false
 var lean := 0.0
 var land := 0.0
+var land_was := 0.0
 var swap_t := 0.0
-var throw_t := 0.0   # the arm dipping as a grenade leaves the hand
+var motion := VmMotion.new()   # how the weapon in hand moves
+var trig_k := 0.0              # the trigger finger, 0..1
 var swing_t := -1.0   # seconds into the current knife attack, < 0 when the knife is at rest
 var swing_n := 0      # attacks so far: picks slash, backhand or jab in turn
 var frozen := 0.0
@@ -66,7 +68,6 @@ var swx := 0.0   # weapon sway from mouse motion, as P.swx / P.swy
 var swy := 0.0
 var sp_k := 0.0
 var last_shot := -99.0
-var vm_t := 0.0
 var frags := 3
 var flashes := 3
 var grenades := []
@@ -129,6 +130,7 @@ func _ready() -> void:
 	muzzle_light.omni_range = 9; muzzle_light.light_color = Color(1.0, 0.7, 0.35); muzzle_light.light_energy = 0
 	cam.add_child(muzzle_light)
 	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
+	ChamberKit.torch = flash_light; ChamberKit.muzzle = muzzle_light
 	muzzle_flash = MuzzleFlash.new()
 	cam.add_child(muzzle_flash)
 	beam = DewBeam.new()
@@ -150,6 +152,7 @@ func step_off(p: Vector3, y: float) -> void:
 	yaw = y
 	vel = Vector3.ZERO
 	stance = 0
+	climb = 0.0; dip = 0.0; dip_v = 0.0; jump_t = 0.0; jumped = false; on_ground = true
 
 func wdef() -> Dictionary:
 	return WEAPONS[w]
@@ -162,6 +165,7 @@ func select(i: int) -> void:
 	w = i
 	for k in vms.size(): vms[k].visible = k == i
 	swap_t = 0.35
+	motion.raise()
 	reload_t = 0.0
 	swing_t = -1.0
 	beam_on = false
@@ -245,8 +249,10 @@ func tick(dt: float) -> void:
 	else:
 		vyaw = clampf(vyaw - _mouse.x * sens, -2.6, 2.6)
 	pitch = clampf(pitch - _mouse.y * sens, -1.5, 1.5)
-	swx = lerpf(swx, clampf(_mouse.x * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
-	swy = lerpf(swy, clampf(_mouse.y * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
+	# the gun trails the view by how fast it turns (counts per 1/60 s, so it swings the same at any frame rate)
+	var tk := 0.0006 / 60.0 / maxf(dt, 0.001)
+	swx = lerpf(swx, clampf(_mouse.x * tk, -0.05, 0.05), 1.0 - exp(-dt * 8.0))
+	swy = lerpf(swy, clampf(_mouse.y * tk, -0.05, 0.05), 1.0 - exp(-dt * 8.0))
 	_mouse = Vector2.ZERO
 	if G.t - last_hurt > 6.0: hp = minf(100.0, hp + dt * 4.0)
 	hurt_flash = maxf(0.0, hurt_flash - dt * 1.5)
@@ -318,7 +324,8 @@ func gun_cam(dt: float) -> void:
 	position = g.eye_world()
 	rotation = Vector3.ZERO
 	cam.position = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + randf_range(-sk, sk), yaw + randf_range(-sk, sk), lerpf(-gun.roll_r * 0.35, 0.0, a) + randf_range(-sk, sk) * 0.5)
+	var sh := _shake_dir(sk)
+	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + sh.y, lerpf(-gun.roll_r * 0.35, 0.0, a) + sh.z)
 	var bf: float = G.settings.get("fov", BASE_FOV)
 	cam.fov = lerpf(cam.fov, lerpf(bf, bf / Gun50.ADS_ZOOM, a), 1.0 - exp(-dt * 14))
 	g.aim_world(-cam.global_basis.z)
@@ -332,6 +339,24 @@ func gun_cam(dt: float) -> void:
 		_range_t = 0.25
 		var res: Dictionary = shoot_ray(cam.global_position, -cam.global_basis.z, Gun50.RANGE)
 		gun_range = cam.global_position.distance_to(res.point) if res.has("char") or res.has("ground") else -1.0
+
+## Feel of the body. JUMP_EARLY / JUMP_LATE: seconds a jump counts before landing / after leaving an edge. climb: how far
+## (m) the eyes still trail the feet over uneven ground, closing at CLIMB_RATE per second. dip: the knees giving on
+## landing: the eyes keep LAND_DIP of the fall's speed (6 m/s at most) and a damped spring catches them.
+const JUMP_EARLY := 0.12
+const JUMP_LATE := 0.1
+const CLIMB_MAX := 0.3
+const CLIMB_RATE := 14.0
+const LAND_DIP := 0.7
+const DIP_K := 170.0
+const DIP_C := 19.0
+var jump_t := 0.0
+var air_t := 0.0
+var jumped := false
+var climb := 0.0
+var dip := 0.0
+var dip_v := 0.0
+var ground_k := 1.0   # 1 on the ground, easing to 0 in the air: how much of the head bob shows
 
 func _move(dt: float) -> void:
 	if hit(KEY_C): stance = 0 if stance == 1 else 1
@@ -357,27 +382,43 @@ func _move(dt: float) -> void:
 	var wz := (fw.z * f + rt.z * s) / wl * mx
 	var n := Core.normal_at(pos.x, pos.z)
 	var was := on_ground
+	# a jump asked for just before landing, or just after stepping off an edge, still counts
+	jump_t = JUMP_EARLY if hit(KEY_SPACE) else maxf(0.0, jump_t - dt)
+	air_t = 0.0 if on_ground else air_t + dt
+	var y0 := pos.y
 	if on_ground:
-		var k := minf(1.0, dt * (10.0 if moving else 13.0))
+		var k := 1.0 - exp(-dt * (10.0 if moving else 13.0))
 		vel.x += (wx - vel.x) * k
 		vel.z += (wz - vel.z) * k
 		if n.y < 0.7: vel.x += n.x * 14 * dt; vel.z += n.z * 14 * dt
-		if hit(KEY_SPACE):
-			if stance: stance = 0
-			elif stamina > 6: vel.y = 4.9; on_ground = false; stamina -= 7
+		if jump_t > 0.0 and stance: stance = 0; jump_t = 0.0
 	else:
-		vel.x += (wx - vel.x) * dt * 1.2
-		vel.z += (wz - vel.z) * dt * 1.2
+		var ka := 1.0 - exp(-dt * 1.2)
+		vel.x += (wx - vel.x) * ka
+		vel.z += (wz - vel.z) * ka
 		vel.y -= 12.5 * dt
+	if jump_t > 0.0 and stance == 0 and stamina > 6 and not jumped and air_t < JUMP_LATE:
+		vel.y = 4.9; on_ground = false; stamina -= 7; jump_t = 0.0; jumped = true
 	pos += vel * dt
+	var px := pos
 	_collide()
+	# against a wall, a truck or the hull the player keeps only the speed along it (he used to go on running on the
+	# spot, footsteps and head bob included, and shot off at full speed on reaching the corner)
+	var out := Vector2(pos.x - px.x, pos.z - px.z)
+	if out.length_squared() > 1e-8:
+		var wn := out.normalized()
+		var into := vel.x * wn.x + vel.z * wn.y
+		if into < 0.0: vel.x -= wn.x * into; vel.z -= wn.y * into
 	var gh := ground_at(pos.x, pos.z, pos.y)
 	if pos.y <= gh + 0.001 or (was and pos.y - gh < 0.5 and vel.y <= 0.01):
 		if not was:
 			land = minf(1.0, -vel.y / 8.0)
+			dip_v = maxf(vel.y * LAND_DIP, -6.0)
 			if land > 0.2 and G.amb: G.amb.landing(self, land)
 			if vel.y < -14: hurt((-vel.y - 14) * 7, "fall")
-		pos.y = gh; vel.y = 0; on_ground = true
+		pos.y = gh; vel.y = 0; on_ground = true; jumped = false
+		# a step, a kerb or a crease in the ground: the feet move at once, the eyes follow
+		if was: climb = clampf(climb + y0 - pos.y, -CLIMB_MAX, CLIMB_MAX)
 	else:
 		on_ground = false
 	pos.x = clampf(pos.x, -Core.EDGE, Core.EDGE)
@@ -399,7 +440,7 @@ func ground_at(x: float, z: float, _y: float) -> float:
 		if not is_nan(cg): return cg
 	var h := Core.height_at(x, z)
 	if G.world:
-		for c in G.world.colliders:
+		for c in G.world.near(Vector3(x, 0, z)):
 			if c.get("deck", false):
 				var dx: float = x - c.x
 				var dz: float = z - c.z
@@ -413,21 +454,28 @@ const VEH_BUMP_END := 0.3   # the box stops this far short of half_l (bumpers), 
 
 func _collide() -> void:
 	if G.world == null: return
-	var tmp := Char.new()
-	tmp.radius = 0.38
-	tmp.pos = pos
-	for c in G.world.colliders:
+	var p := pos
+	for c in G.world.near(pos):
 		if c.get("dead", false) or pos.y + 1.7 < c.get("y0", -1e9): continue
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
-		tmp._push_box(c)
+		p = Char.push_box(p, 0.38, c)
 	# the vehicles: a box round each body (the player used to walk straight through the 4x4s and the pulse truck)
 	for v in G.vehicles:
 		if v == veh or not is_instance_valid(v) or not v.visible or absf(pos.y - v.pos.y) > VEH_BUMP_H: continue
-		tmp._push_box({"x": v.pos.x, "z": v.pos.z, "hw": v.half_w, "hd": v.half_l - VEH_BUMP_END, "cs": cos(v.yaw), "sn": sin(v.yaw), "rad": v.half_l + 0.5})
-	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 0.38)
-	pos.x = tmp.pos.x; pos.z = tmp.pos.z
-	tmp.free()
+		p = Char.push_box(p, 0.38, {"x": v.pos.x, "z": v.pos.z, "hw": v.half_w, "hd": v.half_l - VEH_BUMP_END, "cs": cos(v.yaw), "sn": sin(v.yaw), "rad": v.half_l + 0.5})
+	if G.wreck.has("pos"): p = G.wreck_push(p, 0.38)
+	pos.x = p.x; pos.z = p.z
+
+## The view's shake, k radians at most: a fast wander (three tones per axis, 4 to 12 Hz) instead of a new random angle
+## every frame, which buzzed, and buzzed differently at every frame rate.
+func _shake_dir(k: float) -> Vector3:
+	if k <= 0.0: return Vector3.ZERO
+	var t := Time.get_ticks_usec() * 1e-6 * TAU if not shake_clock_test else G.t * TAU
+	return Vector3(sin(t * 5.0) * 0.5 + sin(t * 8.3 + 1.0) * 0.35 + sin(t * 12.1 + 2.0) * 0.25,
+		sin(t * 4.6 + 4.0) * 0.5 + sin(t * 7.7 + 2.5) * 0.35 + sin(t * 11.3 + 0.5) * 0.25,
+		(sin(t * 3.7 + 3.0) * 0.6 + sin(t * 6.9 + 5.0) * 0.4) * 0.5) * k
+var shake_clock_test := false   # tests that step the game by hand take the shake from game time
 
 func _place_cam(dt: float, roll: float) -> void:
 	shake = maxf(0.0, shake - dt * 1.6)
@@ -436,13 +484,20 @@ func _place_cam(dt: float, roll: float) -> void:
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
 	_sprint_ease(dt)
+	ground_k = move_toward(ground_k, 1.0 if on_ground else 0.0, dt * 8.0)
 	var hb := _head_bob(spd)
 	var bb := hb.y
 	# as the JS: the kick grows with the square of the shake, so small knocks stay small and a blast throws the view
 	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
-	var sh := Vector3(randf_range(-sk, sk), randf_range(-sk, sk), randf_range(-sk, sk) * 0.5)
+	var sh := _shake_dir(sk)
+	climb *= exp(-dt * CLIMB_RATE)
+	# the knee spring, in steps short enough to stay the same at any frame rate
+	var n := ceili(dt / 0.008)
+	for i in n:
+		dip_v += (-dip * DIP_K - dip_v * DIP_C) * dt / n
+		dip += dip_v * dt / n
 	var lean_off := Core.right_of(yaw) * (lean * 0.35 + hb.x)
-	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
+	position = Vector3(pos.x, pos.y + eye + bb + climb + dip, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
 	# concussed: the head lolls in a slow sway and dips with each heartbeat
@@ -453,9 +508,9 @@ func _place_cam(dt: float, roll: float) -> void:
 	cam.rotation.x += br.y; cam.rotation.y += br.x
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
-	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
+	var tfov := lerpf(bfov, wd.ads_fov, ads * ads * (3.0 - 2.0 * ads)) if veh == null else bfov
 	if veh == null: tfov += SPRINT_FOV * sp_e * (1.0 - ads) * float(G.settings.get("bob", 1.0))
-	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
+	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 22))
 	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
 
@@ -478,8 +533,8 @@ func _sprint_ease(dt: float) -> void:
 ## damped when aiming. Returns (side m, height m, nod rad, roll rad).
 const HEAD_BOB := [[0.03, 0.012, 0.002, 0.0015], [0.05, 0.026, 0.005, 0.0095]]
 func _head_bob(spd: float) -> Vector4:
-	var k := minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
-	if not on_ground or k <= 0.0: return Vector4.ZERO
+	var k := minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0)) * ground_k
+	if k <= 0.0: return Vector4.ZERO
 	var e := sp_e
 	var up := lerpf(HEAD_BOB[0][0], HEAD_BOB[1][0], e)
 	var sd := lerpf(HEAD_BOB[0][1], HEAD_BOB[1][1], e)
@@ -506,8 +561,8 @@ func scope_eye() -> Vector2:
 	var o := Vector2(-swx * 4.0 + sin(bob) * 0.1 * spd, -swy * 4.0 + (0.5 - 0.5 * cos(2.0 * bob)) * 0.14 * spd + kick * 0.18)
 	return o.limit_length(0.35)
 
-## Weapon pose: hip / aimed position, bob, sway, sprint, swap, kick, reload and knife swing, as updateViewmodel() in
-## 04_chars.js, with the magazine change from reloadMag().
+## Weapon pose: hip / aimed position, bob, sprint carry and knife swing; recoil, lag, landing, the raise and the
+## magazine change come from VmMotion.
 const ADS_SWAY := 0.15
 ## Sprint carry per weapon, at a full sprint: [position offset m, rotation rad (pitch, yaw, roll)]. Long guns drop to
 ## a low ready with the muzzle down and turned in across the chest, canted onto their side; the pistol tucks low and in
@@ -519,37 +574,43 @@ const SPRINT_POSE := {
 	"knife": [Vector3(-0.02, -0.06, 0.04), Vector3(-0.3, 0.2, 0.15)],
 }
 func _viewmodel(dt: float, wd: Dictionary) -> void:
-	vm_t += dt
 	var g: Node3D = vms[w]
-	var a := ads
+	var a := ads * ads * (3.0 - 2.0 * ads)   # the gun eases off the hip and settles onto the sights
 	var ad: Vector3 = g.get_meta("ads")
 	for r in Viewmodel.parts(g, "rear"): r.visible = a < 0.72
 	var rt: float = wd.get("rt", 1.0)
 	var ru := clampf(1.0 - reload_t / rt, 0.0, 1.0) if reload_t > 0 else -1.0
-	var rl := sin(minf(1.0, ru / 0.85) * PI) * 0.7 if ru >= 0 else 0.0
-	var seat := sin((ru - 0.7) / 0.1 * PI) if ru > 0.7 and ru < 0.8 else 0.0
-	_reload_mag(g, ru)
+	var dry: bool = wd.has("mag") and ammo[w] == 0
+	var rl := VmMotion.cant(ru)
+	var seat := VmMotion.seat(ru, dry)
+	var v2 := vel.rotated(Vector3.UP, -yaw)
+	motion.step(dt, Vector2(swx, swy), Vector3(v2.x, 0, v2.z), land if land > land_was else 0.0, beam_on)
+	land_was = land
+	trig_k = move_toward(trig_k, 1.0 if (_lmb or (G.controls and G.controls.fire)) and not sprinting else 0.0, dt * 14.0)
+	motion.parts(g, wd.id, ru, dry, trig_k)
 	var spd := Vector2(vel.x, vel.z).length()
 	var bk := minf(1.0, spd / 4.0)
-	var idle := sin(vm_t * 1.4) * 0.003
 	# the gun swings with the stride: across and back once per two steps, down as each foot lands (as the head)
-	var bobx := sin(bob) * lerpf(0.008, 0.02, sp_e) * (1.0 - a) * bk
+	var bobx := sin(bob) * lerpf(0.009, 0.02, sp_e) * (1.0 - a) * bk
 	var boby := (0.5 - 0.5 * cos(2.0 * bob)) * lerpf(0.008, 0.016, sp_e) * (1.0 - a) * bk
 	var sp: Array = SPRINT_POSE.get(wd.id, SPRINT_POSE.rifle)
 	var spp: Vector3 = sp[0] * sp_e
 	var spr: Vector3 = sp[1] * sp_e
-	# at a run the hands rock the gun about its grip in step with the feet
-	var rock := sin(bob) * sp_e * bk
-	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 9.0)
+	# at a run the hands rock the gun about its grip in step with the feet; at a walk just enough to give it weight
+	var rock := sin(bob) * bk * lerpf(0.16 * (1.0 - a), 1.0, sp_e)
+	var e := VmMotion.ease01(a)
+	var arc := sin(e * PI)                 # up to the eye in a shallow arc, rolling level, not along a ruler
 	var swk := 1.0 - a * (1.0 - ADS_SWAY)
-	var mel := throw_t
+	var lk := motion.look.x * swk
 	var ks := _knife_swing(dt) if wd.get("melee", false) else []
-	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk + spp.x,
-		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 + spp.y - sin(land * PI) * 0.03,
-		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25 + spp.z)
-	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) + spr.x + mel * 0.5 + absf(rock) * 0.05,
-		swx * 2.0 * swk + spr.y + rl * 0.3 + rock * 0.07,
-		rl * 0.5 + swx * 1.5 * swk - mel * 0.8 + spr.z + rock * 0.1)
+	g.position = Vector3(lerpf(0.2, ad.x, e) + bobx + lk.y - rl * 0.05,
+		lerpf(-0.2, ad.y, e) - boby + lk.x + rl * 0.045 + seat * 0.014 - arc * 0.012,
+		lerpf(-0.42, ad.z, e) + rl * 0.03) + spp + motion.pos(a)
+	g.rotation = Vector3(rl * 0.34 + lk.x * 2.0 + seat * 0.05 + absf(rock) * 0.05,
+		lk.y * 2.0 + rl * 0.2 + rock * 0.07,
+		-rl * 0.42 + lk.y * 1.5 + arc * 0.07 + rock * 0.1) + spr + motion.rot(a)
+	if ks.size() == 0 and wd.get("melee", false) and motion.throw_t < 0.3:   # no left hand in view to throw with: the arm dips
+		g.position.y -= sin(motion.throw_t / 0.3 * PI) * 0.1
 	if ks.size() > 0:
 		# the arm turns about the elbow, then the hand about the grip (the model's origin)
 		var eb := Basis.from_euler(ks[1])
@@ -616,18 +677,6 @@ func _knife_swing(dt: float) -> Array:
 		out.append(k1[c] * (2 * u3 - 3 * u2 + 1) + m1 * (u3 - 2 * u2 + u) + k2[c] * (-2 * u3 + 3 * u2) + m2 * (u3 - u2))
 	return out
 
-func _reload_mag(g: Node3D, ru: float) -> void:
-	var m := Viewmodel.part(g, "mag")
-	if m == null: return
-	var y0: float = g.get_meta("mag_y0")
-	var drop: float = g.get_meta("mag_drop")
-	m.visible = true
-	if ru < 0.14: m.position.y = y0
-	elif ru < 0.3: var k := (ru - 0.14) / 0.16; m.position.y = y0 - drop * k * k
-	elif ru < 0.45: m.visible = false
-	elif ru < 0.75: var k2 := (ru - 0.45) / 0.3; m.position.y = y0 - drop * (1.0 - k2) * (1.0 - k2)
-	else: m.position.y = y0
-
 # ---------------------------------------------------------------- weapons
 func _weapons(dt: float) -> void:
 	for i in WEAPONS.size():
@@ -641,7 +690,6 @@ func _weapons(dt: float) -> void:
 	var trig := _lmb or (c != null and c.fire)
 	if c != null and c.fire_pressed: _lmb_pressed = true
 	fire_cd -= dt
-	throw_t = maxf(0.0, throw_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
 	muzzle_flash.tick(dt)
 	beam_on = false
@@ -663,7 +711,12 @@ func _weapons(dt: float) -> void:
 			_melee()
 		return
 	if reload_t > 0:
+		var r0: float = 1.0 - reload_t / wd.rt
 		reload_t -= dt
+		var r1: float = 1.0 - reload_t / wd.rt
+		# the sounds go with the hands
+		if r0 < VmMotion.R_SEAT and r1 >= VmMotion.R_SEAT: G.sfx("magin", Vector3.INF, -6)
+		if ammo[w] == 0 and r0 < VmMotion.R_BOLT and r1 >= VmMotion.R_BOLT: G.sfx("slide", Vector3.INF, -8)
 		if reload_t <= 0:
 			var need: int = wd.mag - ammo[w]
 			var take: int = mini(need, reserve[w])
@@ -672,12 +725,11 @@ func _weapons(dt: float) -> void:
 	if hit(KEY_R) and ammo[w] < wd.mag and reserve[w] > 0:
 		reload_t = wd.rt
 		G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
-		get_tree().create_timer(wd.rt * 0.6).timeout.connect(func(): G.sfx("magin", Vector3.INF, -6))
 		return
 	var want: bool = trig and (wd.auto or _lmb_pressed or not _lmb)
 	if want and fire_cd <= 0 and swap_t <= 0 and not sprinting:
 		if ammo[w] <= 0:
-			if reserve[w] > 0: reload_t = wd.rt; G.sfx("magout", Vector3.INF, -6)
+			if reserve[w] > 0: reload_t = wd.rt; G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
 			fire_cd = 0.25
 			return
 		if not wd.auto and not _lmb_pressed and _lmb: return
@@ -688,6 +740,7 @@ func _fire(wd: Dictionary) -> void:
 	last_shot = G.t
 	ammo[w] -= 1
 	shot_n += 1
+	motion.kick(wd.id, ads)
 	G.stats.shots = G.stats.get("shots", 0) + 1
 	var rp: float = RECOIL_PAT[shot_n % RECOIL_PAT.size()]
 	rec_p += wd.rec[0] * (1.0 - ads * 0.4)
@@ -711,9 +764,10 @@ func _fire(wd: Dictionary) -> void:
 		var ch: Char = res.char
 		var dmg: float = wd.dmg * (2.2 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
 		G.stats.hits = G.stats.get("hits", 0) + 1
+		if G.hud: G.hud.hit_head = res.part == "head"
 		if G.mission: G.mission.damage_char(ch, dmg, dir, "player")
 	elif res.has("ground") and G.mission:
-		G.mission.impact_fx(res.point, res.normal)
+		G.mission.impact_fx(res.point, res.normal, Color.WHITE, "hull" if res.get("hull", false) else "ground")
 
 ## Ray from the eye: occupants/team bodies, the wreck hull (sphere-ish), the terrain. Returns {point, char?, part?, ground?}.
 func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
@@ -747,7 +801,7 @@ func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 	if wreck_t < INF and wreck_t <= best_t:
 		var pp := from + dir * wreck_t
 		var wp: Vector3 = G.wreck.pos
-		return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
+		return {"point": pp, "ground": true, "normal": (pp - wp).normalized(), "hull": true}
 	return out
 
 func _melee() -> void:
@@ -827,7 +881,7 @@ func _throw(type: String) -> void:
 	var o := cam.global_position + d * 0.5
 	var m := Mk.sphere(G.root3d, 0.05, Mk.mat(Color(0.23, 0.25, 0.19) if type == "frag" else Color(0.54, 0.55, 0.56), 0.6), o)
 	grenades.append({"p": o, "v": d * 17.0 + vel + Vector3(0, 3.5, 0), "fuse": 3.4 if type == "frag" else 2.2, "type": type, "m": m})
-	throw_t = 0.6
+	motion.throw()
 
 func _grenades(dt: float) -> void:
 	whiteout = maxf(0.0, whiteout - dt * 0.6)
@@ -998,8 +1052,9 @@ func _tick_click() -> void:
 	_click.pitch_scale = randf_range(0.9, 1.15)
 	_click.play()
 
-func hurt(dmg: float, _src: String = "") -> void:
+func hurt(dmg: float, _src: String = "", from := Vector3.INF) -> void:
 	if dead or G.god: return
+	if G.hud and from != Vector3.INF: G.hud.hurt_from(from, dmg)
 	hp -= dmg
 	last_hurt = G.t
 	hurt_flash = minf(1.0, hurt_flash + dmg / 30.0)

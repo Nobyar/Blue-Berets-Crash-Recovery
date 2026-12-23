@@ -219,7 +219,7 @@ func tick(dt: float) -> void:
 		power = minf(1.0, power_t / 9.0)
 		P.shake = maxf(P.shake, power * near * 0.9)
 		if randf() < dt * power * 6 and G.mission:
-			G.mission.impact_fx(w.pos + Vector3(randf_range(-w.R, w.R), randf_range(0, 4), randf_range(-w.R, w.R)), Vector3.UP, Color(0.6, 0.85, 1.0))
+			G.mission.impact_fx(w.pos + Vector3(randf_range(-w.R, w.R), randf_range(0, 4), randf_range(-w.R, w.R)), Vector3.UP, Color(0.6, 0.85, 1.0), "bolt")
 		if power_t > 9.0 and on():
 			P.whiteout = maxf(P.whiteout, near)
 			P.shake += near * 0.7

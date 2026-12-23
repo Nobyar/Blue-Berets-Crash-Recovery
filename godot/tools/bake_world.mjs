@@ -44,7 +44,7 @@ export default async function (p, errs) {
       const D = BLD.dish ? { x: BLD.dish.x, z: BLD.dish.z, slots: BLD.dish.slots } : null;
       return { glb: btoa(s), meta: { cols: W.cols.map(c => [c.x, c.z, c.hw, c.hd, c.yaw, c.y0, c.y1]), lights: lt, dish: D, F: [LM.fob.x, LM.fob.z] }, H: Array.from(H), BIO: Array.from(BIO) };
     });
-    fs.writeFileSync(path.join(ROOT, 'models', `world_${map}.glb`), Buffer.from(res.glb, 'base64'));
+    fs.writeFileSync(path.join(ROOT, 'tools', 'world_src', `world_${map}.glb`), Buffer.from(res.glb, 'base64'));
     fs.writeFileSync(path.join(ROOT, 'data', `world_${map}.json`), JSON.stringify(res.meta));
     // terrain after the build (pads levelled, entrance cleared): same .hgt layout as bake_terrain.mjs
     const hp = path.join(ROOT, 'data', `${map}.hgt`), old = fs.readFileSync(hp), n = res.H.length;

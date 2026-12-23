@@ -5,6 +5,8 @@ extends Node3D
 ## old concrete bunkers and radar, and the outbuildings. Registers the colliders and runs the night lights and the
 ## windmill. Vehicle parking follows placeVehicles() in 06_game.js.
 
+const WINDOW_GLOW := 0.9      # lit windows at night
+
 var center := Vector3.ZERO
 var fwd := Vector3.FORWARD
 var right := Vector3.RIGHT
@@ -14,6 +16,7 @@ var dish_spot := Vector3.ZERO
 var dish_slots := {}          # role -> Vector3 where each teammate waits at the terminal
 var truck_spots: Array = []   # [team LTV, player LTV, pulse-array truck] as [pos, yaw]
 var lights: Array = []        # [light, night energy, flicker]
+var windows: Array = []       # materials of the lit windows, glowing after dark
 var windmill: Node3D
 var turbine: Node3D
 var t := 0.0
@@ -32,14 +35,13 @@ func build() -> void:
 	if W.is_empty(): return
 	var scn: Node3D = Core.scene("res://models/world_%s.glb" % mid)
 	add_child(scn)
-	for mi in scn.find_children("*", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		_vertex_colours(m)
+	Surf.dress(scn)   # models made by tools/detail_world.py: one mesh per 48 m block, shared surface materials
+	for mi: MeshInstance3D in scn.find_children("*", "MeshInstance3D", true, false):   # windows with somebody home
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i) as BaseMaterial3D
+			if m and m.resource_name == "window_lit" and not m in windows: windows.append(m)
 	windmill = scn.find_child("windmill", true, false) as Node3D
 	turbine = scn.find_child("turbine", true, false) as Node3D
-	var mg := Mk.merge_static(scn, [windmill, turbine])   # the camp's fixed kit, one mesh per material per block
-	print("fob merge: %d parts -> %d surfaces" % mg)
 	for c in W.cols:
 		G.world.colliders.append({"x": c[0], "z": c[1], "hw": c[2], "hd": c[3], "cs": cos(c[4]), "sn": sin(c[4]), "rad": Vector2(c[2], c[3]).length(), "y0": c[5], "y1": c[6]})
 	if W.dish:
@@ -65,18 +67,6 @@ func build() -> void:
 		l.light_energy = 0.0
 		lights.append([l, 5.0 if L.type == "spot" else clampf(0.6 + float(L.i) * 0.06, 0.8, 3.0), L.flicker])
 
-## Surfaces carrying baked colour in their vertices (tent shading, painted kit) show it.
-static func _vertex_colours(m: MeshInstance3D) -> void:
-	if m.mesh == null: return
-	for i in m.mesh.get_surface_count():
-		var arr := m.mesh.surface_get_arrays(i)
-		if arr[Mesh.ARRAY_COLOR] == null: continue
-		var bm := m.mesh.surface_get_material(i) as BaseMaterial3D
-		if bm and not bm.vertex_color_use_as_albedo:
-			var d := bm.duplicate() as BaseMaterial3D
-			d.vertex_color_use_as_albedo = true
-			m.set_surface_override_material(i, d)
-
 ## Settings.QUALITY lshadow: the night spotlight's shadow map is redrawn every frame it is on; the lighter presets skip it.
 func set_light_shadows(on: bool) -> void:
 	for e in lights:
@@ -90,5 +80,6 @@ func tick(dt: float, night: bool) -> void:
 		if e[2] and night and Core.hash2(int(t * 30.0), 9) > 0.85: k *= 0.15
 		l.light_energy = k
 		l.visible = k > 0.01
+	for m: BaseMaterial3D in windows: m.emission_energy_multiplier = WINDOW_GLOW if night else 0.0
 	if windmill: windmill.rotation.z += dt * 0.7
 	if turbine: turbine.rotation.z += dt * 1.0

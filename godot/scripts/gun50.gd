@@ -366,6 +366,6 @@ func trigger(from: Vector3, dir: Vector3, by_player: bool, sights := 0.0) -> boo
 		# a teammate's burst only counts on what it was meant for: a hostile (the ray can pass a pleading one)
 		if by_player or fair_game(ch): M.damage_char(ch, dmg, d, "player" if by_player else "team")
 	elif res.has("ground"):
-		M.impact_fx(res.point, res.normal)
-		if shots % 2 == 0: M.impact_fx(res.point + Vector3(0, 0.2, 0), res.normal, Color(0.5, 0.45, 0.38))
+		M.impact_fx(res.point, res.normal, Color.WHITE, "hull" if res.get("hull", false) else "ground")
+		if shots % 2 == 0: M.impact_fx(res.point + Vector3(0, 0.2, 0), res.normal)
 	return true

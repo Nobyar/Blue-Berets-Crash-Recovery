@@ -13,8 +13,8 @@ extends Node3D
 ## DewBeam calls strike(p, n, cam, dt) each frame the beam is on the craft and stop() when it isn't.
 
 const COL := Color(0.45, 0.85, 1.0)
-const CRAWL := 4            # arcs crawling over the skin
-const CRAWL_SEG := 10
+const CRAWL := 5            # arcs crawling over the skin
+const CRAWL_SEG := 26
 const CRAWL_DT := 0.05
 const SPOT_R := 0.1         # burn spot radius when the beam first bites, x the craft's radius (about 2 m)
 const SPOT_GROW := 1.4      # ... and how much wider it gets over SPOT_FULL seconds of holding on
@@ -69,22 +69,13 @@ void fragment() {
 }
 """
 
-const ARC_SH := """shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
-void fragment() {
-	float across = 1.0 - abs(UV.y * 2.0 - 1.0);
-	ALBEDO = COLOR.rgb * pow(across, 1.5) * COLOR.a * 2.4;
-}
-"""
-
 static var _sh := {}
-static var _spark_tex: Texture2D
 var spot: MeshInstance3D
 var spot_m: ShaderMaterial
 var glare: MeshInstance3D
 var glare_m: ShaderMaterial
 var crawl: MeshInstance3D
-var crawl_mesh: ImmediateMesh
+var crawl_mesh: ArrayMesh
 var sparks: CPUParticles3D
 var smoke: CPUParticles3D
 var light: OmniLight3D
@@ -98,17 +89,6 @@ static func _shader(code: String) -> Shader:
 		var s := Shader.new(); s.code = code; _sh[code] = s
 	return _sh[code]
 
-## A small round hot dot for the sparks.
-static func _spark() -> Texture2D:
-	if _spark_tex: return _spark_tex
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1)); g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.35, Color(1, 1, 1, 0.8))
-	var tx := GradientTexture2D.new(); tx.gradient = g; tx.width = 32; tx.height = 32
-	tx.fill = GradientTexture2D.FILL_RADIAL; tx.fill_from = Vector2(0.5, 0.5); tx.fill_to = Vector2(1.0, 0.5)
-	_spark_tex = tx
-	return tx
-
 func _ready() -> void:
 	_rng.randomize()
 	var q := QuadMesh.new(); q.size = Vector2(2, 2)
@@ -116,10 +96,9 @@ func _ready() -> void:
 	spot = _mi(q, spot_m); spot.extra_cull_margin = 16.0
 	glare_m = ShaderMaterial.new(); glare_m.shader = _shader(GLARE_SH)
 	glare = _mi(q, glare_m); glare.extra_cull_margin = 64.0
-	crawl_mesh = ImmediateMesh.new()
-	var am := ShaderMaterial.new(); am.shader = _shader(ARC_SH)
-	crawl = _mi(crawl_mesh, am); crawl.extra_cull_margin = 64.0
-	sparks = _particles(140, 0.8, PFX.mat(_spark(), true))
+	crawl_mesh = ArrayMesh.new()
+	crawl = _mi(crawl_mesh, PFX.arc()); crawl.extra_cull_margin = 64.0
+	sparks = _particles(110, 0.8, PFX.spark(9.0))
 	sparks.direction = Vector3.UP; sparks.spread = 60.0
 	sparks.initial_velocity_min = 8.0; sparks.initial_velocity_max = 28.0
 	sparks.gravity = Vector3(0, -14.0, 0); sparks.damping_min = 2.0; sparks.damping_max = 6.0
@@ -129,7 +108,7 @@ func _ready() -> void:
 	sg.set_color(0, Color(1.0, 1.0, 0.95, 1.0)); sg.set_color(1, Color(0.8, 0.15, 0.02, 0.0))
 	sg.add_point(0.25, Color(0.75, 0.95, 1.0, 1.0)); sg.add_point(0.55, Color(1.0, 0.7, 0.3, 0.9))
 	sparks.color_ramp = sg
-	smoke = _particles(18, 2.6, PFX.puff(false))
+	smoke = _particles(18, 2.6, PFX.smoke())
 	smoke.direction = Vector3.UP; smoke.spread = 25.0
 	smoke.initial_velocity_min = 1.5; smoke.initial_velocity_max = 4.0
 	smoke.gravity = Vector3(0, 2.0, 0); smoke.damping_min = 0.5; smoke.damping_max = 1.0
@@ -148,12 +127,11 @@ func _mi(m: Mesh, mat: Material) -> MeshInstance3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi); return mi
 
-func _particles(n: int, life: float, mat: Material) -> CPUParticles3D:
+func _particles(n: int, life: float, mat: ShaderMaterial) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
 	add_child(c)
 	c.amount = n; c.lifetime = life; c.local_coords = false; c.emitting = false
-	var q := QuadMesh.new(); q.material = mat; c.mesh = q
-	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	PFX.dress(c, mat)
 	return c
 
 static func _curve(a: float, b: float) -> Curve:
@@ -190,7 +168,7 @@ func strike(p: Vector3, n: Vector3, dir: Vector3, cam: Vector3, dt: float, R: fl
 	sparks.global_position = p + n * 0.3
 	sparks.direction = n
 	var ss := clampf(de * 0.0011, 0.06, 1.0)
-	sparks.scale_amount_min = ss * 0.5; sparks.scale_amount_max = ss
+	sparks.scale_amount_min = ss * 0.12; sparks.scale_amount_max = ss * 0.35
 	sparks.emitting = true
 	smoke.global_position = p + n * 0.8
 	smoke.direction = (n + Vector3.UP).normalized()
@@ -208,8 +186,6 @@ func strike(p: Vector3, n: Vector3, dir: Vector3, cam: Vector3, dt: float, R: fl
 ## Arcs running out over the skin from the burn: jagged, forking once, lying in the hull's tangent plane and lifted
 ## a little off it. The hull curves away, so an arc that reaches further is lifted more.
 func _crawl(p: Vector3, n: Vector3, u: Vector3, v: Vector3, r0: float, cam: Vector3) -> void:
-	crawl_mesh.clear_surfaces()
-	crawl_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for a in CRAWL:
 		var ang := _rng.randf() * TAU
 		var reach := r0 * _rng.randf_range(1.4, 2.6)
@@ -217,28 +193,20 @@ func _crawl(p: Vector3, n: Vector3, u: Vector3, v: Vector3, r0: float, cam: Vect
 		var dir2 := u * cos(ang) + v * sin(ang)
 		var side2 := n.cross(dir2)
 		var wander := 0.0
+		var bend := 0.0
 		for i in CRAWL_SEG + 1:
 			var f := float(i) / CRAWL_SEG
-			wander += _rng.randf_range(-0.35, 0.35)
+			bend = lerpf(bend, _rng.randf_range(-0.4, 0.4), 0.55)      # small kinks on a slow drift, as current runs
+			wander += bend * 0.35
 			var d := r0 * 0.3 + (reach - r0 * 0.3) * f
-			pts.append(p + dir2 * d + side2 * wander * r0 * 0.5 + n * (0.15 + 0.06 * d * d / maxf(r0, 0.5)))
-		var w := 0.03 + cam.distance_to(p) * 0.0007
-		var c := Color(0.6, 0.88, 1.0, _rng.randf_range(0.3, 0.6))
-		_ribbon(pts, w, c, cam)
-		if _rng.randf() < 0.5:
-			var k := _rng.randi_range(3, CRAWL_SEG - 3)
+			pts.append(p + dir2 * d + side2 * (wander + bend * 0.12) * r0 * 0.5 + n * (0.15 + 0.06 * d * d / maxf(r0, 0.5)))
+		var w := 0.025 + cam.distance_to(p) * 0.0006
+		var c := Color(0.6, 0.88, 1.0, _rng.randf_range(0.5, 0.95))
+		PFX.ribbon(pts, w, c, cam)
+		for q in _rng.randi_range(1, 2):
+			var k := _rng.randi_range(5, CRAWL_SEG - 6)
 			var fk: Array[Vector3] = [pts[k]]
 			var fd := (dir2 + side2 * _rng.randf_range(-1.2, 1.2)).normalized()
-			for j in 4: fk.append(fk[-1] + fd * reach * 0.12 + side2 * _rng.randf_range(-0.2, 0.2) * r0 + n * 0.03)
-			_ribbon(fk, w * 0.7, Color(c, c.a * 0.7), cam)
-	crawl_mesh.surface_end()
-
-func _ribbon(pts: Array[Vector3], w: float, c: Color, cam: Vector3) -> void:
-	for i in pts.size() - 1:
-		var a := pts[i]; var b := pts[i + 1]
-		var sa := (b - a).cross(cam - a).normalized() * w
-		var p0 := a - sa; var p1 := a + sa; var p2 := b + sa; var p3 := b - sa
-		for vv in [[p0, 0.0], [p1, 1.0], [p2, 1.0], [p0, 0.0], [p2, 1.0], [p3, 0.0]]:
-			crawl_mesh.surface_set_color(c)
-			crawl_mesh.surface_set_uv(Vector2(0, vv[1]))
-			crawl_mesh.surface_add_vertex(vv[0])
+			for j in 9: fk.append(fk[-1] + fd * reach * 0.05 + side2 * _rng.randf_range(-0.07, 0.07) * r0 + n * 0.015)
+			PFX.ribbon(fk, w * 0.6, Color(c, c.a * 0.7), cam)
+	PFX.ribbons_to(crawl_mesh)
