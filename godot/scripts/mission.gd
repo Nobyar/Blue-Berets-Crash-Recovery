@@ -1428,6 +1428,7 @@ func tracer(a: Vector3, b: Vector3, col: Color) -> void:
 
 ## A bullet or bolt striking home. what: "ground" kicks up a jet of the map's own dust with clods in it; "hull" throws
 ## sparks off metal; "flesh" is a fine mist and drops in the colour col; "bolt" is an energy bolt bursting in colour col.
+## Burst each emitter last: the first step runs at once, so anything set after it is missed by every particle.
 ## The emitters are kept and set off again round-robin, so a long burst from the .50 makes no new nodes.
 const HIT_POOL := 8
 var _hits := {}
@@ -1445,7 +1446,6 @@ func _hit(key: String, look: ShaderMaterial, n: int, life: float, p: Vector3, n_
 		c = pool[e[0] % HIT_POOL]; e[0] += 1
 	c.global_position = p
 	c.direction = n_dir
-	PFX.burst(c)
 	return c
 
 func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4), what := "ground") -> void:
@@ -1459,19 +1459,23 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4), what :
 			j.damping_min = 3.0; j.damping_max = 7.0
 			j.scale_amount_min = 0.22; j.scale_amount_max = 0.42; j.scale_amount_curve = CrashImpact._grow(0.5, 2.6)
 			j.color_ramp = CrashImpact._ramp([Color(d.r * 0.8, d.g * 0.8, d.b * 0.8, 0.8), Color(d.r * 0.95, d.g * 0.95, d.b * 0.95, 0.55), Color(d.r, d.g, d.b, 0.0)], 0.3)
+			PFX.burst(j)
 			var k := _hit("clods", PFX.smoke(), 10, 0.8, p, (n + Vector3.UP * 0.4).normalized())
 			k.spread = 38; k.initial_velocity_min = 1.5; k.initial_velocity_max = 5.5; k.gravity = Vector3(0, -9.8, 0)
 			k.scale_amount_min = 0.02; k.scale_amount_max = 0.07
 			k.color = Color(d.r * 0.32, d.g * 0.32, d.b * 0.32, 1.0)
+			PFX.burst(k)
 		"hull":
 			var s := _hit("sparks", PFX.spark(16.0), 16, 0.5, p, n)
 			s.spread = 55; s.initial_velocity_min = 3.0; s.initial_velocity_max = 14.0; s.gravity = Vector3(0, -9.8, 0)
 			s.scale_amount_min = 0.004; s.scale_amount_max = 0.011
 			s.color_ramp = CrashImpact._ramp([Color(3.0, 2.6, 1.8, 1.0), Color(2.4, 1.3, 0.4, 1.0), Color(1.0, 0.25, 0.05, 0.0)], 0.3)
+			PFX.burst(s)
 			var g := _hit("chip", PFX.smoke(), 4, 0.8, p + n * 0.05, n)
 			g.spread = 25; g.initial_velocity_min = 0.3; g.initial_velocity_max = 1.4; g.gravity = Vector3(0, 0.3, 0)
 			g.scale_amount_min = 0.12; g.scale_amount_max = 0.22; g.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
 			g.color_ramp = CrashImpact._ramp([Color(0.3 * lit, 0.3 * lit, 0.31 * lit, 0.5), Color(0.4 * lit, 0.4 * lit, 0.41 * lit, 0.3), Color(0.5 * lit, 0.5 * lit, 0.5 * lit, 0.0)], 0.3)
+			PFX.burst(g)
 		"flesh":
 			lit = maxf(lit, 0.25)
 			var c := Color(col.r * lit, col.g * lit, col.b * lit)
@@ -1480,19 +1484,23 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4), what :
 			m.damping_min = 3.0; m.damping_max = 6.0
 			m.scale_amount_min = 0.09; m.scale_amount_max = 0.2; m.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
 			m.color_ramp = CrashImpact._ramp([Color(c.r, c.g, c.b, 0.6), Color(c.r, c.g, c.b, 0.35), Color(c.r, c.g, c.b, 0.0)], 0.3)
+			PFX.burst(m)
 			var dr := _hit("drops", PFX.smoke(), 12, 0.7, p, (n + Vector3.UP * 0.4).normalized())
 			dr.spread = 40; dr.initial_velocity_min = 1.0; dr.initial_velocity_max = 4.0; dr.gravity = Vector3(0, -9.8, 0)
 			dr.scale_amount_min = 0.015; dr.scale_amount_max = 0.05
 			dr.color = Color(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0)
+			PFX.burst(dr)
 		"bolt":
 			var s := _hit("bolt", PFX.spark(12.0), 18, 0.6, p, n)
 			s.spread = 80; s.initial_velocity_min = 2.0; s.initial_velocity_max = 9.0; s.gravity = Vector3(0, -5.0, 0)
 			s.scale_amount_min = 0.006; s.scale_amount_max = 0.018
 			s.color_ramp = CrashImpact._ramp([Color(col.r * 3, col.g * 3, col.b * 3, 1.0), Color(col.r * 2, col.g * 2, col.b * 2, 1.0), Color(col.r, col.g, col.b, 0.0)], 0.35)
+			PFX.burst(s)
 			var g := _hit("bloom", PFX.glow(), 2, 0.22, p + n * 0.1, n)
 			g.spread = 10; g.initial_velocity_max = 0.2; g.gravity = Vector3.ZERO
 			g.scale_amount_min = 1.0; g.scale_amount_max = 1.6
 			g.color_ramp = CrashImpact._ramp([Color(col.r * 1.5, col.g * 1.5, col.b * 1.5, 1.0), Color(col.r, col.g, col.b, 0.6), Color(col.r, col.g, col.b, 0.0)], 0.3)
+			PFX.burst(g)
 
 ## What each species bleeds (the kill camera's colours).
 static func blood(kind: String) -> Color:
