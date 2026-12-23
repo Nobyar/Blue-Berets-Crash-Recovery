@@ -9,7 +9,9 @@ import numpy as np
 import trimesh
 from shapely.geometry import Polygon
 
-TILE = {'paint': 1.2, 'steel': 0.7, 'rubber': 0.5, 'canvas': 0.32, 'plastic': 0.4}   # metres a texture tile covers
+TILE = {'paint': 1.2, 'steel': 0.7, 'rubber': 0.5, 'canvas': 0.32, 'plastic': 0.4, 'concrete': 3.0, 'plaster': 2.6, 'wood': 1.1, 'thatch': 0.9, 'glass': 1.0}   # metres a texture tile covers
+
+CLOTH = np.array([2.33, 8.2]) / 0.32   # tent cloth: weave tiles per unit of its own picture
 
 # ------------------------------------------------------------------ transforms
 def T(x=0, y=0, z=0): M = np.eye(4); M[:3, 3] = x, y, z; return M
@@ -180,7 +182,7 @@ def split_long(V, F, size):
         mid = np.full(len(u), -1); mid[long] = len(V) + np.arange(long.sum()); V = np.concatenate([V, (V[u[long, 0]] + V[u[long, 1]]) / 2])
         out = []
         for (a, b, c), (ab, bc, ca) in zip(F, mid[inv].reshape(-1, 3)):
-            k = (ab >= 0) + (bc >= 0) + (ca >= 0)
+            k = int(ab >= 0) + int(bc >= 0) + int(ca >= 0)
             if k == 0: out.append((a, b, c)); continue
             if k == 3: out += [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]; continue
             while not (ab >= 0 and (k == 1 or bc >= 0)): a, b, c, ab, bc, ca = b, c, a, bc, ca, ab
@@ -218,24 +220,30 @@ class Kit:
     def share(s, name, src, origin, parent=None): s.node(name, origin, parent)['share'] = src
     def add(s, sh, cls, col=(1, 1, 1), M=None, node='main', angle=50, dirt=1.0, split=0.45, uv=None):
         """cls: a surface class, or 'tex:<name>' / 'raw:<name>' for a surface with its own UVs or no finishing."""
+        grain = None
+        if cls == 'wood':   # the grain runs along the piece's longest side
+            e = np.asarray(sh[0]).max(0) - np.asarray(sh[0]).min(0); g = np.zeros(3); g[int(np.argmax(e))] = 1; grain = g if M is None else M[:3, :3] @ g
         if M is not None: sh = xf(sh, M)
         V, F = np.asarray(sh[0], float), np.asarray(sh[1])
         if uv is None and split: V, F = split_long(V, F, split)
-        s.node(node)['parts'].append((V, F, cls, np.array(col, float), angle, dirt, uv))
+        if uv is None: t = V[F]; F = F[np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) > 1e-10]   # no slivers
+        s.node(node)['parts'].append((V, F, cls, np.array(col, float), angle, dirt, uv, grain))
     def world(s, name):
         o = np.zeros(3); n = name
         while n: o = o + s.nodes[n]['o']; n = s.nodes[n]['parent']
         return o
 
-    def write(s, path, ground=None, dust=(0.52, 0.45, 0.36), dust_k=0.35, dust_h=0.9, ao_dist=0.55, ao_k=0.85, rays=48, images=None, mats=None):
-        """ground: height of the ground plane under the model (occludes and throws dust up to dust_h above it)."""
+    def write(s, path, ground=None, dust=(0.52, 0.45, 0.36), dust_k=0.35, dust_h=0.9, ao_dist=0.55, ao_k=0.85, rays=48, images=None, mats=None, occluders=(), thin=0.0):
+        """ground: height of the ground plane under the model (occludes and throws dust up to dust_h above it), or a
+        function (x, z) -> heights, with the ground's own mesh among the occluders. thin: strips and rods slimmer than this cast no
+        occlusion (on big coarse walls they would only leave blotches at the nearest corner)."""
         # everything, in place, as the occluder
-        occ = []
+        occ = list(occluders)
         for n in s.order:
             src = s.nodes[s.nodes[n]['share'] or n]; o = s.world(n)
             for V, F, cls, *_ in src['parts']:
-                if not cls.startswith(('tex:', 'raw:')): occ.append(trimesh.Trimesh(V + o, F, process=False))
-        if ground is not None: occ.append(trimesh.Trimesh(np.array([[-40, ground, -40], [40, ground, -40], [40, ground, 40], [-40, ground, 40.0]]), [[0, 2, 1], [0, 3, 2]], process=False))
+                if not cls.startswith(('tex:', 'raw:')) and np.sort(np.ptp(V, axis=0))[1] >= thin: occ.append(trimesh.Trimesh(V + o, F, process=False))
+        if ground is not None and not callable(ground): occ.append(trimesh.Trimesh(np.array([[-40, ground, -40], [40, ground, -40], [40, ground, 40], [-40, ground, 40.0]]), [[0, 2, 1], [0, 3, 2]], process=False))
         scene = trimesh.util.concatenate(occ); inter = trimesh.ray.ray_pyembree.RayMeshIntersector(scene) if trimesh.ray.has_embree else scene.ray
         k = np.arange(rays) + 0.5; ph = np.arccos(np.sqrt(1 - k / rays)); th = np.pi * (1 + 5 ** 0.5) * k
         H = np.stack([np.sin(ph) * np.cos(th), np.sin(ph) * np.sin(th), np.cos(ph)], -1)   # cosine-weighted
@@ -245,17 +253,20 @@ class Kit:
             O = np.repeat(P + N * 0.004, rays, 0); loc, ri, _ = inter.intersects_location(O, D, multiple_hits=False)
             hit = np.zeros(len(O)); d = np.linalg.norm(loc - O[ri], axis=1); hit[ri] = np.clip(1 - d / ao_dist, 0, 1) ** 0.7
             return 1 - hit.reshape(-1, rays).mean(1)
-        G = {'asset': {'version': '2.0', 'generator': 'meshkit'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'root', 'children': []}], 'meshes': [], 'accessors': [], 'bufferViews': [], 'buffers': [], 'materials': []}
-        buf = bytearray(); mat_i = {}; ids = {}; mesh_of = {}; tris = 0; surf = 0; per = {}
+        G = {'asset': {'version': '2.0', 'generator': 'meshkit'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'root', 'children': []}], 'meshes': [], 'extensionsUsed': ['KHR_mesh_quantization'], 'accessors': [], 'bufferViews': [], 'buffers': [], 'materials': []}
+        buf = bytearray(); mat_i = {}; tex_i = {}; ids = {}; mesh_of = {}; tris = 0; surf = 0; per = {}
         def view(b, target=None):
             while len(buf) % 4: buf.append(0)
             v = {'buffer': 0, 'byteOffset': len(buf), 'byteLength': len(b)}
             if target: v['target'] = target
             buf.extend(b); G['bufferViews'].append(v); return len(G['bufferViews']) - 1
+        def q16(a): return np.round(np.clip(np.column_stack([a, np.zeros((len(a), 4 - a.shape[1]))]), -1, 1) * 32767).astype('<i2')   # directions: 8 bytes each
         def acc(a, ct, ty, target, mm=False, norm=False):
+            if ct == 5122: a = q16(a); norm = True
             d = {'bufferView': view(a.tobytes(), target), 'componentType': ct, 'count': len(a), 'type': ty}
             if mm: d['min'] = a.min(0).tolist(); d['max'] = a.max(0).tolist()
             if norm: d['normalized'] = True
+            if ct == 5122: G['bufferViews'][-1]['byteStride'] = 8
             G['accessors'].append(d); return len(G['accessors']) - 1
         for i, n in enumerate(s.order): ids[n] = i + 1
         for n in s.order:
@@ -265,7 +276,7 @@ class Kit:
             src = nd['share'] or n
             if src not in mesh_of and s.nodes[src]['parts']:
                 by = {}; o = s.world(src)
-                for V, F, cls, col, angle, dirt, uv in s.nodes[src]['parts']:
+                for V, F, cls, col, angle, dirt, uv, grain in s.nodes[src]['parts']:
                     if uv is not None:
                         t = V[F].reshape(-1, 3); fn = np.cross(V[F][:, 1] - V[F][:, 0], V[F][:, 2] - V[F][:, 0]); fn /= np.linalg.norm(fn, axis=1)[:, None]
                         by.setdefault(cls, []).append((t, np.repeat(fn, 3, 0), np.asarray(uv, float)[F].reshape(-1, 2), np.tile(col, (len(t), 1)), None)); continue
@@ -274,6 +285,9 @@ class Kit:
                     ax3 = np.repeat(ax, 3); sg3 = np.repeat(sg, 3); tile = TILE.get(cls, 1.0)
                     # box projection: U axis per face direction, V up (or along z on tops)
                     ua = np.array([[0, 0, -1.0], [1, 0, 0], [1, 0, 0]])[ax3]; ua = ua * np.where(ax3 == 1, 1, sg3)[:, None]; va = np.array([[0, -1.0, 0], [0, 0, 1], [0, -1, 0]])[ax3]
+                    if grain is not None:
+                        un = np.repeat(fn / np.maximum(np.linalg.norm(fn, axis=1), 1e-12)[:, None], 3, 0); d = grain / np.linalg.norm(grain); pr = d - un * (un @ d)[:, None]; l = np.linalg.norm(pr, axis=1); ok = l > 0.3
+                        ua = np.where(ok[:, None], pr / np.maximum(l, 1e-9)[:, None], ua); va = np.where(ok[:, None], np.cross(ua, un), va)
                     off = np.array([0.37, 0.71]) * (len(by.get(cls, [])) % 7); W = t + o
                     q = np.stack([(W * ua).sum(1), (W * va).sum(1)], -1) / tile + off
                     tan = ua - nn * (ua * nn).sum(1)[:, None]; tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-9)[:, None]
@@ -282,7 +296,7 @@ class Kit:
                     key = np.concatenate([np.round(W, 4), np.round(nn, 2)], 1); u, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1)
                     A = ao(W[ix], nn[ix])[inv]; c = np.tile(lin(col), (len(t), 1)); c = c * (1 - ao_k * (1 - A))[:, None] * (0.92 + 0.16 * vnoise(W, 1.7))[:, None]
                     if ground is not None and dirt > 0:
-                        h = np.clip(1 - (W[:, 1] - ground) / dust_h, 0, 1); up = np.clip(nn[:, 1], 0, 1)
+                        h = np.clip(1 - (W[:, 1] - (ground(W[:, 0], W[:, 2]) if callable(ground) else ground)) / dust_h, 0, 1); up = np.clip(nn[:, 1], 0, 1)
                         k_ = np.clip((h ** 1.3 * 0.9 + up * 0.22) * (0.35 + 1.0 * vnoise(W, 3.1, 5)), 0, 1) * dust_k * dirt
                         c = c * (1 - k_)[:, None] + lin(dust) * (0.35 + 0.65 * A)[:, None] * k_[:, None]
                     by.setdefault(cls, []).append((t, nn, q, srgb(c), np.column_stack([tan, hand])))
@@ -293,16 +307,19 @@ class Kit:
                     if TG is not None: key = np.concatenate([key, TG[:, 3:]], 1)
                     u, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1); f = inv.reshape(-1, 3)
                     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
-                    at = {'POSITION': acc(P[ix].astype('<f4'), 5126, 'VEC3', 34962, True), 'NORMAL': acc(N[ix].astype('<f4'), 5126, 'VEC3', 34962), 'TEXCOORD_0': acc(Q[ix].astype('<f4'), 5126, 'VEC2', 34962)}
-                    if TG is not None: at['TANGENT'] = acc(TG[ix].astype('<f4'), 5126, 'VEC4', 34962)
+                    at = {'POSITION': acc(P[ix].astype('<f4'), 5126, 'VEC3', 34962, True), 'NORMAL': acc(N[ix], 5122, 'VEC3', 34962), 'TEXCOORD_0': acc(Q[ix].astype('<f4'), 5126, 'VEC2', 34962)}
+                    if TG is not None: at['TANGENT'] = acc(TG[ix], 5122, 'VEC4', 34962)
                     if not cls.startswith(('tex:', 'raw:')): at['COLOR_0'] = acc(np.column_stack([np.clip(C[ix] * 255 + 0.5, 0, 255), np.full(len(ix), 255)]).astype('u1'), 5121, 'VEC4', 34962, norm=True)
+                    if cls.startswith('tex:cloth'): at['TEXCOORD_1'] = acc((Q[ix] * CLOTH).astype('<f4'), 5126, 'VEC2', 34962)   # weave detail
                     if cls not in mat_i:
                         mat_i[cls] = len(G['materials']); m = {'name': cls.split(':', 1)[1] if ':' in cls else 'S_' + cls}
                         m.update((mats or {}).get(cls, {}))
                         im = (images or {}).get(cls)
                         if im:
-                            G.setdefault('images', []).append({'bufferView': view(open(im, 'rb').read()), 'mimeType': 'image/png'}); G.setdefault('textures', []).append({'source': len(G['images']) - 1})
-                            m.setdefault('pbrMetallicRoughness', {'metallicFactor': 0, 'roughnessFactor': 0.7})['baseColorTexture'] = {'index': len(G['textures']) - 1}
+                            if im not in tex_i:   # one copy of each picture, however many materials show it
+                                d = open(im, 'rb').read(); tex_i[im] = len(G.setdefault('textures', [])); G.setdefault('images', []).append({'bufferView': view(d), 'mimeType': 'image/jpeg' if d[:2] == b'\xff\xd8' else 'image/png'}); G['textures'].append({'source': len(G['images']) - 1})
+                            m.setdefault('pbrMetallicRoughness', {'metallicFactor': 0, 'roughnessFactor': 0.7})['baseColorTexture'] = {'index': tex_i[im]}
+                            if 'emissiveTexture' in m: m['emissiveTexture'] = {'index': tex_i[im]}   # a lit screen shows its picture
                         G['materials'].append(m)
                     prims.append({'attributes': at, 'indices': acc(f.reshape(-1).astype('<u4'), 5125, 'SCALAR', 34963), 'material': mat_i[cls]}); tris += len(f); surf += 1; per[cls] = per.get(cls, 0) + len(f)
                 mesh_of[src] = len(G['meshes']); G['meshes'].append({'name': src, 'primitives': prims})
