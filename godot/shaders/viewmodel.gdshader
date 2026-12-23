@@ -17,6 +17,7 @@ uniform float bump = 0.6;
 uniform float scale = 9.0;                       // detail tiles per metre
 uniform float spec = 0.4;
 uniform float dust = 0.25;                       // pale dust settled in the open, dark grime in the gaps
+uniform vec3 fill = vec3(0.0);                   // soft light of its own, set from the hour and place (Viewmodel.light)
 varying vec3 op;
 varying vec3 on;
 
@@ -54,4 +55,11 @@ void fragment() {
 	SPECULAR = spec * mix(0.3, 1.0, ao);
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.35;
+	// The dark finishes go pure black indoors and at dusk. A broad light from the upper left and a rim from the right,
+	// both fixed to the view and worked out here, keep the shape and the surface readable at no cost in lights.
+	vec3 L = vec3(-0.42, 0.80, 0.43);
+	float key = pow(dot(NORMAL, L) * 0.5 + 0.5, 1.6);
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * clamp(NORMAL.x * 0.6 + NORMAL.y * 0.6 + 0.2, 0.0, 1.0);
+	float hl = pow(clamp(dot(NORMAL, normalize(L + VIEW)), 0.0, 1.0), mix(6.0, 60.0, 1.0 - ROUGHNESS));
+	EMISSION = fill * ao * (c * (0.18 + key) + (hl * (1.0 - ROUGHNESS) * 0.16 + rim * 0.05) * mix(0.35, 1.0, spec));
 }

@@ -40,6 +40,21 @@ const GLOVE_PALM := Color(0.15, 0.148, 0.145)
 const GLOVE_HARD := Color(0.13, 0.133, 0.14)
 static var _mats := {}
 
+## How strongly the weapon's own soft light shines (viewmodel.gdshader, fill): most under the bunker's lamps, less at
+## dusk, a little by day; at night the picture's exposure is up, so less again.
+const FILL_BUNKER := Vector3(1.4, 1.28, 1.1)
+const FILL_DUSK := Vector3(0.95, 0.84, 0.78)
+const FILL_NIGHT := Vector3(0.38, 0.42, 0.48)
+const FILL_DAY := Vector3(0.4, 0.4, 0.4)
+static var _fill := Vector3.ZERO
+static func light(day: float, night: float, under: float) -> void:
+	var f := FILL_DUSK.lerp(FILL_DAY, day).lerp(FILL_NIGHT, night).lerp(FILL_BUNKER, under)
+	if OS.has_environment("BB_VMFILL"): f = Vector3.ONE * float(OS.get_environment("BB_VMFILL"))
+	if f.distance_to(_fill) < 0.01: return
+	_fill = f
+	for m in _mats.values():
+		if m is ShaderMaterial: m.set_shader_parameter("fill", f)
+
 static func finish(id: String) -> Material:
 	if _mats.has(id): return _mats[id]
 	var m: Material
@@ -52,6 +67,7 @@ static func finish(id: String) -> Material:
 		for i in keys.size(): s.set_shader_parameter(keys[i], f[i + 1])
 		s.set_shader_parameter("tint2", GLOVE_PALM if id == "glove" else f[1])
 		s.set_shader_parameter("tint3", GLOVE_HARD if id == "glove" else f[1])
+		s.set_shader_parameter("fill", _fill)
 		m = s
 	elif id == "screen":
 		m = ShaderMaterial.new(); m.shader = load("res://shaders/vm_screen.gdshader")
