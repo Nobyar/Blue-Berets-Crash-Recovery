@@ -5,6 +5,9 @@ extends Node3D
 const SUMMON_T := 15.0
 const SPOT_FRAC := 0.55
 const SKY_R := 260.0
+const SKIN_RELIEF := 1.0   # strength of the hull plates' relief
+const DETAIL_M := 1.4      # metres one tile of the close-up scratches covers
+const HALO := 0.30         # brightness of the reptilian's heat haze
 const FALL_BAND := [380.0, 950.0]
 const FALL_CLEAR := 1.6   # the fall is steered at least this many hull radii, plus FALL_CLEAR_M, off any building
 const FALL_CLEAR_M := 25.0
@@ -45,6 +48,8 @@ var light_k := 1.0
 var spin := 0.0
 var lights: Array = []   # [material, i0, pulse, o0] for each material the JS flickers (named "L|i0|pulse|o0")
 var skins: Array[BaseMaterial3D] = []
+var halos: Array = []         # the reptilian's glow shells
+var _has_skin := true
 var hull_meshes: Array = []   # the craft model's meshes, for seating the wreck and finding the hatch   # hull and fitting materials, darkened when it wrecks
 var glow: OmniLight3D
 var hull: Node3D
@@ -88,14 +93,15 @@ func _build() -> void:
 	mdl.scale = Vector3.ONE * Core.CRAFT_SCALE
 	hull.add_child(mdl)
 	_take_lights(mdl)
-	for mi in mdl.find_children("*", "MeshInstance3D", true, false): hull_meshes.append(mi)
+	for mi in mdl.find_children("*", "MeshInstance3D", true, false):
+		if not mi in halos: hull_meshes.append(mi)
 	if species == "insectoid":
 		for d in 5:
 			var dn := Node3D.new(); add_child(dn)
 			var dm := Core.scene("res://models/craft_drone.glb")
 			dm.scale = Vector3.ONE * 0.55
 			dn.add_child(dm)
-			_take_lights(dm)
+			_has_skin = false; _take_lights(dm); _has_skin = true   # the drones' models carry no UVs worth using
 			drones.append(dn)
 	glow = OmniLight3D.new()
 	glow.light_color = lc
@@ -104,7 +110,7 @@ func _build() -> void:
 	glow.position = Vector3(0, -R * 0.2, 0)
 	add_child(glow)
 	for mi in find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if not mi in halos: (mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 ## Give this craft its own copies of the imported materials (so flicker and wreck damage don't leak into the next
 ## mission's craft) and sort them: flickering lights, additive glow shells, hull skin.
@@ -116,22 +122,18 @@ func _take_lights(root: Node) -> void:
 		for i in m3.mesh.get_surface_count():
 			var src := m3.mesh.surface_get_material(i) as BaseMaterial3D
 			if src == null: continue
+			if String(src.resource_name).begins_with("halo"):
+				_take_halo(m3, src)
+				break
 			if not seen.has(src):
 				var m := src.duplicate() as BaseMaterial3D
 				var nm := String(src.resource_name)
-				if nm.begins_with("halo"):
-					m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-					m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-					m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-					m.cull_mode = BaseMaterial3D.CULL_FRONT
-					m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-					m.disable_receive_shadows = true
-					nm = nm.substr(4)
+				_skin(m, nm)
 				if nm.begins_with("L|"):
 					var f := nm.split("|")
 					lights.append([m, float(f[1]), f[2] == "1", float(f[3])])
-					if m.albedo_texture: skins.append(m)   # the reptilian / nordic hull itself glows faintly
-				elif not m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+					if nm.ends_with("|skin"): skins.append(m)   # the reptilian / nordic hull itself glows faintly
+				else:
 					skins.append(m)
 					if species == "insectoid" and nm == "hull":
 						# the JS chitin is wet and iridescent with a strong green sheen (sheenColor 0x40ff90), which Godot's
@@ -140,16 +142,53 @@ func _take_lights(root: Node) -> void:
 						m.albedo_color = m.albedo_color.lerp(Color(0.2, 0.75, 0.42), 0.28)
 				seen[src] = m
 			m3.set_surface_override_material(i, seen[src])
-			if (seen[src] as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
-				m3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## The reptilian's heat haze: shells round the hull that are brightest against it and fade out to nothing at their own
+## edge (they used to be flat see-through capsules with a hard outline). Not part of the skin, so not in hull_meshes.
+func _take_halo(m3: MeshInstance3D, src: BaseMaterial3D) -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/craft_halo.gdshader")
+	m.set_shader_parameter("tint", src.albedo_color)
+	m3.set_surface_override_material(0, m)
+	m3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	halos.append(m3)
+
+## The hull's own skin (tools/gen_hulls.py): plates, scales or inlay on the model's UVs, and over everything a fine tile
+## of scratches, pits or pores laid on in the hull's own space, DETAIL_M across, that shows when you stand next to it.
+func _skin(m: BaseMaterial3D, nm: String) -> void:
+	var main := nm == "hull" or nm.ends_with("|skin")
+	if main and _has_skin:
+		m.albedo_texture = load("res://textures/hull_%s.png" % species)
+		m.normal_enabled = true
+		m.normal_texture = load("res://textures/hull_%s_n.png" % species)
+		m.normal_scale = SKIN_RELIEF
+		m.roughness_texture = m.albedo_texture
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_ALPHA
+		m.roughness = 0.95
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		if species == "nordic":   # its UVs are a plan view, stretched down the sides of the wing
+			m.uv1_triplanar = true; m.uv1_triplanar_sharpness = 4.0; m.uv1_scale = Vector3.ONE / 4.6
+	if not (main or nm == "hull_fit"): return
+	var k := "chitin" if species == "insectoid" else "metal"
+	m.normal_enabled = true
+	m.detail_enabled = true
+	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	m.detail_albedo = load("res://textures/hulldet_%s.png" % k)
+	m.detail_normal = load("res://textures/hulldet_%s_n.png" % k)
+	if main and _has_skin and species != "nordic": return   # tools/craft_prep.py gave these a second set of UVs: a third of the cost
+	m.uv2_triplanar = true
+	m.uv2_scale = Vector3.ONE * Core.CRAFT_SCALE / DETAIL_M
 
 ## Light levels as the JS sets them each frame: i0 x k, a slow breathing pulse on the grey's belly light, opacity for glow shells.
 func _set_lights(k: float) -> void:
 	var pulse := 0.5 + 0.5 * sin(t * 1.3)
 	for L in lights:
 		var m: BaseMaterial3D = L[0]
-		if L[3] > 0.0: m.albedo_color.a = L[3] * k * (0.8 + 0.2 * sin(t * 1.3))
-		else: m.emission_energy_multiplier = L[1] * k * ((0.12 + 0.88 * pulse * pulse) if L[2] else 1.0)
+		m.emission_energy_multiplier = L[1] * k * ((0.12 + 0.88 * pulse * pulse) if L[2] else 1.0)
+	for h: MeshInstance3D in halos:
+		h.visible = k > 0.01 and state != "wrecked"
+		(h.get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("level", HALO * k * (0.8 + 0.2 * sin(t * 1.3)))
 
 # ---------------------------------------------------------------- flight
 func _sky_spot(from_player: Vector3, ev: Dictionary) -> Vector3:

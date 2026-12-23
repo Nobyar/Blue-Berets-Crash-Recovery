@@ -2391,6 +2391,25 @@ func _craft_shot(a: Array) -> void:
 	cam.current = true
 	for k in 5: await get_tree().process_frame
 	await _save(a[2])
+	# <name>_close: the hull from five metres; <name>_night: the first view again after dark
+	if a.size() > 5 and a[5] == "more":
+		var d := (cam.position - ctr).normalized()
+		var from := cam.position
+		var hit := INF
+		for mi: MeshInstance3D in c.hull_meshes:
+			var inv: Transform3D = mi.global_transform.affine_inverse()
+			var r = mi.mesh.generate_triangle_mesh().intersect_ray(inv * from, (inv.basis * -d).normalized())
+			if not r.is_empty(): hit = minf(hit, from.distance_to(mi.global_transform * (r["position"] as Vector3)))
+		cam.position = from - d * (hit - 5.0)
+		for k in 5: await get_tree().process_frame
+		var t1 := Time.get_ticks_usec()
+		for k in 20: await get_tree().process_frame
+		print("CRAFT %s five metres off: %.1f ms a frame, %d draws" % [a[1], (Time.get_ticks_usec() - t1) / 20000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
+		await _save((a[2] as String).replace(".png", "_close.png"))
+		cam.position = from
+		world.tod = 23.0; world.update_time(0.0)
+		for k in 5: await get_tree().process_frame
+		await _save((a[2] as String).replace(".png", "_night.png"))
 	get_tree().quit()
 
 ## The breach point on each species' wreck as the player walks up to it: --hatch <outdir> [species,...] [seed]
@@ -5308,7 +5327,7 @@ func _crashcost_test(a: Array) -> void:
 	for t in slow.slice(0, 6):
 		var parts: Array = []
 		for k in t[2]: if t[2][k] > 1000: parts.append("%s %.1f" % [k, t[2][k] / 1000.0])
-		print("crashcost tick %.1f ms (%s, craft %s): %s" % [t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
+		print("crashcost tick #%d %.1f ms (%s, craft %s): %s" % [ticks.find(t), t[0] / 1000.0, t[1], t[3], ", ".join(parts)])
 	print("crashcost %s %s: %d ticks, wreck settled at tick %d, worst %.1f ms, time in ticks over 8 ms %.0f ms" % [map_sel, sp_sel, ticks.size(), settled_at, slow[0][0] / 1000.0, over])
 	print("CRASHCOST DONE")
 	get_tree().quit()

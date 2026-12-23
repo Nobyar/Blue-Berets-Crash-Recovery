@@ -2,21 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dwdi17figrsxn"
-valid=false
-generator_parameters={
-"md5": "604866d69ba88dbe578d849c76180d36"
+uid="uid://4p36aj2d8ocw"
+path="res://.godot/imported/hull_grey.png-7451015387ebefed8d4dae8970db2170.ctex"
+metadata={
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://models/craft_grey_2.jpg"
+source_file="res://textures/hull_grey.png"
+dest_files=["res://.godot/imported/hull_grey.png-7451015387ebefed8d4dae8970db2170.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
