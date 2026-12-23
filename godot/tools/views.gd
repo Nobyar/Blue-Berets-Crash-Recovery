@@ -1,6 +1,6 @@
 extends SceneTree
 ## Landscape stills: a fixed set of viewpoints on a map (tools/views.json), rendered in one run, with the time each
-## frame took and how much the picture shimmers when the camera creeps 2 cm (mean change per pixel, 0-255).
+## frame took and the picture's mean brightness (0-255). BB_NOSAVE=1: timings only.
 ##   xvfb-run godot --rendering-driver opengl3 --path godot -s tools/views.gd -- <map> <outdir> [name,name...]
 ## BB_PRESET=low|medium|high|ultra picks the quality preset (default high).
 
@@ -50,22 +50,12 @@ func _run() -> void:
 		for i in 3: await RenderingServer.frame_post_draw
 		var ms := (Time.get_ticks_usec() - t0) / 3000.0
 		var im := root.get_texture().get_image()
-		im.save_jpg("%s/%s_%s.jpg" % [out, map, v.name], 0.92)
-		cam.position += cam.basis.x * 0.02 + cam.basis.z * -0.02
-		for i in 2: await RenderingServer.frame_post_draw
-		var im2 := root.get_texture().get_image()
-		print("VIEW %-10s %-12s %7.1f ms  shimmer %.2f  mean %.0f" % [map, v.name, ms, _diff(im, im2), _mean(im)])
+		if OS.get_environment("BB_NOSAVE") == "": im.save_jpg("%s/%s_%s.jpg" % [out, map, v.name], 0.92)
+		print("VIEW %-10s %-12s %7.1f ms  mean %.0f" % [map, v.name, ms, _mean(im)])
 	quit()
 
-func _diff(a: Image, b: Image) -> float:
-	a.convert(Image.FORMAT_L8); b.convert(Image.FORMAT_L8)
-	var p := a.get_data(); var q := b.get_data()
-	var s := 0; var n := 0
-	# the lower half of the frame: the ground
-	for i in range(p.size() / 2, p.size(), 3): s += absi(p[i] - q[i]); n += 1
-	return float(s) / n
-
 func _mean(a: Image) -> float:
+	a.convert(Image.FORMAT_L8)
 	var p := a.get_data(); var s := 0
 	for i in range(0, p.size(), 7): s += p[i]
 	return float(s) / (p.size() / 7)

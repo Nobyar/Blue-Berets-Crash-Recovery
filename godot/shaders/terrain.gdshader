@@ -22,7 +22,7 @@ uniform float strip = 0.0;        // 1: the crash furrow's mesh, all turned eart
 uniform vec4 hole = vec4(1e9, 1e9, 1e9, 1e9);   // stairwell opening down to the bunker: x0, z0, x1, z1
 uniform vec4 scorch[8];           // burnt ground: x, z, radius, strength
 uniform int scorch_n = 0;
-uniform float detail = 1.0;       // 0: no close-up relief (lowest preset)
+uniform float detail = 1.0;       // how far out the close-up relief reaches (Settings.QUALITY relief; 1 = 120 m)
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -59,8 +59,8 @@ void fragment() {
 	vec2 uv = wpos.xz;
 	vec2 dx = dFdx(uv), dy = dFdy(uv);
 	float dist = length(VERTEX);
-	float near = 1.0 - smoothstep(22.0, 95.0, dist);
-	float relief = detail * (1.0 - smoothstep(35.0, 120.0, dist));
+	float near = 1.0 - smoothstep(22.0, 95.0, dist / sqrt(detail));
+	float relief = 1.0 - smoothstep(35.0, 120.0, dist / detail);
 	vec4 p2 = texture(pack, uv / 31.0);
 	vec4 p3 = texture(pack, uv / 290.0);
 	vec3 N = normalize(wnrm);
@@ -148,7 +148,7 @@ void fragment() {
 		rn += mix(vec3(0.0, bn.y, bn.x), vec3(bn.x, bn.y, 0.0), side);
 		vec3 rcol = rock_col * rc * 2.0 * mix(vec3(1.0), big, 0.8) * (0.85 + 0.3 * p3.g);
 		col = mix(col, rcol, rk);
-		nw = mix(nw, N + rn * 1.25 * detail, rk);
+		nw = mix(nw, N + rn * 1.25, rk);
 		rough = mix(rough, 0.85, rk);
 		water *= 1.0 - rk;
 	}

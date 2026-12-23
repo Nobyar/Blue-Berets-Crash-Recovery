@@ -42,6 +42,8 @@ func apply_quality(q: Dictionary) -> void:
 		sun.directional_shadow_max_distance = float(q.sdist)
 		# two splits: the near one over the first fifth (the player, team and trucks), the far one the rest
 		sun.directional_shadow_split_1 = 0.06 if int(q.splits) >= 4 else 0.2
+	for m in [terrain_mat, strip_mat]:
+		if m: m.set_shader_parameter("detail", float(q.get("relief", 1.0)))
 	if plants: plants.set_quality(float(q.prange), bool(q.pshadow))
 	for fob in find_children("*", "Node3D", false, false):
 		if fob.has_method("set_light_shadows"): fob.set_light_shadows(bool(q.lshadow))
