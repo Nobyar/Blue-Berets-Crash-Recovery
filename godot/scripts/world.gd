@@ -25,10 +25,12 @@ const NEAR_CELL := 16.0
 const NEAR_PAD := 3.0
 var _near := {}
 var _near_n := -1
+var _near_last = null
 const _NONE := []
 func near(p: Vector3) -> Array:
-	if _near_n != colliders.size():
+	if _near_n != colliders.size() or (_near_n > 0 and not is_same(_near_last, colliders[-1])):
 		_near_n = colliders.size()
+		_near_last = colliders[-1] if _near_n > 0 else null
 		_near.clear()
 		for c in colliders:
 			var r: float = c.rad + NEAR_PAD
