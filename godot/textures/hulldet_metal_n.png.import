@@ -2,25 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bshm1ee0xxj8r"
-path="res://.godot/imported/craft_insectoid_1.jpg-2d80bb3f33611bb49c027ce6c2fa92a4.ctex"
+uid="uid://8d5rdefu1uh0"
+path="res://.godot/imported/hulldet_metal_n.png-4b50bd7faa8a7be34737abf7e094a246.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "578c962b87bf211ad7b2f2bf76002766"
 }
 
 [deps]
 
-source_file="res://models/craft_insectoid_1.jpg"
-dest_files=["res://.godot/imported/craft_insectoid_1.jpg-2d80bb3f33611bb49c027ce6c2fa92a4.ctex"]
+source_file="res://textures/hulldet_metal_n.png"
+dest_files=["res://.godot/imported/hulldet_metal_n.png-4b50bd7faa8a7be34737abf7e094a246.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

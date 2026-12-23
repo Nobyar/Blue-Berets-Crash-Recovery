@@ -2,21 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c0rnoyc5k348e"
-valid=false
-generator_parameters={
-"md5": "d3f9978223899930651919819dfbb87c"
+uid="uid://d0d0hr71uqaey"
+path="res://.godot/imported/hull_insectoid_n.png-402b67665ad24af6fcbce6a8592ba0be.ctex"
+metadata={
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://models/craft_nordic_2.jpg"
+source_file="res://textures/hull_insectoid_n.png"
+dest_files=["res://.godot/imported/hull_insectoid_n.png-402b67665ad24af6fcbce6a8592ba0be.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

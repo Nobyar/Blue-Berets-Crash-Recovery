@@ -2,25 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c7670limb6g2k"
-path="res://.godot/imported/craft_insectoid_2.jpg-f985f7b0b363a6e376b733fab3ed79db.ctex"
+uid="uid://bxigu4ee0ucqr"
+path="res://.godot/imported/hull_reptilian.png-78170c41444091ad36827c564062af20.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "6ed7706b193c94f246b65b0aeb9f0800"
 }
 
 [deps]
 
-source_file="res://models/craft_insectoid_2.jpg"
-dest_files=["res://.godot/imported/craft_insectoid_2.jpg-f985f7b0b363a6e376b733fab3ed79db.ctex"]
+source_file="res://textures/hull_reptilian.png"
+dest_files=["res://.godot/imported/hull_reptilian.png-78170c41444091ad36827c564062af20.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

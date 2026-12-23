@@ -2,25 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bl4xiut6kt6au"
-path="res://.godot/imported/craft_nordic_0.jpg-211d2b68d76a4a3551a30d0bed066eec.ctex"
+uid="uid://bcvyl6al6vww1"
+path="res://.godot/imported/hull_reptilian_n.png-7dfb24e33192f62ef78f2acd360139e3.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "1400294d494c0a776d0be78397c64f29"
 }
 
 [deps]
 
-source_file="res://models/craft_nordic_0.jpg"
-dest_files=["res://.godot/imported/craft_nordic_0.jpg-211d2b68d76a4a3551a30d0bed066eec.ctex"]
+source_file="res://textures/hull_reptilian_n.png"
+dest_files=["res://.godot/imported/hull_reptilian_n.png-7dfb24e33192f62ef78f2acd360139e3.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
