@@ -711,6 +711,7 @@ func _fire(wd: Dictionary) -> void:
 		var ch: Char = res.char
 		var dmg: float = wd.dmg * (2.2 if res.part == "head" else (0.7 if res.part == "legs" else 1.0))
 		G.stats.hits = G.stats.get("hits", 0) + 1
+		if G.hud: G.hud.hit_head = res.part == "head"
 		if G.mission: G.mission.damage_char(ch, dmg, dir, "player")
 	elif res.has("ground") and G.mission:
 		G.mission.impact_fx(res.point, res.normal)
@@ -998,8 +999,9 @@ func _tick_click() -> void:
 	_click.pitch_scale = randf_range(0.9, 1.15)
 	_click.play()
 
-func hurt(dmg: float, _src: String = "") -> void:
+func hurt(dmg: float, _src: String = "", from := Vector3.INF) -> void:
 	if dead or G.god: return
+	if G.hud and from != Vector3.INF: G.hud.hurt_from(from, dmg)
 	hp -= dmg
 	last_hurt = G.t
 	hurt_flash = minf(1.0, hurt_flash + dmg / 30.0)

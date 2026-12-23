@@ -81,6 +81,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
+	if args.size() > 0 and args[0] == "--hud": await _hud_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
 	if args.size() > 0 and args[0] == "--exit": await _exit_test(args); return
@@ -809,6 +810,57 @@ func _brief_test(a: Array) -> void:
 
 ## Debrief exit on every input: --debrief [map]. Finishes a sortie, then checks that a tap too soon is ignored and a
 ## tap, a click and Enter each take you back to the main menu.
+## Every state of the HUD, one still each, and the hit mark and damage arcs through the real damage calls:
+## run.sh [--resolution WxH] -- --hud <map> [out]; BB_UI_TOUCH=1 for the phone layout.
+func _hud_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"; sp_sel = "grey"
+	var out: String = a[2] if a.size() > 2 else "/tmp/hud"
+	DirAccess.make_dir_recursive_absolute(out)
+	await _start_game()
+	var P = G.player
+	var fails := []
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	world.tod = 10.0; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	await _step(20)
+	playing = false; set_process(false); hud.set_process(false); Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var say := func(role: String, t: String): hud.radio_line({"role": role, "text": t}); hud.radio_t = 0.5
+	var snap := func(n: String, dt := 0.0):
+		hud._process(dt)
+		await _save("%s/%s.png" % [out, n])
+	hud.slots_t = 2.0
+	say.call(G.ROLES.keys()[1], "Eyes on the craft. It is holding over the ridge, no lights, no sound, and the birds have stopped.")
+	await snap.call("1_carbine")
+	hud.radio_line({}); hud.radio_t = 1.0
+	# hits and damage through the game's own calls
+	var foe: Char = G.aliens[0] if G.aliens.size() > 0 else null
+	if foe:
+		foe.hp = 60.0; hud.hit_t = 0.0
+		G.mission.damage_char(foe, 10, Vector3.FORWARD, "player")
+		if hud.hit_t <= 0.0 or hud.hit_kill: fails.append("no hit mark")
+	var c0: Vector3 = P.cam.global_position; var cb: Basis = P.cam.global_basis
+	P.hurt(22.0, "bolt", c0 - cb.x * 30.0)
+	P.hurt(22.0, "blast", c0 + cb.z * 20.0 + cb.x * 20.0)
+	if hud.hurts.size() != 2: fails.append("damage arcs %d, not 2" % hud.hurts.size())
+	P.hurt_flash = 0.0; P.ammo[0] = 6; hud.hit_t = 0.3; hud.hit_kill = false
+	await snap.call("2_hit")
+	hud.hit_head = true; hud.hit(true)
+	P.hp = 24.0; P.ammo[0] = 0; P.reload_t = 0.7; P.stamina = 40.0; hud.stam_a = 1.0
+	await snap.call("3_kill_low_reload")
+	hud.hurts.clear(); hud.hit_t = 0.0; P.hp = 100.0; P.stamina = 100.0; P.reload_t = 0.0; P.ammo[0] = 30
+	for w in (range(1, P.WEAPONS.size()) if a.size() < 4 else []):   # a fourth argument skips the other weapons
+		P.select(w); P.swap_t = 0.0; P.tick(1.0 / 60.0)
+		P.radm.on = P.WEAPONS[w].id == "rad"
+		if P.WEAPONS[w].id == "emitter": G.craft.dis = 38.0; P.beam_on = true; P.on_target = true
+		if P.WEAPONS[w].id == "designator": P.beam_on = false; P.des = 1.7; P.des_on_target = true
+		await snap.call("4_" + P.WEAPONS[w].id)
+	P.select(0); G.phase = "done"; hud.debrief()
+	for i in 4: hud._process(0.0); await get_tree().process_frame
+	await snap.call("5_debrief")
+	print("HUD ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
 func _debrief_test(a: Array) -> void:
 	map_sel = a[1] if a.size() > 1 else "desert"
 	await _start_game()
@@ -3934,7 +3986,8 @@ func _gunbtn_test(a: Array) -> void:
 	if H.gun_rect.size == Vector2.ZERO: fails.append("no button at the tailgate")
 	# a tap on it
 	var c: Vector2 = H.gun_rect.get_center()
-	var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = c; ev.pressed = true
+	var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = get_tree().root.get_final_transform() * c;   # raw input is in window pixels
+	ev.pressed = true
 	G.controls.touch_on()
 	Input.parse_input_event(ev)
 	await get_tree().process_frame
@@ -3948,7 +4001,7 @@ func _gunbtn_test(a: Array) -> void:
 	for i in 3: await get_tree().process_frame
 	print("gunbtn: on the gun, leave button %s" % [H.gun_rect])
 	if H.gun_rect.size == Vector2.ZERO: fails.append("no leave button")
-	ev.position = H.gun_rect.get_center(); Input.parse_input_event(ev)
+	ev.position = get_tree().root.get_final_transform() * H.gun_rect.get_center(); Input.parse_input_event(ev)
 	await get_tree().process_frame
 	Input.parse_input_event(up)
 	for i in 6: await get_tree().process_frame

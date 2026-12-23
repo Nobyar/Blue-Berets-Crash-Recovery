@@ -369,7 +369,7 @@ class TouchHud extends Control:
 			_: ctrl.vhit[a] = true; ctrl.vheld[a] = true
 
 	func _process(_dt: float) -> void:
-		var want: bool = G.phase != "menu" and G.player != null and not (G.main and G.main.paused)
+		var want: bool = G.phase != "menu" and G.phase != "done" and G.player != null and not (G.main and G.main.paused)
 		if visible != want: visible = want
 		if visible: queue_redraw()
 
