@@ -56,8 +56,10 @@ var dew_grace := 0.0
 var on_target := false
 var lean := 0.0
 var land := 0.0
+var land_was := 0.0
 var swap_t := 0.0
-var throw_t := 0.0   # the arm dipping as a grenade leaves the hand
+var motion := VmMotion.new()   # how the weapon in hand moves
+var trig_k := 0.0              # the trigger finger, 0..1
 var swing_t := -1.0   # seconds into the current knife attack, < 0 when the knife is at rest
 var swing_n := 0      # attacks so far: picks slash, backhand or jab in turn
 var frozen := 0.0
@@ -66,7 +68,6 @@ var swx := 0.0   # weapon sway from mouse motion, as P.swx / P.swy
 var swy := 0.0
 var sp_k := 0.0
 var last_shot := -99.0
-var vm_t := 0.0
 var frags := 3
 var flashes := 3
 var grenades := []
@@ -163,6 +164,7 @@ func select(i: int) -> void:
 	w = i
 	for k in vms.size(): vms[k].visible = k == i
 	swap_t = 0.35
+	motion.raise()
 	reload_t = 0.0
 	swing_t = -1.0
 	beam_on = false
@@ -558,8 +560,8 @@ func scope_eye() -> Vector2:
 	var o := Vector2(-swx * 4.0 + sin(bob) * 0.1 * spd, -swy * 4.0 + (0.5 - 0.5 * cos(2.0 * bob)) * 0.14 * spd + kick * 0.18)
 	return o.limit_length(0.35)
 
-## Weapon pose: hip / aimed position, bob, sway, sprint, swap, kick, reload and knife swing, as updateViewmodel() in
-## 04_chars.js, with the magazine change from reloadMag().
+## Weapon pose: hip / aimed position, bob, sprint carry and knife swing; recoil, lag, landing, the raise and the
+## magazine change come from VmMotion.
 const ADS_SWAY := 0.15
 ## Sprint carry per weapon, at a full sprint: [position offset m, rotation rad (pitch, yaw, roll)]. Long guns drop to
 ## a low ready with the muzzle down and turned in across the chest, canted onto their side; the pistol tucks low and in
@@ -571,37 +573,43 @@ const SPRINT_POSE := {
 	"knife": [Vector3(-0.02, -0.06, 0.04), Vector3(-0.3, 0.2, 0.15)],
 }
 func _viewmodel(dt: float, wd: Dictionary) -> void:
-	vm_t += dt
 	var g: Node3D = vms[w]
 	var a := ads * ads * (3.0 - 2.0 * ads)   # the gun eases off the hip and settles onto the sights
 	var ad: Vector3 = g.get_meta("ads")
 	for r in Viewmodel.parts(g, "rear"): r.visible = a < 0.72
 	var rt: float = wd.get("rt", 1.0)
 	var ru := clampf(1.0 - reload_t / rt, 0.0, 1.0) if reload_t > 0 else -1.0
-	var rl := sin(minf(1.0, ru / 0.85) * PI) * 0.7 if ru >= 0 else 0.0
-	var seat := sin((ru - 0.7) / 0.1 * PI) if ru > 0.7 and ru < 0.8 else 0.0
-	_reload_mag(g, ru)
+	var dry: bool = wd.has("mag") and ammo[w] == 0
+	var rl := VmMotion.cant(ru)
+	var seat := VmMotion.seat(ru, dry)
+	var v2 := vel.rotated(Vector3.UP, -yaw)
+	motion.step(dt, Vector2(swx, swy), Vector3(v2.x, 0, v2.z), land if land > land_was else 0.0, beam_on)
+	land_was = land
+	trig_k = move_toward(trig_k, 1.0 if (_lmb or (G.controls and G.controls.fire)) and not sprinting else 0.0, dt * 14.0)
+	motion.parts(g, wd.id, ru, dry, trig_k)
 	var spd := Vector2(vel.x, vel.z).length()
 	var bk := minf(1.0, spd / 4.0)
-	var idle := sin(vm_t * 1.4) * 0.003
 	# the gun swings with the stride: across and back once per two steps, down as each foot lands (as the head)
-	var bobx := sin(bob) * lerpf(0.008, 0.02, sp_e) * (1.0 - a) * bk
+	var bobx := sin(bob) * lerpf(0.009, 0.02, sp_e) * (1.0 - a) * bk
 	var boby := (0.5 - 0.5 * cos(2.0 * bob)) * lerpf(0.008, 0.016, sp_e) * (1.0 - a) * bk
 	var sp: Array = SPRINT_POSE.get(wd.id, SPRINT_POSE.rifle)
 	var spp: Vector3 = sp[0] * sp_e
 	var spr: Vector3 = sp[1] * sp_e
-	# at a run the hands rock the gun about its grip in step with the feet
-	var rock := sin(bob) * sp_e * bk
-	var kick := maxf(0.0, 1.0 - (G.t - last_shot) * 9.0)
+	# at a run the hands rock the gun about its grip in step with the feet; at a walk just enough to give it weight
+	var rock := sin(bob) * bk * lerpf(0.16 * (1.0 - a), 1.0, sp_e)
+	var e := VmMotion.ease01(a)
+	var arc := sin(e * PI)                 # up to the eye in a shallow arc, rolling level, not along a ruler
 	var swk := 1.0 - a * (1.0 - ADS_SWAY)
-	var mel := throw_t
+	var lk := motion.look.x * swk
 	var ks := _knife_swing(dt) if wd.get("melee", false) else []
-	g.position = Vector3(lerpf(0.2, ad.x, a) + bobx + swx * swk + spp.x,
-		lerpf(-0.2, ad.y, a) - boby + idle + swy * swk - rl * 0.16 + seat * 0.012 - swap_t * 0.3 + spp.y - sin(land * PI) * 0.03,
-		lerpf(-0.42, ad.z, a) + kick * 0.035 - mel * 0.25 + spp.z)
-	g.rotation = Vector3(rl * 0.6 + swy * 2.0 * swk - kick * 0.04 * (1.0 - a * 0.6) + spr.x + mel * 0.5 + absf(rock) * 0.05,
-		swx * 2.0 * swk + spr.y + rl * 0.3 + rock * 0.07,
-		rl * 0.5 + swx * 1.5 * swk - mel * 0.8 + spr.z + rock * 0.1)
+	g.position = Vector3(lerpf(0.2, ad.x, e) + bobx + lk.y - rl * 0.05,
+		lerpf(-0.2, ad.y, e) - boby + lk.x + rl * 0.045 + seat * 0.014 - arc * 0.012,
+		lerpf(-0.42, ad.z, e) + rl * 0.03) + spp + motion.pos(a)
+	g.rotation = Vector3(rl * 0.34 + lk.x * 2.0 + seat * 0.05 + absf(rock) * 0.05,
+		lk.y * 2.0 + rl * 0.2 + rock * 0.07,
+		-rl * 0.42 + lk.y * 1.5 + arc * 0.07 + rock * 0.1) + spr + motion.rot(a)
+	if ks.size() == 0 and wd.get("melee", false) and motion.throw_t < 0.3:   # no left hand in view to throw with: the arm dips
+		g.position.y -= sin(motion.throw_t / 0.3 * PI) * 0.1
 	if ks.size() > 0:
 		# the arm turns about the elbow, then the hand about the grip (the model's origin)
 		var eb := Basis.from_euler(ks[1])
@@ -668,18 +676,6 @@ func _knife_swing(dt: float) -> Array:
 		out.append(k1[c] * (2 * u3 - 3 * u2 + 1) + m1 * (u3 - 2 * u2 + u) + k2[c] * (-2 * u3 + 3 * u2) + m2 * (u3 - u2))
 	return out
 
-func _reload_mag(g: Node3D, ru: float) -> void:
-	var m := Viewmodel.part(g, "mag")
-	if m == null: return
-	var y0: float = g.get_meta("mag_y0")
-	var drop: float = g.get_meta("mag_drop")
-	m.visible = true
-	if ru < 0.14: m.position.y = y0
-	elif ru < 0.3: var k := (ru - 0.14) / 0.16; m.position.y = y0 - drop * k * k
-	elif ru < 0.45: m.visible = false
-	elif ru < 0.75: var k2 := (ru - 0.45) / 0.3; m.position.y = y0 - drop * (1.0 - k2) * (1.0 - k2)
-	else: m.position.y = y0
-
 # ---------------------------------------------------------------- weapons
 func _weapons(dt: float) -> void:
 	for i in WEAPONS.size():
@@ -693,7 +689,6 @@ func _weapons(dt: float) -> void:
 	var trig := _lmb or (c != null and c.fire)
 	if c != null and c.fire_pressed: _lmb_pressed = true
 	fire_cd -= dt
-	throw_t = maxf(0.0, throw_t - dt * 4.0)
 	muzzle_light.light_energy = maxf(0.0, muzzle_light.light_energy - dt * 60.0)
 	muzzle_flash.tick(dt)
 	beam_on = false
@@ -715,7 +710,12 @@ func _weapons(dt: float) -> void:
 			_melee()
 		return
 	if reload_t > 0:
+		var r0: float = 1.0 - reload_t / wd.rt
 		reload_t -= dt
+		var r1: float = 1.0 - reload_t / wd.rt
+		# the sounds go with the hands
+		if r0 < VmMotion.R_SEAT and r1 >= VmMotion.R_SEAT: G.sfx("magin", Vector3.INF, -6)
+		if ammo[w] == 0 and r0 < VmMotion.R_BOLT and r1 >= VmMotion.R_BOLT: G.sfx("slide", Vector3.INF, -8)
 		if reload_t <= 0:
 			var need: int = wd.mag - ammo[w]
 			var take: int = mini(need, reserve[w])
@@ -724,12 +724,11 @@ func _weapons(dt: float) -> void:
 	if hit(KEY_R) and ammo[w] < wd.mag and reserve[w] > 0:
 		reload_t = wd.rt
 		G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
-		get_tree().create_timer(wd.rt * 0.6).timeout.connect(func(): G.sfx("magin", Vector3.INF, -6))
 		return
 	var want: bool = trig and (wd.auto or _lmb_pressed or not _lmb)
 	if want and fire_cd <= 0 and swap_t <= 0 and not sprinting:
 		if ammo[w] <= 0:
-			if reserve[w] > 0: reload_t = wd.rt; G.sfx("magout", Vector3.INF, -6)
+			if reserve[w] > 0: reload_t = wd.rt; G.sfx("magout" if wd.id != "pistol" else "pmagout", Vector3.INF, -6)
 			fire_cd = 0.25
 			return
 		if not wd.auto and not _lmb_pressed and _lmb: return
@@ -740,6 +739,7 @@ func _fire(wd: Dictionary) -> void:
 	last_shot = G.t
 	ammo[w] -= 1
 	shot_n += 1
+	motion.kick(wd.id, ads)
 	G.stats.shots = G.stats.get("shots", 0) + 1
 	var rp: float = RECOIL_PAT[shot_n % RECOIL_PAT.size()]
 	rec_p += wd.rec[0] * (1.0 - ads * 0.4)
@@ -880,7 +880,7 @@ func _throw(type: String) -> void:
 	var o := cam.global_position + d * 0.5
 	var m := Mk.sphere(G.root3d, 0.05, Mk.mat(Color(0.23, 0.25, 0.19) if type == "frag" else Color(0.54, 0.55, 0.56), 0.6), o)
 	grenades.append({"p": o, "v": d * 17.0 + vel + Vector3(0, 3.5, 0), "fuse": 3.4 if type == "frag" else 2.2, "type": type, "m": m})
-	throw_t = 0.6
+	motion.throw()
 
 func _grenades(dt: float) -> void:
 	whiteout = maxf(0.0, whiteout - dt * 0.6)

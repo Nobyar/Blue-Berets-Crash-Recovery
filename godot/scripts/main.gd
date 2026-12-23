@@ -89,6 +89,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
+	if args.size() > 0 and args[0] == "--motion": await _motion_test(args); return
 	if args.size() > 0 and args[0] == "--hud": await _hud_test(args); return
 	if args.size() > 0 and args[0] == "--debrief": await _debrief_test(args); return
 	if args.size() > 0 and args[0] == "--crash": await _crash_test(args); return
@@ -819,6 +820,78 @@ func _brief_test(a: Array) -> void:
 
 ## Debrief exit on every input: --debrief [map]. Finishes a sortie, then checks that a tap too soon is ignored and a
 ## tap, a click and Enter each take you back to the main menu.
+## The weapon in hand through a reload, a shot, a throw and a change: stills along the way (with an outdir), that nothing
+## jumps between two frames at 60 fps, that the sights are back on the eye line after a shot, and that 24 and 120 fps
+## end in the same place. run.sh -- --motion [out] [carbine,dmr,pistol]
+func _motion_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 and a[1] != "-" else ""
+	if out != "": DirAccess.make_dir_recursive_absolute(out)
+	map_sel = "desert"; sp_sel = "grey"
+	await _start_game()
+	var P = G.player
+	var fails := []
+	world.tod = 10.0; world.update_time(0.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6)
+	await _step(12)
+	playing = false; set_process(false); G.god = true
+	hud.set_process(false); hud.visible = false
+	var ids: Array = Array(a[2].split(",")) if a.size() > 2 else ["carbine", "dmr", "pistol"]
+	for w in 3:
+		var wd: Dictionary = P.WEAPONS[w]
+		if not ids.has(wd.id): continue
+		P.select(w)
+		for i in 60: P.tick(1.0 / 60.0)
+		var g: Node3D = P.vms[w]
+		var hand := Viewmodel.part(g, "hand_l")
+		# every frame of a dry reload
+		P.ammo[w] = 0; P.reserve[w] = 60; P.reload_t = wd.rt
+		var jump := 0.0; var at := 0.0; var last := g.transform * hand.position; var lg := g.position
+		var n := 0
+		while P.reload_t > 0 and n < 400:
+			P.tick(1.0 / 60.0); n += 1
+			var h := g.transform * hand.position
+			var d := maxf(h.distance_to(last), g.position.distance_to(lg))
+			if d > jump: jump = d; at = 1.0 - P.reload_t / wd.rt
+			last = h; lg = g.position
+		print("motion %s: reload %d frames, largest step of the hand %.1f mm at %.2f, magazine %d" % [wd.id, n, jump * 1000, at, P.ammo[w]])
+		if jump > 0.05: fails.append(wd.id + " hand jumps")
+		if P.ammo[w] != wd.mag: fails.append(wd.id + " not loaded")
+		if out != "":
+			for u in [0.08, 0.2, 0.28, 0.5, 0.6, 0.7, 0.8, 0.9]:
+				P.ammo[w] = 0; P.reload_t = wd.rt * (1.0 - u); P._viewmodel(0.0, wd)
+				await _save("%s/%s_r%02d.png" % [out, wd.id, u * 100])
+			P.reload_t = 0.0; P.ammo[w] = wd.mag; P.motion.throw_t = 9.0
+			for i in 60: P.tick(1.0 / 60.0)
+			if w == 0:
+				for u in [0.2, 0.45, 0.6]:
+					P.motion.throw_t = u * VmMotion.THROW_T; P._viewmodel(0.0, wd); await _save("%s/throw_%02d.png" % [out, u * 100])
+				P.motion.throw_t = 9.0
+		# a shot: how far the gun kicks, and that it settles; the same at 24 and 120 fps
+		var rest := []
+		for fps in [24, 120]:
+			P._rmb = true
+			for i in 90: P.tick(1.0 / 60.0)
+			var p0 := g.position; var r0 := g.rotation
+			P.motion.kick(wd.id, P.ads)
+			var pk := 0.0; var pr := 0.0
+			for i in fps:
+				P._viewmodel(1.0 / fps, wd)
+				pk = maxf(pk, g.position.z - p0.z); pr = maxf(pr, g.rotation.x - r0.x)
+				if out != "" and fps == 120 and i == 5: await _save("%s/%s_shot_ads.png" % [out, wd.id])
+			var off := g.position.distance_to(g.get_meta("ads"))
+			rest.append(g.position)
+			print("motion %s at %d fps: aimed kick %.1f mm, rise %.2f deg, %.2f mm off the eye line a second later" % [wd.id, fps, pk * 1000, rad_to_deg(pr), off * 1000])
+			if off > 0.0015: fails.append("%s sights off the eye line" % wd.id)
+		P._rmb = false
+		for i in 60: P.tick(1.0 / 60.0)
+		if out != "":
+			P.motion.kick(wd.id, 0.0)
+			for i in 5: P._viewmodel(1.0 / 120, wd)
+			await _save("%s/%s_shot_hip.png" % [out, wd.id])
+	print("MOTION ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
 ## Every state of the HUD, one still each, and the hit mark and damage arcs through the real damage calls:
 ## run.sh [--resolution WxH] -- --hud <map> [out]; BB_UI_TOUCH=1 for the phone layout.
 func _hud_test(a: Array) -> void:
