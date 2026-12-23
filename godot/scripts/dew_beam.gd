@@ -14,7 +14,7 @@ extends Node3D
 
 const COL := Color(0.45, 0.85, 1.0)
 const ARCS := 2             # filaments of current along the beam
-const ARC_SEG := 22
+const ARC_SEG := 48
 const ARC_DT := 0.06
 const ARC_AMP := 0.05       # metres they stray from the beam (was 0.25, a tangle round the gun)
 const MUZZLE_R := 0.24      # muzzle blast radius, metres (was 0.13): a flare that swallows the barrel end
@@ -37,20 +37,46 @@ uniform float core = 1.0;
 uniform float surge = 0.35;
 uniform float fade_in = 0.0;
 varying float along;
-void vertex() { along = VERTEX.y + 0.5; }   // 0 at the emitter, 1 at the target
+varying float dim;
+varying vec3 axis;
+void vertex() {
+	along = VERTEX.y + 0.5;      // 0 at the emitter, 1 at the target
+	axis = normalize((MODELVIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	// never thinner than a couple of pixels: far off it dims a little instead of breaking into a dotted line
+	vec3 mid = (MODELVIEW_MATRIX * vec4(0.0, VERTEX.y, 0.0, 1.0)).xyz;
+	vec3 r = (MODELVIEW_MATRIX * vec4(VERTEX.x, 0.0, VERTEX.z, 0.0)).xyz;
+	float px = (core > 0.5 ? 1.5 : 4.0) * 2.0 * max(-mid.z, 0.0) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+	float w = max(length(r), 0.0001);
+	dim = mix(1.0, clamp(w / max(px, 0.0001), 0.0, 1.0), 0.6);
+	POSITION = PROJECTION_MATRIX * vec4(mid + r * max(1.0, px / w), 1.0);
+}
 void fragment() {
-	float f = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float y = UV.y * len;
+	// how near the middle of the beam this is, 0 at its edge to 1 on its axis, whatever angle it is seen from
+	vec3 v = normalize(VIEW);
+	float slant = sqrt(max(1.0 - pow(dot(v, axis), 2.0), 0.0));
+	float f = clamp(abs(dot(normalize(NORMAL), v)) / max(slant, 0.2), 0.0, 1.0);
+	float x2 = 1.0 - f * f;
+	float y = along * len;
 	// a faint shimmer running toward the target; the beam itself holds steady
-	float shim = 0.93 + 0.07 * sin(y * 0.12 - t * 38.0);
+	float shim = 0.96 + 0.04 * sin(y * 0.12 - t * 38.0);
 	// surges of power racing out of the gun toward the target: soft bands of extra brightness, the beam stays straight
 	float sg = 1.0 + surge * pow(0.5 + 0.5 * sin(y * 0.05 - t * 22.0), 6.0);
-	// core: white-hot; glow (core 0): cyan; sheath (core < 0): a faint wide haze
-	float prof = core > 0.5 ? pow(f, 2.0) : (core < -0.5 ? pow(f, 2.5) * 0.16 : pow(f, 1.6) * 0.7);
-	vec3 c = mix(col, vec3(1.0), max(core, 0.0) * pow(f, 3.0));
+	// fine strands of current wound round it, seen only where there are pixels enough to draw them
+	float a = UV.x * 6.2832;
+	float w1 = a * 3.0 + y * 1.1 - t * 9.0 + 0.9 * sin(y * 0.37 + t * 3.0);
+	float w2 = a * 2.0 - y * 0.7 - t * 7.0 + 1.1 * sin(y * 0.23 - t * 2.0);
+	float fine = clamp(1.4 - fwidth(y) * 1.5, 0.0, 1.0);
+	float strand = (pow(0.5 + 0.5 * sin(w1), 14.0) + pow(0.5 + 0.5 * sin(w2), 18.0)) * fine;
+	// looking down it from behind the gun the soft layers thin out, or they stack into a solid white cone
+	float down = mix(0.3, 1.0, smoothstep(0.03, 0.3, slant));
+	// core: a white-hot line in a cyan skin; glow (core 0): cyan; sheath (core < 0): a faint wide haze
+	vec3 c;
+	if (core > 0.5) c = (vec3(1.0) * exp(-x2 * 6.0) * 2.6 + col * exp(-x2 * 1.6) * 1.1 * down) * smoothstep(0.0, 0.5, f);
+	else if (core > -0.5) c = col * (exp(-x2 * 3.0) * 0.55 + strand * 0.3 * f) * f * f * down;
+	else c = col * (exp(-x2 * 2.6) * 0.13 + strand * 0.03) * f * f * f * down;
 	// the wide layers fade in over their first metres: seen from behind the gun, their open end drew a hard polygon
-	float fin = fade_in > 0.0 ? smoothstep(0.0, fade_in, along * len) : 1.0;
-	ALBEDO = c * prof * shim * sg * k * fin * (core > 0.5 ? 3.2 : 1.0);
+	float fin = fade_in > 0.0 ? smoothstep(0.0, fade_in, y) : 1.0;
+	ALBEDO = c * shim * sg * k * fin * dim;
 }
 """
 
@@ -74,17 +100,11 @@ void fragment() {
 	float hot = exp(-r * r * 60.0) * 2.4;
 	float bloom = exp(-r * r * 7.0) * 0.9 + exp(-r * 3.5) * 0.25;
 	float ring = exp(-pow((r - 0.42) * 22.0, 2.0)) * 0.22;
-	float star = pow(abs(cos(a * 2.0)), 90.0) * exp(-r * 3.0) * 0.8;
-	float e = (hot + bloom + ring + star) * k * smoothstep(1.0, 0.75, r);
+	float star = pow(abs(cos(a * 2.0)), 160.0) * exp(-r * 2.6) * 0.8;
+	// fine rays of different lengths between the points, drifting slowly
+	float ray = pow(0.5 + 0.5 * sin(a * 17.0 + sin(a * 5.0 - t) * 2.0), 10.0) * exp(-r * (4.5 + 2.0 * sin(a * 7.0 + t * 1.7))) * 0.5;
+	float e = (hot + bloom + ring + star + ray) * k * smoothstep(1.0, 0.75, r);
 	ALBEDO = mix(col, vec3(1.0), clamp(hot * 0.5 + exp(-r * r * 18.0), 0.0, 1.0)) * e;
-}
-"""
-
-const ARC_SH := """shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
-void fragment() {
-	float across = 1.0 - abs(UV.y * 2.0 - 1.0);
-	ALBEDO = COLOR.rgb * pow(across, 1.5) * COLOR.a * 2.2;
 }
 """
 
@@ -96,7 +116,7 @@ var glow_m: ShaderMaterial
 var sheath: MeshInstance3D
 var sheath_m: ShaderMaterial
 var arcs: MeshInstance3D
-var arc_mesh: ImmediateMesh
+var arc_mesh: ArrayMesh
 var muzzle: MeshInstance3D
 var muzzle_m: ShaderMaterial
 var tip_light: OmniLight3D
@@ -125,9 +145,8 @@ func _ready() -> void:
 	core = _mi(_cone(0.35), core_m); glow = _mi(_cone(0.12), glow_m); sheath = _mi(_cone(0.05), sheath_m)
 	for m in [core_m, glow_m, sheath_m]: m.set_shader_parameter("surge", SURGE)
 	glow_m.set_shader_parameter("fade_in", 2.5); sheath_m.set_shader_parameter("fade_in", 8.0)
-	arc_mesh = ImmediateMesh.new()
-	var am := ShaderMaterial.new(); am.shader = _shader(ARC_SH)
-	arcs = _mi(arc_mesh, am)
+	arc_mesh = ArrayMesh.new()
+	arcs = _mi(arc_mesh, PFX.arc())
 	arcs.extra_cull_margin = 16384.0   # rebuilt in its own frame every few frames; never culled by a stale box
 	var q := QuadMesh.new(); q.size = Vector2(2, 2)
 	muzzle_m = ShaderMaterial.new(); muzzle_m.shader = _shader(MUZZLE_SH)
@@ -141,7 +160,7 @@ func _ready() -> void:
 
 func _cone(start: float) -> CylinderMesh:
 	var cyl := CylinderMesh.new(); cyl.top_radius = 1.0; cyl.bottom_radius = start; cyl.height = 1.0
-	cyl.radial_segments = 20; cyl.rings = 1; cyl.cap_top = false; cyl.cap_bottom = false
+	cyl.radial_segments = 32; cyl.rings = 1; cyl.cap_top = false; cyl.cap_bottom = false
 	return cyl
 
 func _mi(m: Mesh, mat: Material) -> MeshInstance3D:
@@ -232,8 +251,6 @@ func show_beam(o: Vector3, e: Vector3, hit: bool, dt: float, cam: Vector3, n := 
 ## Electric detail, kept subtle: ARCS hair-thin filaments twisting close round the beam for its first stretch.
 ## Built in the beam's frame: the emitter at the origin, the beam along +Z.
 func _arcs(L: float, cam: Vector3) -> void:
-	arc_mesh.clear_surfaces()
-	arc_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var side := Vector3.RIGHT; var up2 := Vector3.UP
 	for a in ARCS:
 		var span := minf(L * 0.4, _rng.randf_range(14.0, 30.0))
@@ -241,23 +258,15 @@ func _arcs(L: float, cam: Vector3) -> void:
 		var amp := ARC_AMP * _rng.randf_range(0.6, 1.2)
 		var ph := _rng.randf() * TAU
 		var turns := _rng.randf_range(2.0, 4.0)
+		var jit := 1.0
 		var pts: Array[Vector3] = []
 		for i in ARC_SEG + 1:
 			var f := float(i) / ARC_SEG
 			var env := sin(f * PI)   # pinned to the beam at both ends
 			var ang := ph + f * turns * TAU
-			var r := amp * env * _rng.randf_range(0.7, 1.2)
+			jit = lerpf(jit, _rng.randf_range(0.5, 1.5), 0.5)
+			var r := amp * env * jit
 			pts.append(Vector3.BACK * (s0 + span * f) + (side * cos(ang) + up2 * sin(ang)) * r)
 		var w := 0.004
-		_ribbon(pts, w, Color(0.7, 0.92, 1.0, _rng.randf_range(0.22, 0.4)), cam)
-	arc_mesh.surface_end()
-
-func _ribbon(pts: Array[Vector3], w: float, c: Color, cam: Vector3) -> void:
-	for i in pts.size() - 1:
-		var a := pts[i]; var b := pts[i + 1]
-		var sa := (b - a).cross(cam - a).normalized() * w * (1.0 + cam.distance_to(a) * 0.004)
-		var p0 := a - sa; var p1 := a + sa; var p2 := b + sa; var p3 := b - sa
-		for v in [[p0, 0.0], [p1, 1.0], [p2, 1.0], [p0, 0.0], [p2, 1.0], [p3, 0.0]]:
-			arc_mesh.surface_set_color(c)
-			arc_mesh.surface_set_uv(Vector2(0, v[1]))
-			arc_mesh.surface_add_vertex(v[0])
+		PFX.ribbon(pts, w, Color(0.7, 0.92, 1.0, _rng.randf_range(0.22, 0.4)), cam)
+	PFX.ribbons_to(arc_mesh)

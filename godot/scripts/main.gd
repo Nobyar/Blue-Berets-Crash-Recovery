@@ -829,6 +829,10 @@ func _dew_test(a: Array) -> void:
 	var locked: bool = P.on_target
 	P._lmb = false
 	await _step(3)
+	var hf = P.beam.hit_fx
+	us = Time.get_ticks_usec()
+	for k in 50: hf._crawl(c.pos, Vector3.UP, Vector3.RIGHT, Vector3.BACK, 3.0, P.pos); P.beam._arcs(300.0, Vector3.ZERO)
+	print("dew: the arcs take %.2f ms to redraw, 20 times a second" % ((Time.get_ticks_usec() - us) / 50000.0))
 	print("dew: locked %s, craft systems %.0f -> %.0f, beam hidden after release %s" % [locked, dis0, c.dis, not P.beam.core.visible])
 	print("DEW %s" % ("PASS" if locked and c.dis > dis0 and not P.beam.core.visible else "FAIL"))
 	get_tree().quit()
