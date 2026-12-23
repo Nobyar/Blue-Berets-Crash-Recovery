@@ -83,6 +83,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--vmlight": await _vmlight_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
+	if args.size() > 0 and args[0] == "--feel": await _feel_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -2321,14 +2322,14 @@ func _scene(a: Array) -> void:
 		var goal := Vector3(bx, 0, bz + float(B.BK.s1) - 0.6)
 		var ks := 0
 		P.held[KEY_W] = true
-		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.8:
+		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.5:
 			var tgt_ := goal
 			if P.pos.z - bz < float(B.BK.hc) - 1.0: tgt_ = Vector3(bx, 0, bz + float(B.BK.hc))  # through the hall to the stair foot first
 			P.yaw = Core.yaw_to(tgt_.x - P.pos.x, tgt_.z - P.pos.z)
 			await _step(1); ks += 1
 			if ks == 150: await _save(out + "/01b_stairs.png")
 		P.held[KEY_W] = false
-		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.8, ks, P.pos, B.under, B.can_open(P.pos)])
+		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.5, ks, P.pos, B.under, B.can_open(P.pos)])
 		M.interact()
 		await _step(int(2.2 * 30))
 		P.held[KEY_W] = true
@@ -3071,6 +3072,58 @@ func _scope_test(a: Array) -> void:
 	await _save(out + "/overlay_hurt.png")
 	P.hp = 100.0
 	print("SCOPE DONE")
+	get_tree().quit()
+
+## --feel [map]: how steadily the view moves on foot, stepped by hand at 30, 60 and 120 frames a second: the worst jolt
+## of the eye (change of its vertical speed between frames, m/s) running over open ground and on landing a jump, the
+## speed left against the side of a truck, the gun's sway in the same turn, and how far the shaken view jumps a frame.
+func _feel_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = true
+	var P = G.player
+	if "shake_clock_test" in P: P.shake_clock_test = true
+	G.craft.visible = false; G.craft.set_process(false)
+	var F: Vector3 = Core.LM.fob
+	var tv = G.mission.trucks[0]
+	for fps in [30, 60, 120]:
+		var dt: float = 1.0 / fps
+		var jolt := func(secs: float, each: Callable) -> float:
+			var y0: float = P.cam.global_position.y; var v0 := INF; var worst := 0.0
+			for i in int(secs * fps):
+				each.call(i * dt)
+				G.t += dt; P.tick(dt)
+				var v: float = (P.cam.global_position.y - y0) * fps
+				y0 = P.cam.global_position.y
+				if v0 != INF: worst = maxf(worst, absf(v - v0))
+				v0 = v
+			return worst
+		P.spawn_at(Vector3(F.x + 200, 0, F.z + 260), 0.6)
+		P.held[KEY_W] = true; P.held[KEY_SHIFT] = true
+		jolt.call(0.6, func(_t): pass)
+		var run: float = jolt.call(6.0, func(_t): P.stamina = 100.0)
+		P.held[KEY_SHIFT] = false; P.held[KEY_W] = false
+		jolt.call(0.8, func(_t): pass)
+		P._pressed[KEY_SPACE] = true
+		P.tick(dt); P._place_cam(0.0, 0.0)
+		var land: float = jolt.call(1.4, func(_t): pass)
+		# square on to the truck's side, running
+		var sd: Vector3 = Core.right_of(tv.yaw)
+		P.spawn_at(tv.pos + sd * 4.0, Core.yaw_to(-sd.x, -sd.z))
+		P.held[KEY_W] = true
+		jolt.call(1.5, func(_t): pass)
+		var wall := Vector2(P.vel.x, P.vel.z).length()
+		P.held[KEY_W] = false
+		P.spawn_at(Vector3(F.x + 200, 0, F.z + 260), 0.6)
+		jolt.call(0.6, func(_t): P._mouse = Vector2(600.0 * dt, 0))
+		var sway: float = P.swx
+		var sh := [P.cam.rotation.x, 0.0, 0]
+		jolt.call(0.5, func(_t):
+			P.shake = 1.0
+			sh[1] += pow(rad_to_deg(P.cam.rotation.x - sh[0]), 2.0); sh[0] = P.cam.rotation.x; sh[2] += 1)
+		print("FEEL %3d fps: jolt running %.2f, landing %.2f m/s; speed against a truck %.2f m/s; gun sway %.4f; shaken view %.3f deg a frame" % [fps, run, land, wall, sway, sqrt(sh[1] / sh[2])])
+	print("FEEL DONE")
 	get_tree().quit()
 
 ## Sprint motion: the player stands, walks, sprints, then drops back to a walk and stops (own tick at 60 Hz, W and

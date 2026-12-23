@@ -150,6 +150,7 @@ func step_off(p: Vector3, y: float) -> void:
 	yaw = y
 	vel = Vector3.ZERO
 	stance = 0
+	climb = 0.0; dip = 0.0; dip_v = 0.0; jump_t = 0.0; jumped = false; on_ground = true
 
 func wdef() -> Dictionary:
 	return WEAPONS[w]
@@ -245,8 +246,10 @@ func tick(dt: float) -> void:
 	else:
 		vyaw = clampf(vyaw - _mouse.x * sens, -2.6, 2.6)
 	pitch = clampf(pitch - _mouse.y * sens, -1.5, 1.5)
-	swx = lerpf(swx, clampf(_mouse.x * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
-	swy = lerpf(swy, clampf(_mouse.y * 0.0006, -0.05, 0.05), minf(1.0, dt * 8.0))
+	# the gun trails the view by how fast it turns (counts per 1/60 s, so it swings the same at any frame rate)
+	var tk := 0.0006 / 60.0 / maxf(dt, 0.001)
+	swx = lerpf(swx, clampf(_mouse.x * tk, -0.05, 0.05), 1.0 - exp(-dt * 8.0))
+	swy = lerpf(swy, clampf(_mouse.y * tk, -0.05, 0.05), 1.0 - exp(-dt * 8.0))
 	_mouse = Vector2.ZERO
 	if G.t - last_hurt > 6.0: hp = minf(100.0, hp + dt * 4.0)
 	hurt_flash = maxf(0.0, hurt_flash - dt * 1.5)
@@ -318,7 +321,8 @@ func gun_cam(dt: float) -> void:
 	position = g.eye_world()
 	rotation = Vector3.ZERO
 	cam.position = Vector3.ZERO
-	cam.rotation = Vector3(pitch + rec_p + randf_range(-sk, sk), yaw + randf_range(-sk, sk), lerpf(-gun.roll_r * 0.35, 0.0, a) + randf_range(-sk, sk) * 0.5)
+	var sh := _shake_dir(sk)
+	cam.rotation = Vector3(pitch + rec_p + sh.x, yaw + sh.y, lerpf(-gun.roll_r * 0.35, 0.0, a) + sh.z)
 	var bf: float = G.settings.get("fov", BASE_FOV)
 	cam.fov = lerpf(cam.fov, lerpf(bf, bf / Gun50.ADS_ZOOM, a), 1.0 - exp(-dt * 14))
 	g.aim_world(-cam.global_basis.z)
@@ -332,6 +336,24 @@ func gun_cam(dt: float) -> void:
 		_range_t = 0.25
 		var res: Dictionary = shoot_ray(cam.global_position, -cam.global_basis.z, Gun50.RANGE)
 		gun_range = cam.global_position.distance_to(res.point) if res.has("char") or res.has("ground") else -1.0
+
+## Feel of the body. JUMP_EARLY / JUMP_LATE: seconds a jump counts before landing / after leaving an edge. climb: how far
+## (m) the eyes still trail the feet over uneven ground, closing at CLIMB_RATE per second. dip: the knees giving on
+## landing: the eyes keep LAND_DIP of the fall's speed (6 m/s at most) and a damped spring catches them.
+const JUMP_EARLY := 0.12
+const JUMP_LATE := 0.1
+const CLIMB_MAX := 0.3
+const CLIMB_RATE := 14.0
+const LAND_DIP := 0.7
+const DIP_K := 170.0
+const DIP_C := 19.0
+var jump_t := 0.0
+var air_t := 0.0
+var jumped := false
+var climb := 0.0
+var dip := 0.0
+var dip_v := 0.0
+var ground_k := 1.0   # 1 on the ground, easing to 0 in the air: how much of the head bob shows
 
 func _move(dt: float) -> void:
 	if hit(KEY_C): stance = 0 if stance == 1 else 1
@@ -357,27 +379,43 @@ func _move(dt: float) -> void:
 	var wz := (fw.z * f + rt.z * s) / wl * mx
 	var n := Core.normal_at(pos.x, pos.z)
 	var was := on_ground
+	# a jump asked for just before landing, or just after stepping off an edge, still counts
+	jump_t = JUMP_EARLY if hit(KEY_SPACE) else maxf(0.0, jump_t - dt)
+	air_t = 0.0 if on_ground else air_t + dt
+	var y0 := pos.y
 	if on_ground:
-		var k := minf(1.0, dt * (10.0 if moving else 13.0))
+		var k := 1.0 - exp(-dt * (10.0 if moving else 13.0))
 		vel.x += (wx - vel.x) * k
 		vel.z += (wz - vel.z) * k
 		if n.y < 0.7: vel.x += n.x * 14 * dt; vel.z += n.z * 14 * dt
-		if hit(KEY_SPACE):
-			if stance: stance = 0
-			elif stamina > 6: vel.y = 4.9; on_ground = false; stamina -= 7
+		if jump_t > 0.0 and stance: stance = 0; jump_t = 0.0
 	else:
-		vel.x += (wx - vel.x) * dt * 1.2
-		vel.z += (wz - vel.z) * dt * 1.2
+		var ka := 1.0 - exp(-dt * 1.2)
+		vel.x += (wx - vel.x) * ka
+		vel.z += (wz - vel.z) * ka
 		vel.y -= 12.5 * dt
+	if jump_t > 0.0 and stance == 0 and stamina > 6 and not jumped and air_t < JUMP_LATE:
+		vel.y = 4.9; on_ground = false; stamina -= 7; jump_t = 0.0; jumped = true
 	pos += vel * dt
+	var px := pos
 	_collide()
+	# against a wall, a truck or the hull the player keeps only the speed along it (he used to go on running on the
+	# spot, footsteps and head bob included, and shot off at full speed on reaching the corner)
+	var out := Vector2(pos.x - px.x, pos.z - px.z)
+	if out.length_squared() > 1e-8:
+		var wn := out.normalized()
+		var into := vel.x * wn.x + vel.z * wn.y
+		if into < 0.0: vel.x -= wn.x * into; vel.z -= wn.y * into
 	var gh := ground_at(pos.x, pos.z, pos.y)
 	if pos.y <= gh + 0.001 or (was and pos.y - gh < 0.5 and vel.y <= 0.01):
 		if not was:
 			land = minf(1.0, -vel.y / 8.0)
+			dip_v = maxf(vel.y * LAND_DIP, -6.0)
 			if land > 0.2 and G.amb: G.amb.landing(self, land)
 			if vel.y < -14: hurt((-vel.y - 14) * 7, "fall")
-		pos.y = gh; vel.y = 0; on_ground = true
+		pos.y = gh; vel.y = 0; on_ground = true; jumped = false
+		# a step, a kerb or a crease in the ground: the feet move at once, the eyes follow
+		if was: climb = clampf(climb + y0 - pos.y, -CLIMB_MAX, CLIMB_MAX)
 	else:
 		on_ground = false
 	pos.x = clampf(pos.x, -Core.EDGE, Core.EDGE)
@@ -413,21 +451,28 @@ const VEH_BUMP_END := 0.3   # the box stops this far short of half_l (bumpers), 
 
 func _collide() -> void:
 	if G.world == null: return
-	var tmp := Char.new()
-	tmp.radius = 0.38
-	tmp.pos = pos
+	var p := pos
 	for c in G.world.colliders:
 		if c.get("dead", false) or pos.y + 1.7 < c.get("y0", -1e9): continue
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
-		tmp._push_box(c)
+		p = Char.push_box(p, 0.38, c)
 	# the vehicles: a box round each body (the player used to walk straight through the 4x4s and the pulse truck)
 	for v in G.vehicles:
 		if v == veh or not is_instance_valid(v) or not v.visible or absf(pos.y - v.pos.y) > VEH_BUMP_H: continue
-		tmp._push_box({"x": v.pos.x, "z": v.pos.z, "hw": v.half_w, "hd": v.half_l - VEH_BUMP_END, "cs": cos(v.yaw), "sn": sin(v.yaw), "rad": v.half_l + 0.5})
-	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 0.38)
-	pos.x = tmp.pos.x; pos.z = tmp.pos.z
-	tmp.free()
+		p = Char.push_box(p, 0.38, {"x": v.pos.x, "z": v.pos.z, "hw": v.half_w, "hd": v.half_l - VEH_BUMP_END, "cs": cos(v.yaw), "sn": sin(v.yaw), "rad": v.half_l + 0.5})
+	if G.wreck.has("pos"): p = G.wreck_push(p, 0.38)
+	pos.x = p.x; pos.z = p.z
+
+## The view's shake, k radians at most: a fast wander (three tones per axis, 4 to 12 Hz) instead of a new random angle
+## every frame, which buzzed, and buzzed differently at every frame rate.
+func _shake_dir(k: float) -> Vector3:
+	if k <= 0.0: return Vector3.ZERO
+	var t := Time.get_ticks_usec() * 1e-6 * TAU if not shake_clock_test else G.t * TAU
+	return Vector3(sin(t * 5.0) * 0.5 + sin(t * 8.3 + 1.0) * 0.35 + sin(t * 12.1 + 2.0) * 0.25,
+		sin(t * 4.6 + 4.0) * 0.5 + sin(t * 7.7 + 2.5) * 0.35 + sin(t * 11.3 + 0.5) * 0.25,
+		(sin(t * 3.7 + 3.0) * 0.6 + sin(t * 6.9 + 5.0) * 0.4) * 0.5) * k
+var shake_clock_test := false   # tests that step the game by hand take the shake from game time
 
 func _place_cam(dt: float, roll: float) -> void:
 	shake = maxf(0.0, shake - dt * 1.6)
@@ -436,13 +481,20 @@ func _place_cam(dt: float, roll: float) -> void:
 	rec_y = lerpf(rec_y, 0.0, 1.0 - exp(-dt * 9))
 	var spd := Vector2(vel.x, vel.z).length()
 	_sprint_ease(dt)
+	ground_k = move_toward(ground_k, 1.0 if on_ground else 0.0, dt * 8.0)
 	var hb := _head_bob(spd)
 	var bb := hb.y
 	# as the JS: the kick grows with the square of the shake, so small knocks stay small and a blast throws the view
 	var sk := shake * shake * 0.03 * float(G.settings.get("shake", 1.0))
-	var sh := Vector3(randf_range(-sk, sk), randf_range(-sk, sk), randf_range(-sk, sk) * 0.5)
+	var sh := _shake_dir(sk)
+	climb *= exp(-dt * CLIMB_RATE)
+	# the knee spring, in steps short enough to stay the same at any frame rate
+	var n := ceili(dt / 0.008)
+	for i in n:
+		dip_v += (-dip * DIP_K - dip_v * DIP_C) * dt / n
+		dip += dip_v * dt / n
 	var lean_off := Core.right_of(yaw) * (lean * 0.35 + hb.x)
-	position = Vector3(pos.x, pos.y + eye + bb - land * 0.12, pos.z) + lean_off
+	position = Vector3(pos.x, pos.y + eye + bb + climb + dip, pos.z) + lean_off
 	cam.position = Vector3.ZERO
 	rotation = Vector3.ZERO
 	# concussed: the head lolls in a slow sway and dips with each heartbeat
@@ -453,9 +505,9 @@ func _place_cam(dt: float, roll: float) -> void:
 	cam.rotation.x += br.y; cam.rotation.y += br.x
 	var wd := wdef()
 	var bfov: float = G.settings.get("fov", BASE_FOV)
-	var tfov := lerpf(bfov, wd.ads_fov, ads) if veh == null else bfov
+	var tfov := lerpf(bfov, wd.ads_fov, ads * ads * (3.0 - 2.0 * ads)) if veh == null else bfov
 	if veh == null: tfov += SPRINT_FOV * sp_e * (1.0 - ads) * float(G.settings.get("bob", 1.0))
-	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 14))
+	cam.fov = lerpf(cam.fov, tfov, 1.0 - exp(-dt * 22))
 	_viewmodel(dt, wd)
 	swap_t = maxf(0.0, swap_t - dt * 2.5)
 
@@ -478,8 +530,8 @@ func _sprint_ease(dt: float) -> void:
 ## damped when aiming. Returns (side m, height m, nod rad, roll rad).
 const HEAD_BOB := [[0.03, 0.012, 0.002, 0.0015], [0.05, 0.026, 0.005, 0.0095]]
 func _head_bob(spd: float) -> Vector4:
-	var k := minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0))
-	if not on_ground or k <= 0.0: return Vector4.ZERO
+	var k := minf(1.0, spd / 4.0) * (1.0 - ads * 0.8) * float(G.settings.get("bob", 1.0)) * ground_k
+	if k <= 0.0: return Vector4.ZERO
 	var e := sp_e
 	var up := lerpf(HEAD_BOB[0][0], HEAD_BOB[1][0], e)
 	var sd := lerpf(HEAD_BOB[0][1], HEAD_BOB[1][1], e)
@@ -521,7 +573,7 @@ const SPRINT_POSE := {
 func _viewmodel(dt: float, wd: Dictionary) -> void:
 	vm_t += dt
 	var g: Node3D = vms[w]
-	var a := ads
+	var a := ads * ads * (3.0 - 2.0 * ads)   # the gun eases off the hip and settles onto the sights
 	var ad: Vector3 = g.get_meta("ads")
 	for r in Viewmodel.parts(g, "rear"): r.visible = a < 0.72
 	var rt: float = wd.get("rt", 1.0)
