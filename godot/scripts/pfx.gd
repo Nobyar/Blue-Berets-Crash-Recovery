@@ -193,7 +193,7 @@ void vertex() {
 }
 void fragment() {
 	float x = abs(UV.x * 2.0 - 1.0), y = 1.0 - UV.y;
-	float body = pow(y, 1.6) * smoothstep(1.0, 0.94, y);      // bright at the head, burning out behind
+	float body = pow(y, 1.2) * smoothstep(1.0, 0.94, y);      // bright at the head, burning out behind
 	ALBEDO = (vec3(1.0, 0.95, 0.85) * exp(-x * x * 50.0) * 2.2 + col * (exp(-x * x * 7.0) - 0.0009) * 0.9) * body * dim;
 }
 """
@@ -282,6 +282,12 @@ static func dress(c: CPUParticles3D, m: ShaderMaterial) -> CPUParticles3D:
 	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if sp: c.set_particle_flag(CPUParticles3D.PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY, true)
 	return c
+
+## Set a one-shot burst off. Only switching a new emitter on loses every particle due in its first frame, and a burst
+## is due almost whole in one frame: at 30 frames a second a grenade threw a handful of its sparks, or none.
+static func burst(c: CPUParticles3D) -> void:
+	c.restart()
+	c.emitting = true
 
 ## Keep the smoke's light and the terrain heights up to date. World.update_time calls it every frame; it does nothing
 ## until the sun has moved or the ground has changed.

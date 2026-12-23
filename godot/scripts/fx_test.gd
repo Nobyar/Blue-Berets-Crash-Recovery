@@ -78,9 +78,9 @@ static func run(main: Node, a: Array) -> void:
 					await main._step(20)
 				P.muzzle_flash.visible = false
 			"tracer":
-				var p: Vector3 = at.call(30.0, 1.5)
+				var p: Vector3 = at.call(30.0, 4.5)
 				for i in 5:
-					M.tracer(p + Vector3(-20, 0.8 + i * 0.5, i * 4.0), p + Vector3(25, 1.0 + i * 0.4, i * 4.0), Color(1.0, 0.75, 0.4) if i % 2 == 0 else Color(1.0, 0.42, 0.22))
+					M.tracer(p + Vector3(-14, 2.0 + i * 1.5, i * 4.0), p + Vector3(40, 2.5 + i * 1.6, i * 4.0), Color(1.0, 0.75, 0.4) if i % 2 == 0 else Color(1.0, 0.42, 0.22))
 				M._fx(0.012 + 0.008)
 				await main._save(out + "/tracer_020.png")
 				M._fx(1.0)
