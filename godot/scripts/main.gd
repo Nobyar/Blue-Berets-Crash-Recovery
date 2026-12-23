@@ -855,7 +855,24 @@ func _hud_test(a: Array) -> void:
 		if P.WEAPONS[w].id == "emitter": G.craft.dis = 38.0; P.beam_on = true; P.on_target = true
 		if P.WEAPONS[w].id == "designator": P.beam_on = false; P.des = 1.7; P.des_on_target = true
 		await snap.call("4_" + P.WEAPONS[w].id)
-	P.select(0); G.phase = "done"; hud.debrief()
+	P.select(0)
+	if G.controls.touch and G.controls.hud_touch:   # the buttons, some of them down, and the tray
+		var th = G.controls.hud_touch
+		th.tray = true; th.btn_touch = {0: "fire"}
+		for i in 20: th._process(0.05)
+		await snap.call("6_tray")
+		th.tray = false; th.btn_touch = {}
+		for i in 20: th._process(0.05)
+	G.wreck = {"pos": Vector3(F.x - 300, 0, F.z + 420), "R": 15.0, "species": "grey"}
+	hud.tacmap.toggle(); hud.tacmap._process(0.5)
+	await snap.call("7_map")
+	if G.controls.touch and G.controls.hud_touch:
+		var tap := InputEventScreenTouch.new(); tap.index = 0; tap.pressed = true; tap.position = get_viewport().get_visible_rect().size * Vector2(0.45, 0.5)
+		G.controls.hud_touch._input(tap)
+		if hud.tacmap.visible: fails.append("a tap did not close the map")
+	else: hud.tacmap.toggle()
+	G.wreck = {}
+	G.phase = "done"; hud.debrief()
 	for i in 4: hud._process(0.0); await get_tree().process_frame
 	await snap.call("5_debrief")
 	print("HUD ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
