@@ -11,7 +11,7 @@ signal deploy
 const TYPE_LEAD := 0.86     # the typing finishes at this fraction of the paragraph's clip, a little ahead of the voice
 const GAP := 0.9            # seconds of quiet between paragraphs
 const READ_CPS := 16.0      # reading pace (characters a second) for a paragraph with no clip
-const GREEN := Color(0.27, 0.96, 0.6)
+const GREEN := UiKit.NEON
 const PAPER := Color(0.93, 0.9, 0.84)
 
 var lines: Array = []

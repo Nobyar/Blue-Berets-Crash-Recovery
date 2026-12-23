@@ -150,18 +150,37 @@ static func debrief_note(r: Dictionary) -> String:
 	return msg
 
 ## The service-record page as BBCode: totals, then the latest sorties.
-static func page() -> String:
+static func fill_page(v: VBoxContainer, cols := 6) -> void:
 	var u = user()
 	var rs := rounds()
 	var s := summary(rs)
-	var t := "[center][font_size=24][color=#46f59a]SERVICE RECORD[/color][/font_size]\n%s[/center]\n\n" % ((u.name) if u != null else "Guest (not signed in)")
-	if rs.is_empty(): return t + "No sorties on record yet."
-	t += "Sorties\t\t%d played, %d completed\n" % [s.played, s.won]
-	if s.best != null: t += "Best time\t\t%s (%s, %s)\n" % [fmt_t(s.best.time), Core.MAPS.get(s.best.map, {}).get("name", s.best.map), Core.SPECIES[s.best.species].name]
-	if s.avg != null: t += "Average time\t%s" % fmt_t(s.avg) + ((" (last ten %s by %s)" % ["faster" if s.trend < 0 else "slower", fmt_t(absf(s.trend))]) if s.trend != null else "") + "\n"
-	if s.acc != null: t += "Accuracy\t\t%d%%\n" % roundi(s.acc * 100)
-	t += "Killed / captured\t%d / %d\nTeam casualties\t%d\nTimes downed\t%d\n\n[b]Latest sorties[/b]\n" % [s.killed, s.captured, s.casualties, s.deaths]
+	var who := Label.new(); who.text = u.name if u != null else "Guest (not signed in)"; who.add_theme_color_override("font_color", UiKit.DIM); v.add_child(who)
+	if rs.is_empty():
+		var none := Label.new(); none.text = "No sorties on record yet."; v.add_child(none); return
+	# the totals as tiles
+	var tiles := GridContainer.new(); tiles.columns = cols; tiles.add_theme_constant_override("h_separation", 8); tiles.add_theme_constant_override("v_separation", 8); v.add_child(tiles)
+	var tile := func(big: String, small: String):
+		var pc := PanelContainer.new(); pc.add_theme_stylebox_override("panel", UiKit.box(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.08), 1, 5, 14.0, 6.0))
+		pc.custom_minimum_size = Vector2(92, 0); pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tiles.add_child(pc)
+		var c := VBoxContainer.new(); c.add_theme_constant_override("separation", -4); pc.add_child(c)
+		var b := Label.new(); b.text = big; b.add_theme_font_override("font", UiKit.bold()); b.add_theme_font_size_override("font_size", 28); c.add_child(b)
+		var l := Label.new(); l.text = small; l.add_theme_font_size_override("font_size", 16); l.add_theme_color_override("font_color", UiKit.DIM); c.add_child(l)
+	tile.call("%d / %d" % [s.won, s.played], "completed / played")
+	if s.best != null: tile.call(fmt_t(s.best.time), "best time")
+	if s.avg != null: tile.call(fmt_t(s.avg), "average time")
+	if s.acc != null: tile.call("%d%%" % roundi(s.acc * 100), "accuracy")
+	tile.call("%d / %d" % [s.killed, s.captured], "killed / captured")
+	tile.call(str(int(s.casualties)), "team casualties")
+	tile.call(str(int(s.deaths)), "times downed")
+	if s.best != null: _line(v, "Best: %s, %s%s" % [Core.MAPS.get(s.best.map, {}).get("name", s.best.map), Core.SPECIES[s.best.species].name, "" if s.trend == null else ".   Last ten %s by %s" % ["faster" if s.trend < 0 else "slower", fmt_t(absf(s.trend))]])
+	UiKit.heading(v, "Latest sorties")
 	for r in rs.slice(-8):
 		var when := Time.get_datetime_string_from_unix_time(int(r.at)).substr(0, 16).replace("T", " ")
-		t += "%s  %s · %s · %s · %s\n" % [when, Core.MAPS.get(r.map, {}).get("name", r.map), Core.SPECIES[r.species].name, "complete" if r.outcome == "complete" else r.outcome, fmt_t(r.time)]
-	return t
+		var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 14); v.add_child(h)
+		var d := Label.new(); d.text = when; d.add_theme_font_override("font", UiKit.mono()); d.add_theme_font_size_override("font_size", 15); d.add_theme_color_override("font_color", UiKit.DIM); h.add_child(d)
+		_line(h, "%s, %s" % [Core.MAPS.get(r.map, {}).get("name", r.map), Core.SPECIES[r.species].name])
+		var o := Label.new(); o.text = ("complete" if r.outcome == "complete" else r.outcome) + "   " + fmt_t(r.time)
+		o.add_theme_color_override("font_color", UiKit.NEON if r.outcome == "complete" else UiKit.RED); h.add_child(o)
+
+static func _line(p: Node, t: String) -> void:
+	var l := Label.new(); l.text = t; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; p.add_child(l)
