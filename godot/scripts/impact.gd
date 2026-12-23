@@ -205,13 +205,13 @@ static func dust_burst(parent: Node3D, at: Vector3, n: int, spread: float, speed
 	c.scale_amount_min = size * 0.4; c.scale_amount_max = size
 	c.scale_amount_curve = _grow(1.0, 2.2)
 	c.color_ramp = _ramp([Color(d.r, d.g, d.b, 0.0), Color(d.r, d.g, d.b, 0.6), Color(d.r, d.g, d.b, 0.0)], 0.12)
-	c.emitting = true
+	PFX.burst(c)
 	if not parent is CrashImpact:
 		parent.get_tree().create_timer(life * 1.5).timeout.connect(c.queue_free)
 
 func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
-	# fire: 13 rolling fireballs bursting out and up, each cooling into soot as it swells
-	var fl := _parts(15, 2.8, PFX.blast(), at)
+	# fire: 11 rolling fireballs bursting out and up, each cooling into soot as it swells
+	var fl := _parts(11, 2.6, PFX.blast(), at)
 	fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX; fl.emission_box_extents = Vector3(size * 0.8, size * 0.35, size * 0.8)
 	fl.spread = 75; fl.direction = Vector3.UP; fl.initial_velocity_min = size * 0.2; fl.initial_velocity_max = size * 1.4
 	fl.gravity = Vector3(0, 1.0, 0); fl.damping_min = size * 0.5; fl.damping_max = size * 0.9
@@ -238,7 +238,7 @@ func _parts(n: int, life: float, look: ShaderMaterial, at: Vector3) -> CPUPartic
 	c.one_shot = true; c.explosiveness = 0.95; c.amount = share(n, look); c.lifetime = life
 	c.local_coords = false
 	PFX.dress(c, look)
-	c.emitting = true
+	PFX.burst(c)
 	return c
 
 ## How many of n puffs this quality preset gets: smoke is what fills the screen, so Medium draws ~3/4 of it and Low
@@ -282,6 +282,6 @@ func _process(dt: float) -> void:
 	_debris_tick(dt)
 	for k in range(_later.size() - 1, -1, -1):
 		if t >= _later[k][0]:
-			if is_instance_valid(_later[k][1]): _later[k][1].emitting = true
+			if is_instance_valid(_later[k][1]): PFX.burst(_later[k][1])
 			_later.remove_at(k)
 	if t > maxf(LIFE, FIRE_T + 6.0): queue_free()

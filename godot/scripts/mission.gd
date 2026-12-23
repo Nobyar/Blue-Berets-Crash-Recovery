@@ -406,7 +406,7 @@ func _gust(dir: Vector3, pw: float) -> void:
 	c.scale_amount_curve = CrashImpact._grow(1.0, 2.5)
 	var d: Color = CrashImpact.dust_col()
 	c.color_ramp = CrashImpact._ramp([Color(d.r, d.g, d.b, 0.0), Color(d.r, d.g, d.b, 0.5), Color(d.r, d.g, d.b, 0.0)], 0.15)
-	c.emitting = true
+	PFX.burst(c)
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 3.0})
 
 func on_wreck_settled(c: Node3D, staged := false) -> void:
@@ -1373,7 +1373,7 @@ func pulse(manual: bool) -> void:
 	PFX.dress(ring, PFX.puff(true))
 	ring.direction = Vector3(1, 0.25, 0); ring.spread = 180; ring.flatness = 0.92; ring.initial_velocity_min = 150; ring.initial_velocity_max = 165
 	ring.gravity = Vector3.ZERO; ring.color = Color(0.5, 0.8, 2.4, 1)
-	ring.emitting = true
+	PFX.burst(ring)
 	fx.append({"kind": "once", "node": ring, "t": 0.0, "life": 2.6})
 	var l := OmniLight3D.new(); l.light_color = Color(0.38, 0.63, 1.0); l.omni_range = 600; l.light_energy = 8
 	world.add_child(l); l.global_position = at + Vector3(0, 1, 0)
@@ -1440,7 +1440,7 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> voi
 	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
 	c.scale_amount_min = 0.12; c.scale_amount_max = 0.4
 	c.color = Color(col.r, col.g, col.b, 0.8)
-	c.emitting = true
+	PFX.burst(c)
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 1.5})
 
 func spark_burst(p: Vector3, col: Color, n: int) -> void:
@@ -1453,7 +1453,7 @@ func spark_burst(p: Vector3, col: Color, n: int) -> void:
 	c.damping_min = 2.0; c.damping_max = 8.0
 	c.scale_amount_min = 0.015; c.scale_amount_max = 0.05
 	c.color_ramp = CrashImpact._ramp([Color(col.r * 3 + 0.6, col.g * 3 + 0.6, col.b * 3 + 0.6, 1), Color(col.r * 2.5, col.g * 2.2, col.b * 2.2, 1), Color(col.r, col.g * 0.4, col.b * 0.4, 0)], 0.35)
-	c.emitting = true
+	PFX.burst(c)
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 2.0})
 
 ## One burst of particles that frees itself: n of them from a ball of radius r at p, thrown up and out.
@@ -1482,28 +1482,28 @@ func explosion(p: Vector3, k: float, big: bool) -> void:
 	spark_burst(p, Color(1.0, 0.6, 0.25), int(50 * k))
 	var d0 := CrashImpact.dust_col()
 	var dk := Color(d0.r * 0.42, d0.g * 0.42, d0.b * 0.42)
-	var fire := _burst(p + Vector3(0, 0.6 * k, 0), PFX.blast(), int(12 * k) + 3, 0.95, 0.9 * k, Vector2(3.0, 5.0) * k, Vector2(2.0, 8.0) * k, 80, 2.0)
+	var fire := _burst(p + Vector3(0, 0.6 * k, 0), PFX.blast(), int(6 * k) + 2, 0.75, 0.8 * k, Vector2(2.4, 4.0) * k, Vector2(2.0, 8.0) * k, 80, 2.0)
 	fire.damping_min = 6.0; fire.damping_max = 10.0
 	fire.scale_amount_curve = CrashImpact._grow(0.35, 1.3)
 	fire.color_ramp = CrashImpact._ramp([Color(2.1, 1.25, 0.55, 1.0), Color(1.8, 0.85, 0.28, 1.0), Color(1.0, 0.4, 0.1, 0.0)], 0.6)
-	fire.emitting = true
+	PFX.burst(fire)
 	var dirt := _burst(p, PFX.smoke(), int(26 * k) + 4, 1.5, 0.5 * k, Vector2(0.9, 2.2) * k, Vector2(5.0, 17.0) * k, 38, -13.0)
 	dirt.scale_amount_curve = CrashImpact._grow(0.5, 2.0)
 	dirt.color_ramp = CrashImpact._ramp([Color(dk.r, dk.g, dk.b, 0.0), Color(dk.r * 1.2, dk.g * 1.2, dk.b * 1.2, 0.9), Color(d0.r * 0.8, d0.g * 0.8, d0.b * 0.8, 0.0)], 0.3)
-	dirt.emitting = true
+	PFX.burst(dirt)
 	var clods := _burst(p, PFX.smoke(), int(44 * k), 1.7, 0.4 * k, Vector2(0.07, 0.26) * k, Vector2(6.0, 19.0) * k, 50, -13.0)
 	clods.color_ramp = CrashImpact._ramp([Color(dk.r * 0.6, dk.g * 0.6, dk.b * 0.6, 1.0), Color(dk.r * 0.7, dk.g * 0.7, dk.b * 0.7, 1.0), Color(dk.r, dk.g, dk.b, 0.0)], 0.85)
-	clods.emitting = true
+	PFX.burst(clods)
 	var skirt := _burst(p + Vector3(0, 0.5 * k, 0), PFX.smoke(), int(20 * k) + 2, 2.6, 0.6 * k, Vector2(1.6, 2.6) * k, Vector2(9.0, 15.0) * k, 180, 0.2)
 	skirt.direction = Vector3.RIGHT; skirt.flatness = 1.0; skirt.damping_min = 9.0 * k; skirt.damping_max = 14.0 * k
 	skirt.scale_amount_curve = CrashImpact._grow(0.8, 3.0)
 	skirt.color_ramp = CrashImpact._ramp([Color(d0.r, d0.g, d0.b, 0.0), Color(d0.r, d0.g, d0.b, 0.55), Color(d0.r, d0.g, d0.b, 0.0)], 0.12)
-	skirt.emitting = true
+	PFX.burst(skirt)
 	var pall := _burst(p + Vector3(0, 1.2 * k, 0), PFX.smoke(), int(16 * k) + 3, 6.0, 1.2 * k, Vector2(2.6, 4.4) * k, Vector2(1.5, 7.0) * k, 55, 0.35)
 	pall.damping_min = 1.5; pall.damping_max = 3.0
 	pall.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
 	pall.color_ramp = CrashImpact._ramp(CrashImpact._smoke([Color(0.2, 0.17, 0.15, 0.0), Color(0.24, 0.21, 0.19, 0.75), Color(0.45, 0.43, 0.4, 0.0)]), 0.14)
-	pall.emitting = true
+	PFX.burst(pall)
 	var d := p.distance_to(player.pos)
 	get_tree().create_timer(d / 343.0).timeout.connect(func():
 		G.sfx("exp" + str(1 + randi() % 2), p, 6.0 if big else 0.0, 0.8 if big else 1.0, 4000)
