@@ -33,7 +33,14 @@ static func merge(root: Node3D) -> ArrayMesh:
 			if not by_mat.has(mat):
 				var st0 := SurfaceTool.new(); st0.begin(Mesh.PRIMITIVE_TRIANGLES)
 				by_mat[mat] = st0
-			(by_mat[mat] as SurfaceTool).append_from(mi.mesh, si, xf)
+			# pieces without colours of their own would come out black once merged with one that has them
+			var ar := mi.mesh.surface_get_arrays(si)
+			if ar[Mesh.ARRAY_COLOR] == null:
+				var wh := PackedColorArray(); wh.resize((ar[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()); wh.fill(Color.WHITE)
+				ar[Mesh.ARRAY_COLOR] = wh
+			var pm := ArrayMesh.new()
+			pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ar)
+			(by_mat[mat] as SurfaceTool).append_from(pm, 0, xf)
 	var am := ArrayMesh.new()
 	for mat in by_mat:
 		var st: SurfaceTool = by_mat[mat]
@@ -180,9 +187,12 @@ func weld(key: String, parts: Dictionary, live: Dictionary, at: Dictionary, name
 			var b0: int = B.v.size()
 			var off := Vector3(fposmod(i * 0.37, 1.0), fposmod(i * 0.61, 1.0), fposmod(i * 0.83, 1.0))   # no two parts start the pattern at the same spot
 			var bends: bool = S.get("bends", true)
+			var skirt: bool = key == "nordic" and nm == "torso" and mt is StandardMaterial3D and (mt as StandardMaterial3D).cull_mode == BaseMaterial3D.CULL_DISABLED
 			for v in V.size():
 				var p: Vector3 = X * V[v]
 				var n := (nb * N[v]).normalized()
+				# a skirt is one open sheet the browser game drew from both sides: here its outside has to face out
+				if skirt and p.y < 0.5 * H and n.dot(Vector3(p.x, 0.0, p.z)) < 0.0: n = -n
 				B.v.append(p); B.n.append(n)
 				var q: Color = Q[v] if Q != null else Color.WHITE
 				var col: Color = S.col
@@ -190,7 +200,7 @@ func weld(key: String, parts: Dictionary, live: Dictionary, at: Dictionary, name
 				B.uv.append(U[v] if kind.begins_with("print") and U != null else Vector2(S.rough, S.metal))
 				B.uv2.append(Vector2(S.glow, S.sheen))
 				B.c0.append_array(PackedFloat32Array([V[v].x * sc.x + off.x, V[v].y * sc.y + off.y, V[v].z * sc.z + off.z, float(S.layer) + clampf(S.relief, 0.0, 0.98)]))
-				var rn := Vector3(N[v].x / sc.x, N[v].y / sc.y, N[v].z / sc.z).normalized()
+				var rn := (X.basis.transposed() * n).normalized() if skirt else Vector3(N[v].x / sc.x, N[v].y / sc.y, N[v].z / sc.z).normalized()
 				# dust lies low on the body, on what faces up, on knees and elbows
 				var low := 1.0 - smoothstep(0.02, 0.62, p.y / H)
 				var du := clampf(float(S.dust) * (low * low * 1.25 + 0.12 + 0.25 * maxf(n.y, 0.0)), 0.0, 1.0)
@@ -216,7 +226,11 @@ func weld(key: String, parts: Dictionary, live: Dictionary, at: Dictionary, name
 				B.b.append_array(PackedInt32Array([i, other, 0, 0]))
 				B.w.append_array(PackedFloat32Array([1.0 - wo, wo, 0.0, 0.0]))
 				B.gun.append(1 if nm == "gun" else 0)
-			for k in I.size(): B.i.append(b0 + I[k])
+			for k in range(0, I.size(), 3):
+				var a: int = b0 + I[k]; var b: int = b0 + I[k + 1]; var d: int = b0 + I[k + 2]
+				if skirt and (B.v[b] - B.v[a]).cross(B.v[d] - B.v[a]).dot(B.n[a] + B.n[b] + B.n[d]) > 0.0:   # front faces wind clockwise
+					var x := b; b = d; d = x
+				B.i.append(a); B.i.append(b); B.i.append(d)
 	print("  phase welded"); occlude(bk, H, op, 0.85 if key == "nordic" else 0.55); print("  phase shaded")
 	var im := ImporterMesh.new()
 	var order := bk.keys()
@@ -324,7 +338,7 @@ func occlude(bk: Dictionary, H: float, op: bool, open: float) -> void:
 const LOOK := {
 	"nordic": {
 		"e6c4aa": [People.SKIN, 0.16, 0.46, 0.0, 0.5, Color(0.86, 0.77, 0.71)],
-		"1f2a3d": [People.STRAND, 0.4, 0.5, 0.0, 0.0, Color(0.31, 0.41, 0.63)],     # gown: heavy silk
+		"1f2a3d": [People.STRAND, 0.4, 0.5, 0.0, 0.0, Color(0.25, 0.33, 0.5)],     # gown: heavy silk
 		"c9ced6": [People.STRAND, 0.8, 0.4, 0.0, 0.3, Color(0.8, 0.81, 0.83)],      # silver hair
 		"e0b84e": [People.METAL, 0.4, 0.28, 0.9, 0.0, Color(0.88, 0.72, 0.36)],
 		"5e4426": [People.LEATHER, 0.7, 0.6, 0.0, 0.0, Color(0.46, 0.34, 0.22)],
@@ -339,7 +353,7 @@ const LOOK := {
 	"insectoid": {
 		"3d7426": [People.CHITIN, 0.85, 0.3, 0.2, -0.6, Color(0.36, 0.52, 0.24)],
 		"0d1208": [People.CHITIN, 0.7, 0.34, 0.25, -0.35, Color(0.17, 0.2, 0.12)],
-		"123a10": [People.CHITIN, 0.25, 0.1, 0.0, -0.5, Color(0.34, 0.92, 0.42), 0.8],   # compound eyes
+		"123a10": [People.CHITIN, 0.25, 0.1, 0.0, -0.5, Color(0.34, 0.92, 0.42), 0.45],   # compound eyes
 		"a8e0a8": [People.CHITIN, 0.3, 0.15, 0.0, -0.8, null],                      # wings
 		"9aa44a": [People.PLATES, 0.6, 0.4, 0.0, 0.3, null],
 		"020302": [People.PLAIN, 0.0, 0.15, 0.0, 0.0, null]},
