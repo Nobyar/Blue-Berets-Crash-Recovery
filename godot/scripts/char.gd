@@ -229,8 +229,7 @@ func animate(dt: float) -> void:
 func _animate_joints(dt: float) -> void:
 	var sp := speed_now
 	var run := Core.sstep(2.0, 3.0, sp)
-	var cad := lerpf(1.25 + 0.45 * sp, 2.45 + 0.12 * sp, run) * minf(1.0, sp / 0.3)  # GAIT cadWalk / cadRun (04_chars.js)
-	phase_t += dt * cad * PI
+	phase_t += dt * Motion.cadence(sp, height) * PI
 	var mv := Core.sstep(0.05, 0.7, sp)
 	var s := sin(phase_t)
 	var c := cos(phase_t)

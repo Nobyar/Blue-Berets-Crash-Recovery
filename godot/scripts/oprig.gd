@@ -24,6 +24,9 @@ var sl := 0.45
 var look := Vector3.ZERO
 var pts: Array = []
 var gun_on := true
+var mot := Motion.new()
+var toe := [0.0, 0.0]    # each boot's pitch: + heel up, - toe up
+var arm_k := 0.0         # elbows out to the side (kneeling)
 
 func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
 	setup(role)
@@ -79,8 +82,6 @@ func pose(c: Char, dt: float) -> void:
 	var f := Vector3(0, 0, -1)
 	var r := Vector3(1, 0, 0)
 	var run := sstep(GAIT.run_at[0], GAIT.run_at[1], sp)
-	var cad := lerpf(GAIT.cad_walk[0] + GAIT.cad_walk[1] * sp, GAIT.cad_run[0] + GAIT.cad_run[1] * sp, run) * minf(1.0, sp / 0.3)
-	var step := sp / cad if cad > 1e-3 else 0.0
 	var du := lerpf(GAIT.duty[0], GAIT.duty[1], run)
 	var amp := clampf(sp / 3.2, 0, 1.25)
 	var mv := sstep(0.05, 0.7, sp)
@@ -91,6 +92,7 @@ func pose(c: Char, dt: float) -> void:
 	var sit := c.pose == "sit"
 	var ride := c.pose == "ride"   # astride a snowmobile (seatDriver in 05_craft.js)
 	var out := pts
+	toe = [0.0, 0.0]
 	var setp := func(i: int, x: float, y: float, z: float) -> void: out[i] = r * x + f * z + Vector3(0, y, 0)
 	var sway := (-sinP * 0.016 * mv + sin(G.t * 0.45 + c.seed) * 0.012 * idle) * Hh
 	var bob: float = (((1 - run) * GAIT.bob_walk - run * GAIT.bob_run) * -cos(2 * (p - PI * du)) + GAIT.flex + GAIT.flex_run * run + sstep(5, 7.5, sp) * 0.012) * Hh * mv
@@ -126,38 +128,13 @@ func pose(c: Char, dt: float) -> void:
 		setp.call(13, -hx, 0.02, pz + 0.42 * Hh); setp.call(14, hx, 0.02, pz + 0.42 * Hh)
 		setp.call(11, -hx, pelY + 0.02, pz + 0.25 * Hh); setp.call(12, hx, pelY + 0.02, pz + 0.25 * Hh)
 	else:
-		# the planted foot slides back under the hip at body speed, rolling heel to toe; the swing foot comes through
-		# low at a walk, kicks up behind at a run and reaches forward for the next step
-		var D := du * 2 * step
-		var roll := minf(GAIT.roll * Hh * (1 - 0.6 * run), D * 0.4)
-		var a := (D - roll) / 2
-		var heel := lerpf(GAIT.heel, GAIT.heel_run, run) * Hh * mv
-		var clr: float = (GAIT.clear + GAIT.kick * run + GAIT.sprint_kick * sstep(5, 7.5, sp)) * Hh * mv
-		var ex := 0.75 + 0.25 * (1 - run)
+		# a planted foot stays where it is while the body passes over it, rolling heel to toe; the swing foot comes
+		# through low at a walk, kicks up behind at a run and reaches forward for the next step (Motion.stride)
 		for e in [[13, p, -1.0], [14, fmod(p + PI, TAU), 1.0]]:
-			var u0: float = e[1] / TAU
-			var fz: float; var fy: float
-			if u0 < du:
-				var u := u0 / du
-				var rl := sstep(0.5, 1, u)
-				fz = a - D * u + roll * rl; fy = heel * rl
-			else:
-				var u := (u0 - du) / (1 - du)
-				var su := pow(u, 1 + 0.35 * run)
-				var s2 := su * su * (3 - 2 * su)
-				fz = -a + 2 * a * s2
-				fy = heel * (1 - sstep(0, 0.3, u)) + clr * sin(PI * pow(u, ex))
-			setp.call(e[0], e[2] * hx * (1.25 - 0.4 * run), fy, fz + pz)
-		# a leg can only reach so far: if a foot is out of reach, the hips sink instead
-		var L2 := (OpBody.LEG.thigh + OpBody.LEG.shin) / 1.8 * Hh * 0.98
-		var sink := 0.0
-		for e in [[13, 9], [14, 10]]:
-			var q: Vector3 = out[e[1]]; var b: Vector3 = out[e[0]]
-			var dh := Vector2(q.x - b.x, q.z - b.z).length()
-			var dy := q.y - b.y
-			if dh < L2 and dy > 0: sink = maxf(sink, dy - sqrt(L2 * L2 - dh * dh))
-		if sink > 0:
-			for i in [0, 1, 2, 3, 4, 9, 10]: out[i].y -= sink
+			var g := Motion.stride(e[1], sp, Hh)
+			toe[e[0] - 13] = g[2]
+			setp.call(e[0], e[2] * hx * (1.25 - 0.4 * run), g[1], g[0] + pz)
+		Motion.sink(out, (OpBody.LEG.thigh + OpBody.LEG.shin) / 1.8 * Hh * 0.98)
 	# hands
 	if kneel:
 		setp.call(8, sx * 0.75, pelY + 0.17 * Hh, nz + 0.11 * Hh)
@@ -174,6 +151,7 @@ func pose(c: Char, dt: float) -> void:
 		var ws := sinP * 0.018 * Hh * mv
 		setp.call(8, sx * 0.75 + ws, pelY + (0.17 + run * 0.04) * Hh + wb, nz + 0.11 * Hh)
 		setp.call(7, -sx * 0.35 + ws, pelY + (0.2 + run * 0.06) * Hh + wb, nz + 0.25 * Hh)
+	mot.turn(c, out, dt, mv)
 	# poseHuman: feet meet the terrain, the pelvis rides between them; weight onto one leg at rest
 	if c.pose == "stand":
 		var xf := c.global_transform
@@ -197,6 +175,9 @@ func pose(c: Char, dt: float) -> void:
 		for i in [5, 6, 7, 8]:
 			if c.aim > 0.5: out[i].y += drop
 			else: out[i] += Vector3(r.x * ws2 * 0.6, drop + breathe * 0.5, r.z * ws2 * 0.6) + f * ln * 0.8
+	var aims: bool = c.aim > 0.5 and c.pose == "stand"
+	mot.settle(out, c.pose + ("+" if aims else ""), dt, Motion.EASE_AIM if mot.state.begins_with(c.pose) else Motion.EASE)
+	arm_k = lerpf(arm_k, 1.0 if kneel else 0.0, 1.0 - exp(-dt * 12.0))
 	# two-bone legs and arms: knees forward and a little out, elbows down, out and back
 	# legs: thigh and shin at their real lengths (OpBody.LEG), knee forward and a little out
 	var LT: float = OpBody.LEG.thigh * Hh / 1.8
@@ -208,7 +189,7 @@ func pose(c: Char, dt: float) -> void:
 		var dir := dv.normalized() if dv.length_squared() > 1e-8 else Vector3.DOWN
 		var a := (d * d + LT * LT - LS * LS) / (2 * d)
 		var h := sqrt(maxf(LT * LT - a * a, 0))
-		var ax: Vector3 = f + r * (e[3] * 0.14)
+		var ax: Vector3 = (f + r * (e[3] * 0.14)).rotated(Vector3.UP, mot.twist[e[0] - 13] * 0.6)
 		var perp := ax - dir * ax.dot(dir)
 		perp = perp.normalized() if perp.length_squared() > 1e-6 else f
 		out[e[2]] = Hp + dir * a + perp * h
@@ -223,7 +204,7 @@ func pose(c: Char, dt: float) -> void:
 		var a := (d * d + LU * LU - LF * LF) / (2 * d)
 		var h := sqrt(maxf(LU * LU - a * a, 0))
 		var ax: Vector3 = (Vector3(0, -0.8, 0) + r * (e[3] * 0.55) - f * 0.35).normalized()
-		if kneel: ax = (r * e[3]).normalized()
+		ax = ax.lerp(r * e[3], arm_k).normalized()
 		var perp := ax - dir * ax.dot(dir)
 		perp = perp.normalized() if perp.length_squared() > 1e-6 else ax
 		out[e[1]] = S + dir * a + perp * h
@@ -266,7 +247,7 @@ func arrange(c: Char, dt: float) -> void:
 		var y2: Vector3 = (p[e[1]] - p[e[0]]).normalized()
 		var hin: Vector3 = lf * e[2]
 		if alive and c.pose == "stand": hin += up * (-0.2 if e[2] > 0 else 0.9)
-		_place(e[3], p[e[1]], basis_y(y2, hin), _sc(e[3]))
+		_place(e[3], p[e[1]], mot.ease_basis(e[3], basis_y(y2, hin)), _sc(e[3]))
 	# boots: flat on the ground under a standing operator, along the shin otherwise
 	for i in 2:
 		var ft: Vector3 = p[13 + i]
@@ -274,9 +255,11 @@ func arrange(c: Char, dt: float) -> void:
 		var bsc := Vector3.ONE * s
 		if alive and (c.pose == "stand" or c.pose == "ride"):
 			var f2 := Vector3(fw.x, 0, fw.z).normalized()
-			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), bsc)
+			var tf: Vector3 = f2.rotated(Vector3.UP, mot.twist[i])
+			var bb := Basis(Vector3.UP.cross(tf), Vector3.UP, tf) * Basis(Vector3(1, 0, 0), toe[i])
+			_place(bn, ft, mot.ease_basis(bn, bb), bsc)
 		else:
-			_place(bn, ft, basis_y((p[11 + i] - ft).normalized(), fw), bsc)
+			_place(bn, ft, mot.ease_basis(bn, basis_y((p[11 + i] - ft).normalized(), fw)), bsc)
 	# head: steady on the neck, scanning slowly; looks along the rifle when aiming
 	var want := fw
 	if alive and c.stun <= 0:
@@ -291,7 +274,7 @@ func arrange(c: Char, dt: float) -> void:
 	if alive: hy = hy.lerp(up, 0.6).normalized()
 	var hb := basis_y(hy, look)
 	if c.aim > 0.5 and alive: hb = hb * Basis.from_euler(Vector3(0.1, 0, -0.16))
-	_place("head", p[0] - hy * OpBody.HEAD_DROP * s, hb, Vector3.ONE * OpBody.HEAD_UNIT * (0.75 + 0.25 * s))
+	_place("head", p[0] - hy * OpBody.HEAD_DROP * s, mot.ease_basis("head", hb), Vector3.ONE * OpBody.HEAD_UNIT * (0.75 + 0.25 * s))
 	var n1: Vector3 = p[1] + up * 0.01 * s
 	var n2: Vector3 = p[0] - hy * 0.07 * s
 	var ny := n2 - n1
@@ -306,5 +289,6 @@ func arrange(c: Char, dt: float) -> void:
 		if c.aim > 0.5: d = Vector3(fw.x, 0, fw.z).normalized()
 		var gx := d.cross(Vector3.UP).normalized()
 		var gz := gx.cross(d)
-		_place("gun", p[8] + d * 0.08 + gz * 0.04, Basis(gx, d, gz), _sc("gun"))
+		var gb := mot.ease_basis("gun", Basis(gx, d, gz))
+		_place("gun", p[8] + gb.y * 0.08 + gb.z * 0.04, gb, _sc("gun"))
 	else: body.show_part("gun", false)

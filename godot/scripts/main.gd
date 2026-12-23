@@ -4584,6 +4584,7 @@ func _exit_test(a: Array) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	await _start_game()
 	playing = false
+	get_viewport().disable_3d = true   # only the stills are drawn: minutes instead of a quarter of an hour
 	G.god = true
 	world.tod = 14.0; world.update_time(0.0)
 	var P = G.player; var M = G.mission; var c = G.craft
@@ -4594,6 +4595,10 @@ func _exit_test(a: Array) -> void:
 	c.disable()
 	var k := 0
 	while c.state != "wrecked" and k < 4000:
+		await _step(1); k += 1
+	# the wreck is seated, its hatch and its chamber built over a run of drawn frames: wait for them
+	k = 0
+	while (not G.wreck.has("pos") or M.hatch == null or M.chamber == null) and k < 900:
 		await _step(1); k += 1
 	await _step(30)
 	var hp: Vector3 = c.hatch_p
@@ -4675,6 +4680,7 @@ func _exit_test(a: Array) -> void:
 				if Vector2(q.x - al.pos.x, q.z - al.pos.z).length() > 0.05: inside += 1
 			samples += 1
 		if shots.has(f):
+			get_viewport().disable_3d = false
 			await _save(out + "/exit_" + shots[f] + ".png")
 			# close, low look at the doorway: feet against the ground
 			var cc := Camera3D.new(); cc.fov = 50; cc.near = 0.05; add_child(cc)
@@ -4686,6 +4692,7 @@ func _exit_test(a: Array) -> void:
 			cc.current = true
 			await _save(out + "/exit_" + shots[f] + "_close.png")
 			cc.queue_free(); P.cam.current = true
+			get_viewport().disable_3d = true
 	var outs: Array = G.aliens.filter(func(x): return not x.dead and not x.hidden and x.emerge.is_empty())
 	var sep := INF; var door_d := INF
 	for i in outs.size():
