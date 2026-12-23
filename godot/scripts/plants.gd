@@ -66,6 +66,7 @@ func _new_leaf_mat(fade: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/plant.gdshader")
 	m.set_shader_parameter("atlas", load("res://textures/leaf_atlas.png"))
+	m.set_shader_parameter("leaf_n", load("res://textures/leaf_n.png"))
 	m.set_shader_parameter("fade_far", fade)
 	mats.append(m)
 	return m
@@ -75,19 +76,27 @@ func _mat_for(md: Dictionary, cache: Dictionary, fade: float = 0.0) -> Material:
 	var key := JSON.stringify(md)
 	if cache.has(key): return cache[key]
 	var c: Array = md.col
-	var m: StandardMaterial3D
-	if md.kind == "ice":
-		m = StandardMaterial3D.new()
-		m.albedo_color = Color(c[0], c[1], c[2])
-		m.roughness = 0.25
-		m.metallic_specular = 0.7
-		m.clearcoat_enabled = true
-	elif md.kind == "rock":
-		m = Mk.rock(Color(c[0], c[1], c[2])).duplicate()
-	else:
-		m = Mk.mat(Color(c[0], c[1], c[2]), md.rough)
+	if md.kind != "plain" or c[2] > 0.9:   # the only near-white plain set is the snow lumps
+		cache[key] = _stone_mat({"rock": 0, "ice": 1, "plain": 2}[md.kind])
+		return cache[key]
+	var m: StandardMaterial3D = Mk.mat(Color(c[0], c[1], c[2]), md.rough)
 	m.vertex_color_use_as_albedo = true
 	cache[key] = m
+	return m
+
+## What lies on top of the stones: dust, snow, moss.
+const CAP := {"desert": 0.15, "antarctic": 0.75, "jungle": 0.6, "tundra": 0.6}
+
+## Stones, ice and snow lumps wear the ground's own materials (shaders/stone.gdshader).
+func _stone_mat(kind: int) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/stone.gdshader")
+	var g: ShaderMaterial = get_parent().terrain_mat
+	for k in ["mat_a", "mat_n", "tint_map", "half_map", "rock_col", "snow_col", "snow_cover"]:
+		var v = g.get_shader_parameter(k)
+		if v != null: m.set_shader_parameter(k, v)
+	m.set_shader_parameter("kind", kind)
+	m.set_shader_parameter("cap", CAP.get(Core.map_id, 0.4))
 	return m
 
 var dens := 1.0          # Settings plant density (preset low 0.35, medium 0.65, high 1, ultra 1.4)
@@ -96,7 +105,8 @@ var far_mis: Array = []   # [MultiMeshInstance3D, base draw distance, casts shad
 
 ## The preset's plant draw distance factor and whether far plants cast shadows (Settings.QUALITY prange / pshadow).
 ## The near dressing round the player keeps its own reach and shadows.
-func set_quality(prange: float, pshadow: bool) -> void:
+func set_quality(prange: float, pshadow: bool, relief: float = 1.0) -> void:
+	for m in mats: m.set_shader_parameter("relief", 22.0 * relief)   # how far out leaf folds and veins are drawn
 	for e in far_mis:
 		var mi: MultiMeshInstance3D = e[0]
 		mi.visibility_range_end = float(e[1]) * prange

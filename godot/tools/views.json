@@ -9,5 +9,7 @@
 	{"name": "sunset", "x": -523.8, "z": -464.1, "yaw": 112, "pitch": 8, "h": 1.7, "tod": 17.7, "maps": "all"},
 	{"name": "camp", "x": -883.8, "z": -589.1, "yaw": -25, "pitch": -3, "h": 1.7, "tod": 9.5, "maps": "all"},
 	{"name": "night", "x": -523.8, "z": -464.1, "yaw": -40, "pitch": 34, "h": 1.7, "tod": 22.5, "maps": "all"},
-	{"name": "milky", "x": -523.8, "z": -464.1, "yaw": 150, "pitch": 20, "h": 1.7, "tod": 22.5, "maps": "all"}
+	{"name": "milky", "x": -523.8, "z": -464.1, "yaw": 150, "pitch": 20, "h": 1.7, "tod": 22.5, "maps": "all"},
+	{"name": "plants", "x": -523.8, "z": -464.1, "yaw": -76.9, "pitch": -16, "h": 1.1, "tod": 15.5, "maps": "all"},
+	{"name": "shade", "x": -523.8, "z": -464.1, "yaw": 103.1, "pitch": -14, "h": 1.1, "tod": 16.8, "maps": "all"}
 ]

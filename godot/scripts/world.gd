@@ -68,7 +68,7 @@ func apply_quality(q: Dictionary) -> void:
 	sky_mat.set_shader_parameter("cloud_steps", int(q.get("csteps", 8)))
 	for m in [terrain_mat, strip_mat]:
 		if m: m.set_shader_parameter("detail", float(q.get("relief", 1.0)))
-	if plants: plants.set_quality(float(q.prange), bool(q.pshadow))
+	if plants: plants.set_quality(float(q.prange), bool(q.pshadow), float(q.get("relief", 1.0)))
 	for fob in find_children("*", "Node3D", false, false):
 		if fob.has_method("set_light_shadows"): fob.set_light_shadows(bool(q.lshadow))
 

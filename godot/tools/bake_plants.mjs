@@ -2,7 +2,7 @@
 // (exact instance placements) and the near-scatter rules, per map. Runs inside the real page through the test runner:
 //   (serve docs/ as in test/README; docs/test.html = docs/index.html)
 //   THREE_DIR=node_modules/three node test/run.mjs ../godot/tools/bake_plants
-// Writes godot/data/plants_<map>.bin and godot/textures/leaf_atlas.png.
+// Writes godot/data/plants_<map>.bin (the leaf pictures come from tools/gen_leaves.py).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +58,7 @@ export default async function (p, errs) {
     const g = c.getContext('2d'), im = g.createImageData(W, H); im.data.set(t.image.data); g.putImageData(im, 0, 0);
     return c.toDataURL('image/png');
   });
-  fs.writeFileSync(path.join(OUT, 'textures', 'leaf_atlas.png'), Buffer.from(atlas.split(',')[1], 'base64'));
+  // The atlas picture is not written: tools/gen_leaves.py draws a sharper one in the same cells.
   console.log('atlas ok');
   for (const map of (process.env.MAPS || 'antarctic,jungle,tundra,desert').split(',')) {
     await p.evaluate(() => { window.__geoReset(); window.__rec = { geos: [], far: [], near: [] }; });
