@@ -318,7 +318,7 @@ func _drive(dt: float, thr: float, st: float, brake: bool) -> void:
 	var was := pos
 	var rad := 0.8 if sl else 1.6
 	if G.world:
-		for c in G.world.colliders:
+		for c in G.world.near(pos):
 			# not the bunker's walls under the ground, nor anything knocked down (as the player's _collide)
 			if c.get("dead", false) or pos.y > float(c.get("y1", 1e9)) - 0.05: continue
 			pos = Char.push_box(pos, rad, c)

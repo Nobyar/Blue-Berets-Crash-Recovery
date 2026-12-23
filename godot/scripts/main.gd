@@ -237,6 +237,7 @@ func _start_game() -> void:
 	# fill the plants round the player now, under the loading cover; the first fill otherwise ran whole on the first
 	# frame of play (14 ms here, several times that on a phone)
 	world.update_grass(G.player.pos, 99)
+	G.warm_sfx()
 	await _warm_shaders()
 	if not G.controls.touch: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -1463,6 +1464,7 @@ func _soak(a: Array) -> void:
 	map_sel = a[1]; sp_sel = a[2]
 	var mins := float(a[3]) if a.size() > 3 else 4.0
 	await _start_game()
+	if G.prof_on: get_viewport().disable_3d = true   # only the scripts are timed: don't spend the run drawing
 	var P = G.player; var M = G.mission
 	G.god = false
 	var rng := RandomNumberGenerator.new(); rng.seed = 7
@@ -1516,7 +1518,7 @@ func _soak(a: Array) -> void:
 		var us := Time.get_ticks_usec() - t0
 		if G.prof_on: _prof_add(us)
 		seen[G.phase] = true   # every phase reached, however short (recover can pass between two samples)
-		if i % 10 == 0: await get_tree().process_frame
+		if i % (1 if G.prof_on else 10) == 0: await get_tree().process_frame   # (--hitch: the craft falls by real frames, run with --fixed-fps 30)
 		worst.append(us); if worst.size() > 9000: worst = worst.slice(-9000)
 		if P.dead and not was_dead: deaths += 1
 		was_dead = P.dead
@@ -3380,6 +3382,7 @@ func _compass_test(a: Array) -> void:
 	var SPS := ["grey", "insectoid", "reptilian", "nordic"]
 	for sp in (a[2].split(",") if a.size() > 2 else SPS):
 		var res := {"straight": [0, 0, 0.0], "route": [0, 0, 0.0]}
+		var step_us: Array[int] = []; var far_us: Array[int] = []   # cost of each look at the way
 		for s in seeds:
 			seed(2000 + s)
 			var c = load("res://scripts/craft.gd").new()
@@ -3396,6 +3399,12 @@ func _compass_test(a: Array) -> void:
 			c.position = c.pos; c.visible = true
 			c._settle()
 			G.wreck = {"pos": c.pos, "R": c.R, "species": sp, "foot": c.footprint(), "mask": c.mask}
+			for k in 48:   # and from the walk in, 45-150 m off
+				var from: Vector3 = c.pos + Vector3(cos(k * 0.7), 0, sin(k * 0.7)) * (45.0 + k * 2.2)
+				var u0 := Time.get_ticks_usec()
+				var stp: Array = c._route_step(from)
+				if k > 0: far_us.append(Time.get_ticks_usec() - u0)
+				if OS.has_environment("BB_DBG"): print("LOOK ", sp, s, " ", k, " ", (stp[0] as Vector3).snapped(Vector3.ONE * 0.01), " ", snappedf(stp[1], 0.01))
 			var pl = load("res://scripts/player.gd").new()
 			for mode in ["straight", "route"]:
 				for k in 8:
@@ -3405,7 +3414,9 @@ func _compass_test(a: Array) -> void:
 					var walked := 0.0; var got := false
 					while walked < 250.0:
 						if c.near_hatch(pl.pos): got = true; break
+						var u0 := Time.get_ticks_usec()
 						var tgt: Vector3 = c.hatch_p if mode == "straight" else c.hatch_route(pl.pos)
+						if mode == "route": step_us.append(Time.get_ticks_usec() - u0)
 						var to := Vector3(tgt.x - pl.pos.x, 0, tgt.z - pl.pos.z)
 						if to.length() < 0.05: break
 						var p0: Vector3 = pl.pos
@@ -3426,6 +3437,8 @@ func _compass_test(a: Array) -> void:
 		for mode in ["straight", "route"]:
 			var r: Array = res[mode]
 			print("COMPASS %-10s %-8s reached the breach point %d/%d  mean walk %.0f m" % [sp, mode, r[0], r[1], r[2] / maxf(1, r[0])])
+		step_us.sort(); far_us.sort()
+		print("COMPASS %-10s cost of a look at the way: median %.2f ms, p99 %.2f, max %.2f; from 45-150 m median %.2f, max %.2f" % [sp, step_us[step_us.size() / 2] / 1000.0, step_us[int(step_us.size() * 0.99)] / 1000.0, step_us[-1] / 1000.0, far_us[far_us.size() / 2] / 1000.0, far_us[-1] / 1000.0])
 		if res.route[0] < res.route[1]: all_ok = false
 	print("COMPASS DONE ", "PASS" if all_ok else "FAIL")
 	get_tree().quit(0 if all_ok else 1)

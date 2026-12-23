@@ -437,7 +437,7 @@ func ground_at(x: float, z: float, _y: float) -> float:
 		if not is_nan(cg): return cg
 	var h := Core.height_at(x, z)
 	if G.world:
-		for c in G.world.colliders:
+		for c in G.world.near(Vector3(x, 0, z)):
 			if c.get("deck", false):
 				var dx: float = x - c.x
 				var dz: float = z - c.z
@@ -452,7 +452,7 @@ const VEH_BUMP_END := 0.3   # the box stops this far short of half_l (bumpers), 
 func _collide() -> void:
 	if G.world == null: return
 	var p := pos
-	for c in G.world.colliders:
+	for c in G.world.near(pos):
 		if c.get("dead", false) or pos.y + 1.7 < c.get("y0", -1e9): continue
 		if c.get("deck", false) and pos.y >= c.y1 - 0.6: continue
 		if pos.y > c.y1 - 0.05: continue
