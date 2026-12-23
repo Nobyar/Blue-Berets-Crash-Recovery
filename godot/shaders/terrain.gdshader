@@ -23,6 +23,8 @@ uniform vec4 hole = vec4(1e9, 1e9, 1e9, 1e9);   // stairwell opening down to the
 uniform vec4 scorch[8];           // burnt ground: x, z, radius, strength
 uniform int scorch_n = 0;
 uniform float detail = 1.0;       // how far out the close-up relief reaches (Settings.QUALITY relief; 1 = 120 m)
+uniform vec2 blow = vec2(0.0);    // snow or sand running over the ground: x how far it has travelled (m), y how much (Weather)
+uniform vec3 blow_col = vec3(0.7);
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -163,9 +165,23 @@ void fragment() {
 		float r = length(uv - scorch[i].xy) / scorch[i].z;
 		if (r < 1.7) {
 			float b = scorch[i].w * (1.0 - smoothstep(0.25, 1.25, r + (p2.g - 0.5) * 0.7 + (hgt - 0.5) * 0.25 * near));
-			col = mix(col, vec3(0.022, 0.019, 0.017) * (0.6 + 0.8 * hgt), b);
+			// soot and ash over the ground's own grain: dark in the sun, still readable in the wreck's shadow
+			col = mix(col, vec3(0.085, 0.077, 0.070) * (0.55 + 0.9 * hgt) * (0.8 + 0.4 * p2.r) + col * 0.14, b);
 			rough = mix(rough, 0.95, b);
 		}
+	}
+	// sheets of loose snow or sand running downwind, long thin tongues that come and go
+	if (blow.y > 0.01) {
+		vec2 q = vec2(uv.x * 0.8 + uv.y * 0.6, uv.y * 0.8 - uv.x * 0.6);
+		vec2 qx = vec2(dx.x * 0.8 + dx.y * 0.6, dx.y * 0.8 - dx.x * 0.6), qy = vec2(dy.x * 0.8 + dy.y * 0.6, dy.y * 0.8 - dy.x * 0.6);
+		q.y += (p2.g - 0.5) * 1.6;
+		vec2 k1 = vec2(1.0 / 24.0, 1.0 / 5.0), k2 = vec2(1.0 / 60.0, 1.0 / 21.0);
+		float a = textureGrad(pack, (q - vec2(blow.x, 0.0)) * k1, qx * k1, qy * k1).g;
+		float b = textureGrad(pack, (q - vec2(blow.x * 0.8, 0.0)) * k2, qx * k2, qy * k2).g;
+		float run = smoothstep(0.36, 0.72, a * b * 1.9) * blow.y * (1.0 - smoothstep(60.0, 190.0, dist));
+		col = mix(col, blow_col, run);
+		nw = mix(nw, N, run * 0.7);
+		rough = mix(rough, 0.95, run);
 	}
 	// broad lighter and darker reaches across the map
 	col *= 0.86 + 0.28 * mix(p3.g, p2.g, 0.35);

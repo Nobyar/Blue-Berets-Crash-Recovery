@@ -1,6 +1,7 @@
 extends SceneTree
 ## Landscape stills: a fixed set of viewpoints on a map (tools/views.json), rendered in one run, with the time each
 ## frame took and the picture's mean brightness (0-255). BB_NOSAVE=1: timings only; BB_LIVE=1: the clock runs while it is timed, as in play.
+## BB_GUST=0..1: wind strength for the weather.
 ##   xvfb-run godot --rendering-driver opengl3 --path godot -s tools/views.gd -- <map> <outdir> [name,name...]
 ## BB_PRESET=low|medium|high|ultra picks the quality preset (default high).
 
@@ -45,6 +46,10 @@ func _run() -> void:
 		cam.position = Vector3(x, C.height_at(x, z) + float(v.h), z)
 		cam.rotation = Vector3(deg_to_rad(float(v.pitch)), deg_to_rad(float(v.yaw)), 0)
 		W.update_grass(cam.position, 99)
+		if W.weather and OS.get_environment("BB_GUST") != "":   # the weather in a gust of this strength (0-1), a few seconds in
+			W.weather.blow = float(OS.get_environment("BB_GUST"))
+			for i in 60: W.weather.tick(1.0 / 30.0, Vector3.ONE, 0.0, 0.0, [])
+			W.update_time(0.0)
 		for i in 3: await RenderingServer.frame_post_draw
 		var t0 := Time.get_ticks_usec()
 		for i in 3:
