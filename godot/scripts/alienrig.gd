@@ -103,7 +103,7 @@ func pose(c: Char, dt := 1.0) -> void:
 			var g := Motion.stride(e[1], sp, Hh)
 			toe[e[0] - 13] = g[2]
 			setp.call(e[0], e[2] * hx * 1.25, g[1], g[0] + pz)
-		Motion.sink(out, 0.262 * 2.0 * 0.985 * Hh)
+		Motion.sink(out, 0.262 * 2.0 * lerpf(0.999, 0.985, mv) * Hh)
 	# hands: the base pose (hands up when pleading, else hanging and swinging), then each species' own
 	if crouch:
 		setp.call(7, -sx * 1.3, pelY + 0.02 * Hh, nz + 0.1 * Hh); setp.call(8, sx * 1.3, pelY + 0.02 * Hh, nz + 0.1 * Hh)
