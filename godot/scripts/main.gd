@@ -86,6 +86,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--feel": await _feel_test(args); return
 	if args.size() > 0 and args[0] == "--ride": await _ride_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
+	if args.size() > 0 and args[0] == "--menus": await _menus_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
 	if args.size() > 0 and args[0] == "--dew": await _dew_test(args); return
@@ -168,8 +169,8 @@ func _pack_progress(id: String, f: float) -> void:
 		load_lbl.position += Vector2(-200, -90)
 		load_lbl.custom_minimum_size = Vector2(400, 0)
 		load_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		load_lbl.add_theme_font_size_override("font_size", 16)
-		load_lbl.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
+		load_lbl.add_theme_font_size_override("font_size", 19)
+		load_lbl.add_theme_color_override("font_color", UiKit.NEON)
 		layer.add_child(load_lbl)
 	load_lbl.text = "Loading %s … %d%%" % [Core.MAPS[id].name, roundi(f * 100)]
 	load_lbl.visible = f < 1.0
@@ -255,8 +256,7 @@ func _btn(parent: Control, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 36)
-	b.add_theme_font_size_override("font_size", 15)
+	b.custom_minimum_size = Vector2(0, 38)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
@@ -272,26 +272,23 @@ func _mark_sel() -> void:
 	for i in gfx_btns.size(): _neon(gfx_btns[i], gp[i] == G.settings.get("preset", "high"))
 
 func _neon(b: Button, on: bool) -> void:
-	if on:
-		var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.27, 0.96, 0.6, 0.16); sb.border_color = Color(0.27, 0.96, 0.6)
-		sb.set_border_width_all(2); sb.set_corner_radius_all(4); sb.shadow_color = Color(0.27, 0.96, 0.6, 0.45); sb.shadow_size = 8
-		for st in ["normal", "hover", "pressed", "focus"]: b.add_theme_stylebox_override(st, sb)
-		b.add_theme_color_override("font_color", Color(0.6, 1.0, 0.8))
-	else:
-		for st in ["normal", "hover", "pressed", "focus"]: b.remove_theme_stylebox_override(st)
-		b.remove_theme_color_override("font_color")
+	b.theme_type_variation = "Picked" if on else ""
 
 var room: MenuRoom
 var tasked: Label
 var pad_hint: Label
 var site_lbls: Array = []
 var gfx_btns: Array = []
-const AMBER := Color(1.0, 0.72, 0.2)
-const DIM := Color(0.6, 0.66, 0.64)
+const AMBER := UiKit.AMBER
+const DIM := UiKit.DIM
 
 func _lab(parent: Node, text: String, sz: int, col: Color = Color(0.86, 0.9, 0.88)) -> Label:
 	var l := Label.new(); l.text = text; l.add_theme_font_size_override("font_size", sz); l.add_theme_color_override("font_color", col)
 	parent.add_child(l); return l
+
+## Four buttons of one width, side by side.
+func _row4(parent: Node) -> HBoxContainer:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 5); parent.add_child(h); return h
 
 func _col(parent: Node, w: float) -> VBoxContainer:
 	var v := VBoxContainer.new(); v.custom_minimum_size = Vector2(w, 0); v.add_theme_constant_override("separation", 6)
@@ -305,82 +302,84 @@ func _build_menu() -> void:
 	if room == null:
 		room = MenuRoom.new(); add_child(room)
 		room.globe.goto(map_sel); room.globe.user = 4.0
-	menu = Control.new()
+	menu = Control.new(); menu.theme = UiKit.theme()
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(menu)
-	var top := HBoxContainer.new(); top.position = Vector2(22, 12); top.add_theme_constant_override("separation", 12); menu.add_child(top)
-	_lab(top, "BLUE BERETS", 34, Color(0.93, 0.9, 0.84))
-	var sub := _lab(top, "CRASH RECOVERY", 20, Color(0.75, 0.78, 0.76)); sub.size_flags_vertical = Control.SIZE_SHRINK_END
-	var sign := _lab(menu, "", 13, Color(0.27, 0.96, 0.6, 0.8))
-	sign.set_anchors_preset(Control.PRESET_TOP_RIGHT); sign.position = Vector2(-330, 20); sign.custom_minimum_size = Vector2(310, 0)
-	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var u = Profile.user()
-	sign.text = ("SIGNED IN · " + String(u.name).to_upper()) if u != null else "NOT SIGNED IN · ROUNDS SAVE AS GUEST"
+	# a shade behind the title, so it reads over the room
+	var shade := TextureRect.new(); var gt := GradientTexture2D.new(); gt.width = 8; gt.height = 64; gt.fill_to = Vector2(0, 1)
+	gt.gradient = Gradient.new(); gt.gradient.set_color(0, Color(UiKit.INK, 0.97)); gt.gradient.set_color(1, Color(UiKit.INK, 0.0)); gt.gradient.add_point(0.55, Color(UiKit.INK, 0.86))
+	shade.texture = gt; shade.stretch_mode = TextureRect.STRETCH_SCALE; shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; menu.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE); shade.offset_bottom = 104
+	var bar := ColorRect.new(); bar.color = UiKit.NEON; bar.position = Vector2(24, 18); bar.size = Vector2(4, 40); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; menu.add_child(bar)
+	var name_ := _lab(menu, "BLUE BERETS", 36, Color.WHITE); name_.add_theme_font_override("font", UiKit.bold()); name_.position = Vector2(38, 8)
+	var sub := _lab(menu, "CRASH RECOVERY", 17, UiKit.NEON); sub.add_theme_font_override("font", UiKit.semi()); sub.position = Vector2(39, 43)
 	# bottom console
 	var pc := PanelContainer.new()
-	var sb := StyleBoxFlat.new(); sb.bg_color = Color(0.03, 0.05, 0.06, 0.92); sb.border_color = Color(0.27, 0.96, 0.6, 0.35)
-	sb.border_width_top = 2; sb.set_content_margin_all(16)
+	var sb := UiKit.box(Color(UiKit.INK, 0.93), Color(UiKit.NEON, 0.5), 0, 0, 24.0, 16.0)
+	sb.border_width_top = 2; sb.shadow_color = Color(0, 0, 0, 0.5); sb.shadow_size = 18
 	pc.add_theme_stylebox_override("panel", sb)
 	pc.set_anchors_preset(Control.PRESET_BOTTOM_WIDE); pc.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	menu.add_child(pc)
 	var flow := HFlowContainer.new(); flow.add_theme_constant_override("h_separation", 28); flow.add_theme_constant_override("v_separation", 12)
 	pc.add_child(flow)
-	tasked = _lab(menu, "", 13, Color(1.0, 0.8, 0.45, 0.85))
+	tasked = _lab(menu, "", 16, Color(UiKit.AMBER, 0.95))
 	tasked.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tasked.custom_minimum_size = Vector2(600, 0)
 	# the two lines over the console (set_anchors_preset doesn't make position an offset: place them from the sizes)
 	var lay := func():
-		tasked.position = Vector2(menu.size.x * 0.5 - 300, menu.size.y - pc.size.y - 30)
-		pad_hint.position = Vector2(menu.size.x * 0.5 - 380, menu.size.y - pc.size.y - 52)
+		for l: Label in [tasked, pad_hint]: l.size.x = menu.size.x
+		tasked.position = Vector2(0, menu.size.y - pc.size.y - 30)
+		pad_hint.position = Vector2(0, menu.size.y - pc.size.y - 52)
 	pc.resized.connect(lay); menu.resized.connect(lay)
 	# with a controller in hand, what each button does here (shown while one is connected)
-	pad_hint = _lab(menu, "CONTROLLER:  D-PAD LEFT / RIGHT SITE  ·  UP / DOWN CONTACT  ·  LB / RB GRAPHICS  ·  Y BRIEFING  ·  X CONTROLS  ·  A DEPLOY", 12, Color(0.27, 0.96, 0.6, 0.85))
-	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pad_hint.custom_minimum_size = Vector2(760, 0)
+	pad_hint = _lab(menu, "CONTROLLER:  D-PAD LEFT / RIGHT SITE  ·  UP / DOWN CONTACT  ·  LB / RB GRAPHICS  ·  Y BRIEFING  ·  X CONTROLS  ·  A DEPLOY", 15, Color(UiKit.NEON, 0.9))
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; pad_hint.clip_text = true
 	pad_hint.visible = G.controls != null and G.controls.pad_on
 	lay.call_deferred()
 	# site card
 	var c1 := _col(flow, 360)
-	site_lbls = [_lab(c1, "", 13, AMBER), _lab(c1, "", 28, Color(0.95, 0.93, 0.88)), _lab(c1, "", 13, DIM), _lab(c1, "", 14)]
+	site_lbls = [_lab(c1, "", 16, AMBER), _lab(c1, "", 30, Color.WHITE), _lab(c1, "", 16, DIM), _lab(c1, "", 17)]
+	site_lbls[0].add_theme_font_override("font", UiKit.semi()); site_lbls[1].add_theme_font_override("font", UiKit.bold())
 	site_lbls[3].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; site_lbls[3].custom_minimum_size = Vector2(360, 0)
-	# hotspot + contact
-	var c2 := _col(flow, 300)
-	_lab(c2, "HOTSPOT", 12, DIM)
-	var hf := HFlowContainer.new(); c2.add_child(hf)
+	# hotspot + contact, each an even row of four
+	var c2 := _col(flow, 440); c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiKit.heading(c2, "Hotspot")
 	map_btns.clear(); sp_btns.clear()
+	var hf := _row4(c2)
 	for id in Core.MAPS:
 		var mid: String = id
 		map_btns.append(_btn(hf, {"desert": "US DESERT", "antarctic": "ANTARCTICA", "jungle": "AMAZON", "tundra": "SIBERIA"}.get(mid, mid.to_upper()), _pick_site.bind(mid)))
-	_lab(c2, "CONTACT TYPE", 12, DIM)
-	var sf := HFlowContainer.new(); c2.add_child(sf)
+	UiKit.heading(c2, "Contact type")
+	var sf := _row4(c2)
 	for id in Core.SPECIES:
 		var sid: String = id
 		sp_btns.append(_btn(sf, String(Core.SPECIES[id].name) + "S", func(): sp_sel = sid; _mark_sel(); _site_card()))
 	# graphics preset
-	var c3 := _col(flow, 230)
-	_lab(c3, "GRAPHICS", 12, DIM)
-	var gf := HFlowContainer.new(); c3.add_child(gf)
+	var c3 := _col(flow, 250)
+	UiKit.heading(c3, "Graphics")
+	var gf := _row4(c3)
 	gfx_btns.clear()
 	for pr in ["low", "medium", "high", "ultra"]:
 		var pp: String = pr
-		gfx_btns.append(_btn(gf, pp.to_upper(), func(): G.settings.preset = pp; Settings.apply(true); Settings.save(); _mark_sel()))
-	var expect := _lab(c3, "", 12, DIM); expect.name = "expect"
+		gfx_btns.append(_btn(gf, {"medium": "MED"}.get(pp, pp.to_upper()), func(): G.settings.preset = pp; Settings.apply(true); Settings.save(); _mark_sel()))
+	var expect := _lab(c3, "", 16, DIM); expect.name = "expect"
+	for b in map_btns + sp_btns + gfx_btns:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 17)
 	# actions
-	var c4 := _col(flow, 200)
+	var c4 := _col(flow, 220)
 	var go := _btn(c4, "DEPLOY", _deploy)
-	go.custom_minimum_size = Vector2(200, 60); go.add_theme_font_size_override("font_size", 24)
+	go.custom_minimum_size = Vector2(220, 60); go.add_theme_font_size_override("font_size", 30); go.theme_type_variation = "Primary"
 	var acts := HFlowContainer.new(); acts.add_theme_constant_override("h_separation", 6); acts.add_theme_constant_override("v_separation", 6)
 	c4.add_child(acts)
-	var gsb := StyleBoxFlat.new(); gsb.bg_color = Color(0.98, 0.7, 0.18); gsb.set_corner_radius_all(2)
-	for st in ["normal", "hover", "pressed", "focus"]: go.add_theme_stylebox_override(st, gsb)
-	go.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02)); go.add_theme_color_override("font_hover_color", Color(0, 0, 0))
-	var bb := _btn(acts, "PLAY BRIEFING ›", _brief_open)
+	var bb := _btn(acts, "PLAY BRIEFING", _brief_open)
 	rec_btn = _btn(acts, "", _record_open)
-	var hb := _btn(acts, "README · CONTROLS", _help_open)
+	var hb := _btn(acts, "CONTROLS", _help_open)
 	for b in [bb, rec_btn, hb]: b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_ui = {"pc": pc, "flow": flow, "c1": c1, "c2": c2, "c3": c3, "c4": c4, "go": go, "acts": acts, "brief": bb, "help": hb}
 	menu.resized.connect(_menu_layout)
 	_menu_layout()
+	UiKit.appear(menu)
 	_mark_sel()
 	_record_badge()
 	_site_card()
@@ -399,17 +398,23 @@ func _menu_layout() -> void:
 	menu_compact = c
 	var sb: StyleBoxFlat = (menu_ui.pc as PanelContainer).get_theme_stylebox("panel")
 	sb.content_margin_top = 10.0 if c else 16.0; sb.content_margin_bottom = 10.0 if c else 16.0
-	(menu_ui.flow as HFlowContainer).add_theme_constant_override("h_separation", 18 if c else 28)
-	site_lbls[1].add_theme_font_size_override("font_size", 22 if c else 28)
-	site_lbls[2].visible = not c; site_lbls[3].visible = not c
-	(menu_ui.c1 as Control).custom_minimum_size.x = 250.0 if c else 360.0
-	site_lbls[3].custom_minimum_size.x = 250.0 if c else 360.0
-	(menu_ui.c2 as Control).custom_minimum_size.x = 400.0 if c else 300.0
-	(menu_ui.c4 as Control).custom_minimum_size.x = 250.0 if c else 200.0
-	(menu_ui.go as Control).custom_minimum_size = Vector2(250, 44) if c else Vector2(200, 60)
-	for b in [menu_ui.brief, rec_btn, menu_ui.help]: (b as Button).add_theme_font_size_override("font_size", 13 if c else 15)
-	(menu_ui.brief as Button).text = "BRIEFING ›" if c else "PLAY BRIEFING ›"
-	(menu_ui.help as Button).text = "CONTROLS" if c else "README · CONTROLS"
+	(menu_ui.flow as HFlowContainer).add_theme_constant_override("h_separation", 18 if c else 22)
+	# upright, every column is as wide as the screen; sideways they share a row
+	var room_ := menu.size.x - 48.0
+	var up := menu.size.x < 760.0
+	site_lbls[1].add_theme_font_size_override("font_size", 24 if c else 30)
+	site_lbls[2].visible = not c; site_lbls[3].visible = not c and not up
+	var w1 := 230.0 if c else (270.0 if menu.size.x < 1360.0 else 360.0)
+	if up: w1 = room_
+	(menu_ui.c1 as Control).custom_minimum_size.x = w1
+	site_lbls[3].custom_minimum_size.x = w1
+	(menu_ui.c2 as Control).custom_minimum_size.x = room_ if up else (400.0 if c else 380.0)
+	(menu_ui.c3 as Control).custom_minimum_size.x = room_ if up else (224.0 if c else 230.0)
+	(menu_ui.c4 as Control).custom_minimum_size.x = room_ if up else 220.0
+	(menu_ui.go as Control).custom_minimum_size = Vector2(220, 48 if c else 58)
+	for b in [menu_ui.brief, rec_btn, menu_ui.help]:
+		(b as Button).theme_type_variation = "Small"
+	(menu_ui.brief as Button).text = "BRIEFING" if c or up else "PLAY BRIEFING"
 	_record_badge()
 	for col in [menu_ui.c1, menu_ui.c2, menu_ui.c3, menu_ui.c4]: (col as VBoxContainer).add_theme_constant_override("separation", 3 if c else 6)
 	# let the console shrink back to its content (a PanelContainer keeps its old size otherwise)
@@ -432,18 +437,19 @@ func _site_card() -> void:
 	site_lbls[1].text = String(m.name).to_upper()
 	site_lbls[2].text = m.cond
 	site_lbls[3].text = m.blurb
-	tasked.text = "TASKED: %s — %s" % [String(m.site).to_upper(), "D-PAD PICKS THE SITE" if G.controls and G.controls.pad_on else "CLICK A SITE ON THE MAIN SCREEN"]
+	tasked.text = "TASKED: %s   ·   %s" % [String(m.site).to_upper(), "D-PAD PICKS THE SITE" if G.controls and G.controls.pad_on else ("TAP" if G.controls and G.controls.touch else "CLICK") + " A SITE ON THE MAIN SCREEN"]
 	var ex := menu.find_child("expect", true, false) as Label
 	if ex: ex.text = "EXPECT: " + String(Core.SPECIES[sp_sel].craft).to_upper()
 
 var help_box: Control
 func _help_open() -> void:
 	if help_box: help_box.queue_free(); help_box = null; return
-	help_box = PanelContainer.new(); help_box.position = Vector2(60, 70); menu.add_child(help_box)
-	var l := Label.new(); l.add_theme_font_size_override("font_size", 14)
-	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController (Xbox, PlayStation or any standard pad; press a button on it once the page is open):\nleft stick move / steer · right stick look · RT fire / throttle · LT aim / brake · A jump / handbrake\nB crouch (hold: prone) · X reload · Y interact / drive / man the .50 · L3 sprint · R3 night vision\nLB frag · RB flashbang · LB+RB pulse array · d-pad up psionic assets, down light, left / right weapon · Back map · Start pause\n\nTouch (phones, tablets): left half moves (push well forward to sprint), right half looks, buttons on the right\n\n(click again, or B, to close)"
-	help_box.add_child(l)
-	help_box.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: _help_open())
+	var c := UiKit.card(menu, "CONTROLS", 860.0, _help_open)
+	help_box = c[0]
+	var order := ["Keyboard and mouse", "Controller", "Touch"]
+	if G.controls and G.controls.touch: order.reverse()
+	elif G.controls and G.controls.pad_on: order = ["Controller", "Keyboard and mouse", "Touch"]
+	for k in order: Settings.keys(c[1], k, menu.size.x)
 
 # ---------------------------------------------------------------- service record (Profile)
 var rec_btn: Button
@@ -451,13 +457,13 @@ var rec_box: Control
 
 func _record_badge() -> void:
 	var u = Profile.user()
-	rec_btn.text = ("RECORD" if menu_compact else "SERVICE RECORD · " + (u.name if u != null else "guest"))
+	rec_btn.text = ("RECORD" if menu_compact or menu.size.x < 760.0 else "SERVICE RECORD · " + (u.name if u != null else "guest"))
 
 ## The opening briefing, on demand from the menu (Briefing overlay; Raybon took it out of the DEPLOY path on Dec 7).
 var brief: Briefing
 func _brief_open() -> void:
 	if brief or G.phase != "menu" or playing or deploying: return
-	brief = Briefing.new()
+	brief = Briefing.new(); brief.theme = UiKit.theme()
 	menu.visible = false
 	layer.add_child(brief)
 	brief.closed.connect(func(): brief = null; if menu and not deploying: menu.visible = true)
@@ -465,22 +471,17 @@ func _brief_open() -> void:
 
 func _record_open() -> void:
 	if rec_box: rec_box.queue_free()
-	rec_box = PanelContainer.new()
-	rec_box.position = Vector2(480, 40)
-	rec_box.custom_minimum_size = Vector2(640, 0)
-	menu.add_child(rec_box)
-	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 6); rec_box.add_child(v)
-	var page := RichTextLabel.new()
-	page.bbcode_enabled = true; page.fit_content = true; page.custom_minimum_size = Vector2(620, 0)
-	page.add_theme_font_size_override("normal_font_size", 14)
-	page.text = Profile.page()
-	v.add_child(page)
+	var c := UiKit.card(menu, "SERVICE RECORD", 700.0, func(): rec_box.queue_free(); rec_box = null)
+	rec_box = c[0]
+	var v: VBoxContainer = c[1]
+	Profile.fill_page(v, 3 if menu.size.x < 760.0 else 6)
 	var msg := Label.new(); msg.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
 	var u = Profile.user()
 	if u == null:
-		var h := HBoxContainer.new(); v.add_child(h)
-		var nm := LineEdit.new(); nm.placeholder_text = "Callsign"; nm.custom_minimum_size = Vector2(220, 0); h.add_child(nm)
-		var pin := LineEdit.new(); pin.placeholder_text = "PIN (optional)"; pin.secret = true; pin.custom_minimum_size = Vector2(150, 0); h.add_child(pin)
+		UiKit.heading(v, "Keep these under a callsign")
+		var h := HFlowContainer.new(); v.add_child(h)
+		var nm := LineEdit.new(); nm.placeholder_text = "Callsign"; nm.custom_minimum_size = Vector2(200, 38); h.add_child(nm)
+		var pin := LineEdit.new(); pin.placeholder_text = "PIN (optional)"; pin.secret = true; pin.custom_minimum_size = Vector2(150, 38); h.add_child(pin)
 		var act := func(create: bool):
 			var err := Profile.login(nm.text, pin.text, create)
 			if err != "": msg.text = err
@@ -491,7 +492,6 @@ func _record_open() -> void:
 		var h2 := HBoxContainer.new(); v.add_child(h2)
 		_btn(h2, "Sign out", func(): Profile.logout(); _record_badge(); _record_open())
 	v.add_child(msg)
-	_btn(v, "Close", func(): rec_box.queue_free(); rec_box = null)
 
 var deploying := false
 
@@ -501,21 +501,12 @@ func _deploy() -> void:
 	deploying = true
 	menu.visible = false
 	G.clear_radio()
-	# a plain cover while the site builds (a second or two on a phone), so the menu doesn't sit frozen on screen
-	var cover := ColorRect.new()
-	cover.color = Color(0.012, 0.02, 0.04)
-	cover.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l := Label.new(); l.text = "DEPLOYING"
-	l.set_anchors_preset(Control.PRESET_FULL_RECT)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 22)
-	l.add_theme_color_override("font_color", Color(0.27, 0.96, 0.6))
-	cover.add_child(l)
+	var cover := DeployCover.new(map_sel, sp_sel)
 	layer.add_child(cover)
 	await get_tree().process_frame; await get_tree().process_frame
 	await _start_game()
-	cover.queue_free()
 	deploying = false
+	var tw := cover.create_tween(); tw.tween_property(cover, "modulate:a", 0.0, 0.35); tw.tween_callback(cover.queue_free)
 
 # ---------------------------------------------------------------- dynamic resolution
 ## drsTick from the JS: once a second, if the frame rate stayed under 50 for two seconds running, render fewer pixels
@@ -738,6 +729,47 @@ func _pad_menu() -> void:
 
 ## Main menu: --menu <outdir>. The command center with the live globe, a site picked on the console and one on the
 ## screen. Prints MENU PASS / FAIL.
+func _record_text() -> String:
+	var v := VBoxContainer.new(); Profile.fill_page(v)
+	var t := ""
+	for l in v.find_children("*", "Label", true, false): t += l.text + " | "
+	v.free()
+	return t
+
+## Every menu screen, one still each, and that nothing on them runs off the screen: main menu, controls card, service
+## record, pause menu's three pages, deploying screen. run.sh [--resolution WxH] -- --menus <out>; BB_UI_TOUCH=1 for a phone.
+func _menus_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/menus"
+	DirAccess.make_dir_recursive_absolute(out)
+	var fails: Array = []
+	if OS.has_environment("BB_UI_TOUCH"): G.controls.touch_on()
+	_build_menu()
+	var snap := func(n: String, root: Control):
+		for i in 6: await get_tree().process_frame
+		root.modulate.a = 1.0
+		var vr := get_viewport().get_visible_rect().grow(1.0)
+		for c in root.find_children("*", "Control", true, false):
+			if not (c is Button or c is Label) or not c.is_visible_in_tree() or c.size.x < 2.0: continue
+			var r: Rect2 = c.get_global_rect()
+			var p := c.get_parent()
+			while p and not p is ScrollContainer: p = p.get_parent()
+			if r.position.x < vr.position.x or r.end.x > vr.end.x or (p == null and (r.position.y < vr.position.y or r.end.y > vr.end.y)):
+				fails.append("%s: '%s' off the screen %s" % [n, String(c.text).left(24), r])
+		await _save("%s/%s.png" % [out, n])
+	await snap.call("1_menu", menu)
+	room.visible = false   # the rest is quicker without the room behind it
+	_help_open(); await snap.call("2_controls", help_box); _help_open()
+	_record_open(); await snap.call("3_record", rec_box); rec_box.queue_free(); rec_box = null
+	var pm := Settings.build_menu(layer, func(): pass, func(): pass)
+	await snap.call("4_pause", pm)
+	for b in pm.find_children("*", "Button", true, false).filter(func(q): return q.text in ["Controls", "Help"]):
+		b.emit_signal("pressed"); await snap.call("5_pause_" + b.text.to_lower(), pm)
+	pm.queue_free()
+	for id in ["desert", "antarctic"]:
+		var dc := DeployCover.new(id, "grey"); layer.add_child(dc); await snap.call("6_deploy_" + id, dc); dc.queue_free()
+	print("MENUS ", "PASS" if fails.is_empty() else "FAIL %s" % [fails])
+	get_tree().quit()
+
 func _menu_test(a: Array) -> void:
 	var out: String = a[1] if a.size() > 1 else "/tmp/menu"
 	DirAccess.make_dir_recursive_absolute(out)
@@ -2498,16 +2530,16 @@ func _record_test() -> void:
 	print("second round: ", Profile.debrief_note(r2))
 	Profile.db = {}
 	ok = ok and Profile.user() != null and Profile.rounds().size() == 2
-	print(Profile.page())
+	print(_record_text())
 	# a broken file and malformed rows must not break loading or the record page
 	var fw := FileAccess.open(Profile.path, FileAccess.WRITE); fw.store_string("{not json"); fw.close()
 	Profile.db = {}
-	ok = ok and Profile.rounds().is_empty() and Profile.page() != ""
+	ok = ok and Profile.rounds().is_empty() and _record_text() != ""
 	fw = FileAccess.open(Profile.path, FileAccess.WRITE)
 	fw.store_string(JSON.stringify({"current": "ghost", "users": {"ace": {"name": "Ace", "rounds": [1, {"time": 3}, {"outcome": "complete", "map": "desert", "species": "alien?", "time": 5, "shots": 0, "hits": 0}]}, "b": 7}, "guest": "x"}))
 	fw.close()
 	Profile.db = {}
-	ok = ok and Profile.user() == null and Profile.rounds().is_empty() and Profile.load_db().users.size() == 1 and Profile.login("Ace", "", false) == "" and Profile.page() != ""
+	ok = ok and Profile.user() == null and Profile.rounds().is_empty() and Profile.load_db().users.size() == 1 and Profile.login("Ace", "", false) == "" and _record_text() != ""
 	print("broken file handled: ", ok)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Profile.path))
 	Profile.path = real

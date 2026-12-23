@@ -90,3 +90,90 @@ static var _cap: StyleBoxFlat
 static func _cap_box() -> StyleBoxFlat:
 	if _cap == null: _cap = StyleBoxFlat.new(); _cap.set_corner_radius_all(4); _cap.anti_aliasing = true
 	return _cap
+
+## A flat box for the menus: ground, edge, edge width, corner radius and side / top margins.
+static func box(bg: Color, edge := Color(0, 0, 0, 0), w := 0, r := 4, mx := 14.0, my := 6.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg; sb.border_color = edge; sb.set_border_width_all(w); sb.set_corner_radius_all(r)
+	sb.content_margin_left = mx; sb.content_margin_right = mx; sb.content_margin_top = my; sb.content_margin_bottom = my
+	return sb
+
+## The menus' theme, set once on the window. Button kinds: plain; "Picked" (the chosen option, green); "Primary"
+## (DEPLOY, amber); "Nav" (a list entry); "Card" is a framed panel and "Key" a key cap.
+static var _theme: Theme
+static func theme() -> Theme:
+	if _theme: return _theme
+	var t := Theme.new()
+	t.default_font = medium(); t.default_font_size = 18
+	t.set_font("font", "Button", semi()); t.set_font_size("font_size", "Button", 18)
+	var ring := box(Color(0, 0, 0, 0), Color(PALE, 0.9), 2)   # where a controller or the keyboard is
+	ring.draw_center = false; ring.set_expand_margin_all(2)
+	var kinds := {
+		"Button": [box(Color(0.10, 0.135, 0.145, 0.92), Color(1, 1, 1, 0.09), 1), box(Color(0.16, 0.21, 0.22, 0.96), Color(NEON, 0.55), 1), box(Color(0.07, 0.10, 0.10), Color(NEON, 0.9), 1), PALE, Color.WHITE],
+		"Picked": [box(Color(NEON, 0.20), NEON, 1), box(Color(NEON, 0.28), NEON, 1), box(Color(NEON, 0.14), NEON, 1), Color(0.78, 1.0, 0.88), Color.WHITE],
+		"Primary": [box(Color(1.0, 0.71, 0.2), Color(1.0, 0.86, 0.55), 1), box(Color(1.0, 0.79, 0.36), Color(1, 0.95, 0.8), 1), box(Color(0.88, 0.58, 0.12), Color(1.0, 0.8, 0.4), 1), INK, Color.BLACK],
+		"Nav": [box(Color(0, 0, 0, 0)), box(Color(1, 1, 1, 0.07)), box(Color(NEON, 0.2)), PALE, Color.WHITE],
+		"NavOn": [box(Color(NEON, 0.16)), box(Color(NEON, 0.24)), box(Color(NEON, 0.12)), Color(0.78, 1.0, 0.88), Color.WHITE],
+	}
+	for k in kinds:
+		var d: Array = kinds[k]
+		if k != "Button": t.set_type_variation(k, "Button")
+		if k == "Picked" or k == "Primary":
+			d[0].shadow_color = Color(d[0].border_color, 0.22); d[0].shadow_size = 7
+		if k == "NavOn":
+			for i in 3: d[i].border_color = NEON; d[i].border_width_left = 3
+		for i in 3: t.set_stylebox(["normal", "hover", "pressed"][i], k, d[i])
+		t.set_stylebox("disabled", k, d[0]); t.set_stylebox("focus", k, ring)
+		for c in ["font_color", "font_focus_color"]: t.set_color(c, k, d[3])
+		for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]: t.set_color(c, k, d[4])
+	t.set_font("font", "Primary", bold())
+	t.set_type_variation("Small", "Button"); t.set_font_size("font_size", "Small", 16)
+	for i in 3:
+		var sb: StyleBoxFlat = kinds.Button[i].duplicate(); sb.content_margin_left = 6; sb.content_margin_right = 6
+		t.set_stylebox(["normal", "hover", "pressed"][i], "Small", sb)
+	var card := box(Color(INK, 0.96), Color(NEON, 0.30), 1, 8, 24.0, 18.0)
+	card.border_width_top = 3; card.shadow_color = Color(0, 0, 0, 0.55); card.shadow_size = 28
+	t.set_type_variation("Card", "PanelContainer"); t.set_stylebox("panel", "Card", card)
+	t.set_type_variation("Key", "Label"); t.set_stylebox("normal", "Key", box(Color(PALE, 0.93), Color(0, 0, 0, 0), 0, 4, 7.0, 0.0))
+	t.set_color("font_color", "Key", INK); t.set_font("font", "Key", bold()); t.set_font_size("font_size", "Key", 16)
+	t.set_stylebox("normal", "LineEdit", box(Color(0, 0, 0, 0.45), Color(1, 1, 1, 0.18), 1)); t.set_stylebox("focus", "LineEdit", box(Color(0, 0, 0, 0), NEON, 1))
+	t.set_stylebox("scroll", "VScrollBar", box(Color(1, 1, 1, 0.05), Color(0, 0, 0, 0), 0, 4, 4.0, 0.0))
+	for g in ["grabber", "grabber_highlight", "grabber_pressed"]: t.set_stylebox(g, "VScrollBar", box(Color(NEON, 0.35 if g == "grabber" else 0.7), Color(0, 0, 0, 0), 0, 4, 4.0, 0.0))
+	for k in {"bold_font": bold(), "italics_font": medium(), "mono_font": mono()}: t.set_font(k, "RichTextLabel", {"bold_font": bold(), "italics_font": medium(), "mono_font": mono()}[k])
+	_theme = t
+	return t
+
+## A section heading: small amber capitals with a thin rule running off to the right.
+static func heading(parent: Node, s: String, col := AMBER) -> HBoxContainer:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 10); parent.add_child(h)
+	var l := Label.new(); l.text = s.to_upper(); l.add_theme_font_override("font", bold()); l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", col); h.add_child(l)
+	var r := ColorRect.new(); r.color = Color(1, 1, 1, 0.10); r.custom_minimum_size = Vector2(0, 1); r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL; r.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(r)
+	return h
+
+## A card over the menu: the view behind dimmed, a title and a Close button, and a body that scrolls if it is taller
+## than the screen. Returns [the whole thing, the body to fill]. It keeps to the screen when a phone is turned.
+static func card(parent: Control, title: String, width_: float, close: Callable) -> Array:
+	var root := ColorRect.new(); root.color = Color(0, 0, 0, 0.55); root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); parent.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var mid := CenterContainer.new(); root.add_child(mid); mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var pc := PanelContainer.new(); pc.theme_type_variation = "Card"; mid.add_child(pc)
+	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 12); pc.add_child(v)
+	var head := HBoxContainer.new(); v.add_child(head)
+	var l := Label.new(); l.text = title; l.add_theme_font_override("font", bold()); l.add_theme_font_size_override("font_size", 30)
+	l.add_theme_color_override("font_color", NEON); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; head.add_child(l)
+	var x := Button.new(); x.text = "Close"; x.focus_mode = Control.FOCUS_NONE; x.custom_minimum_size = Vector2(90, 40); x.pressed.connect(close); head.add_child(x)
+	var sc := ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; v.add_child(sc)
+	var body := VBoxContainer.new(); body.add_theme_constant_override("separation", 8); body.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(body)
+	var fit := func():
+		var s := root.size
+		sc.custom_minimum_size = Vector2(minf(width_, s.x - 84.0), minf(body.get_combined_minimum_size().y + 4.0, s.y - 140.0))
+	root.resized.connect(fit); body.minimum_size_changed.connect(fit); body.resized.connect(fit); fit.call()
+	root.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed and not pc.get_global_rect().has_point(e.global_position): close.call())
+	appear(root)
+	return [root, body]
+
+static func appear(c: Control) -> void:
+	c.modulate.a = 0.0
+	c.create_tween().tween_property(c, "modulate:a", 1.0, 0.16)
