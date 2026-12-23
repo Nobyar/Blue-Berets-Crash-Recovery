@@ -93,6 +93,7 @@ func _build() -> void:
 	mdl.scale = Vector3.ONE * Core.CRAFT_SCALE
 	hull.add_child(mdl)
 	_take_lights(mdl)
+	ChamberKit.fetch(species)   # the room inside, wanted once the hatch is blown
 	for mi in mdl.find_children("*", "MeshInstance3D", true, false):
 		if not mi in halos: hull_meshes.append(mi)
 	if species == "insectoid":

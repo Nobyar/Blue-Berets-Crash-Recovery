@@ -1976,6 +1976,7 @@ func _chamber_test(a: Array) -> void:
 	var torch := SpotLight3D.new()
 	torch.spot_range = 60; torch.spot_angle = 22; torch.light_energy = 3.0; torch.light_color = Color(1.0, 0.95, 0.85); torch.shadow_enabled = true
 	cam.add_child(torch); torch.position = Vector3(0.15, -0.1, 0)
+	ChamberKit.torch = torch
 	for sp in sps:
 		for s in seeds:
 			seed(1000 + s)
@@ -2110,6 +2111,11 @@ func _chamber_test(a: Array) -> void:
 				cam.position = Vector3(p0.x, gy + 1.65, p0.z)
 				cam.look_at(v[2], Vector3.UP)
 				torch.visible = v[3] > 0.5
+				for i in 3: await get_tree().process_frame
+				var tf := Time.get_ticks_usec()
+				for i in 8: await get_tree().process_frame
+				var rid := get_viewport().get_viewport_rid()
+				print("VIEW %-9s %-9s draws %4d  %.0f ms a frame" % [sp, v[0], RenderingServer.viewport_get_render_info(rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME), (Time.get_ticks_usec() - tf) / 8000.0])
 				for k in 4: await get_tree().process_frame
 				await _save("%s/%s_s%d_%s.png" % [out, sp, s, v[0]])
 			item.queue_free()
@@ -5108,6 +5114,9 @@ func _warm_lighting(cam: Camera3D) -> void:
 		seen[key] = true
 		stand.cast_shadow = gi.cast_shadow
 		reps.append(stand)
+	if G.craft:   # the room inside the craft, first seen when the hatch blows
+		var rm := MeshInstance3D.new(); rm.mesh = ChamberKit.fetch(G.craft.species)
+		reps.append(rm)
 	# a grid 3-9 m in front of the camera, each stand-in shrunk to about a metre
 	var fw := -cam.global_basis.z; var rt := cam.global_basis.x; var up := cam.global_basis.y
 	var cols := 24

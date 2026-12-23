@@ -238,7 +238,8 @@ class Kit:
         """ground: height of the ground plane under the model (occludes and throws dust up to dust_h above it), or a
         function (x, z) -> heights, with the ground's own mesh among the occluders. thin: strips and rods slimmer than this cast no
         occlusion (on big coarse walls they would only leave blotches at the nearest corner)."""
-        # lit: {node: (P, N) -> linear rgb light}: that node is drawn unlit, with this light in its vertex colours over LIT_MAX (classes "B_<class>")
+        # lit: {node: (P, N) -> linear rgb light}: that node is drawn unlit, with this light in its vertex colours over LIT_MAX (classes "B_<class>");
+        # a light function that gives two numbers a point has them written as the second UV set beside the plain paint (classes "C_<class>")
         lit = lit or {}
         # everything, in place, as the occluder
         occ = list(occluders)
@@ -280,7 +281,7 @@ class Kit:
             if src not in mesh_of and s.nodes[src]['parts']:
                 by = {}; o = s.world(src); lamp = lit.get(src)
                 for V, F, cls, col, angle, dirt, uv, grain in s.nodes[src]['parts']:
-                    if uv is not None:
+                    if uv is not None and (lamp is None or cls.startswith(('tex:', 'raw:'))):
                         t = V[F].reshape(-1, 3); fn = np.cross(V[F][:, 1] - V[F][:, 0], V[F][:, 2] - V[F][:, 0]); fn /= np.linalg.norm(fn, axis=1)[:, None]
                         by.setdefault(cls, []).append((t, np.repeat(fn, 3, 0), np.asarray(uv, float)[F].reshape(len(t), -1), np.tile(col, (len(t), 1)), None)); continue
                     N = corner_normals(V, F, angle); P = V[F]; t = P.reshape(-1, 3); nn = N.reshape(-1, 3)
@@ -293,12 +294,18 @@ class Kit:
                         ua = np.where(ok[:, None], pr / np.maximum(l, 1e-9)[:, None], ua); va = np.where(ok[:, None], np.cross(ua, un), va)
                     off = np.array([0.37, 0.71]) * (len(by.get(cls, [])) % 7); W = t + o
                     q = np.stack([(W * ua).sum(1), (W * va).sum(1)], -1) / tile + off
+                    if uv is not None:   # a lit part with its own UVs: the tangent runs the way u grows
+                        q = np.asarray(uv, float)[F].reshape(-1, 2); e1, e2 = P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]; k_ = q.reshape(-1, 3, 2); d1, d2 = k_[:, 1] - k_[:, 0], k_[:, 2] - k_[:, 0]; dt = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]; dt = np.where(np.abs(dt) < 1e-12, 1e-12, dt)[:, None]
+                        ua = np.repeat((e1 * d2[:, 1:] - e2 * d1[:, 1:]) / dt, 3, 0); va = np.repeat((e2 * d1[:, :1] - e1 * d2[:, :1]) / dt, 3, 0)
                     tan = ua - nn * (ua * nn).sum(1)[:, None]; tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-9)[:, None]
                     hand = np.where((np.cross(nn, tan) * -va).sum(1) > 0, 1.0, -1.0)
                     if cls.startswith('raw:'): by.setdefault(cls, []).append((t, nn, q, np.tile(col, (len(t), 1)), None)); continue
                     key = np.concatenate([np.round(W, 4), np.round(nn, 2)], 1); u, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1)
                     if lamp is not None:
-                        c = lin(col) * (lamp(W[ix], nn[ix]) / LIT_MAX)[inv] * (0.94 + 0.12 * vnoise(W, 1.7))[:, None]; by.setdefault('B_' + cls, []).append((t, nn, q, srgb(c), np.column_stack([tan, hand]))); continue
+                        l = lamp(W[ix], nn[ix])[inv]
+                        if l.shape[1] == 2:   # strengths of two lamp colours, kept apart from the paint (scripts/chamber_kit.gd)
+                            by.setdefault('C_' + cls, []).append((t, nn, np.column_stack([q, l]), srgb(lin(col) * (0.94 + 0.12 * vnoise(W, 1.7))[:, None]), np.column_stack([tan, hand]))); continue
+                        c = lin(col) * l / LIT_MAX * (0.94 + 0.12 * vnoise(W, 1.7))[:, None]; by.setdefault('B_' + cls, []).append((t, nn, q, srgb(c), np.column_stack([tan, hand]))); continue
                     A = ao(W[ix], nn[ix])[inv]; c = np.tile(lin(col), (len(t), 1)); c = c * (1 - ao_k * (1 - A))[:, None] * (0.92 + 0.16 * vnoise(W, 1.7))[:, None]
                     if ground is not None and dirt > 0:
                         h = np.clip(1 - (W[:, 1] - (ground(W[:, 0], W[:, 2]) if callable(ground) else ground)) / dust_h, 0, 1); up = np.clip(nn[:, 1], 0, 1)
@@ -318,7 +325,7 @@ class Kit:
                     if Q.shape[1] == 4: at['TEXCOORD_1'] = acc(Q[ix][:, 2:].astype('<f4'), 5126, 'VEC2', 34962)
                     if cls.startswith('tex:cloth'): at['TEXCOORD_1'] = acc((Q[ix] * CLOTH).astype('<f4'), 5126, 'VEC2', 34962)   # weave detail
                     if cls not in mat_i:
-                        mat_i[cls] = len(G['materials']); m = {'name': cls.split(':', 1)[1] if ':' in cls else cls if cls.startswith('B_') else 'S_' + cls}
+                        mat_i[cls] = len(G['materials']); m = {'name': cls.split(':', 1)[1] if ':' in cls else cls if cls.startswith(('B_', 'C_')) else 'S_' + cls}
                         m.update((mats or {}).get(cls, {}))
                         im = (images or {}).get(cls)
                         if im:
