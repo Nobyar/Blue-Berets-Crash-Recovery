@@ -318,7 +318,7 @@ func face(p: Vector3, dt: float) -> void:
 
 func collide() -> void:
 	if G.world == null: return
-	for c in G.world.colliders:
+	for c in G.world.near(pos):
 		_push_box(c)
 	if G.wreck.has("pos") and not inside:
 		var q := G.wreck_push(pos, radius)

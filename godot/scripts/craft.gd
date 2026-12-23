@@ -782,8 +782,9 @@ func _route_step(from: Vector3) -> Array:
 	for nd in _route:
 		var q: Vector3 = nd[0]
 		var d := Vector2(q.x - from.x, q.z - from.z).length()
-		if d < 1.5 or nd[1] == INF or (_seg_hits_foot(from, q, foot) and _seg_hits_foot(eye, q, foot)): continue
-		if d + nd[1] < best[1]: best = [q, d + nd[1]]
+		if d < 1.5 or d + nd[1] >= best[1]: continue   # no shorter: skip the walk over the hull mask, the slow part
+		if _seg_hits_foot(from, q, foot) and (eye == from or _seg_hits_foot(eye, q, foot)): continue
+		best = [q, d + nd[1]]
 	if best[0] == Vector3.INF:   # tucked in against the hull: step straight out first
 		var out := Vector3(from.x - pos.x, 0, from.z - pos.z).normalized()
 		var q := pos + out * (_foot_edge(out) + ROUTE_CLEAR)

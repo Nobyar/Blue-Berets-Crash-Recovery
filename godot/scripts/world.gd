@@ -18,6 +18,29 @@ var bunker: Node3D
 var under_k := 0.0   # 1 while the player is underground: sky light and sun fade out
 var colliders := []   # [center Vector3, half extents Vector3, yaw] boxes for props that block movement
 
+## The colliders a body at p could touch (within NEAR_PAD of their bounds), from a grid of NEAR_CELL squares. Every
+## walking teammate, alien, truck and the player went through all 270 or so boxes of a map each frame, almost all of
+## them hundreds of metres away. Sorted into the grid again whenever boxes are added or taken away.
+const NEAR_CELL := 16.0
+const NEAR_PAD := 3.0
+var _near := {}
+var _near_n := -1
+var _near_last = null
+const _NONE := []
+func near(p: Vector3) -> Array:
+	if _near_n != colliders.size() or (_near_n > 0 and not is_same(_near_last, colliders[-1])):
+		_near_n = colliders.size()
+		_near_last = colliders[-1] if _near_n > 0 else null
+		_near.clear()
+		for c in colliders:
+			var r: float = c.rad + NEAR_PAD
+			for i in range(floori((c.x - r) / NEAR_CELL), floori((c.x + r) / NEAR_CELL) + 1):
+				for j in range(floori((c.z - r) / NEAR_CELL), floori((c.z + r) / NEAR_CELL) + 1):
+					var k := Vector2i(i, j)
+					if not _near.has(k): _near[k] = []
+					_near[k].append(c)
+	return _near.get(Vector2i(floori(p.x / NEAR_CELL), floori(p.z / NEAR_CELL)), _NONE)
+
 func build(map_id: String) -> void:
 	Core.set_map(map_id)
 	Core.load_terrain()

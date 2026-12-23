@@ -211,6 +211,12 @@ func _next_part() -> void:
 	_voice.play()
 
 # ---------------------------------------------------------------- sound effects
+## Every short effect read in ahead, under the loading cover: the first shot, reload or blast of a sortie otherwise
+## stopped to load its clip.
+func warm_sfx() -> void:
+	for f in ResourceLoader.list_directory("res://audio/sfx"):
+		if f.get_extension() in ["mp3", "wav", "ogg"]: _stream(f.get_basename())
+
 func _stream(name: String) -> AudioStream:
 	if _sfx_cache.has(name): return _sfx_cache[name]
 	var p := "res://audio/sfx/%s.mp3" % name
