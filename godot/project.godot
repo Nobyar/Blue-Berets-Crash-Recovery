@@ -12,6 +12,13 @@ boot_splash/bg_color=Color(0.012, 0.02, 0.039, 1)
 Core="*res://scripts/core.gd"
 G="*res://scripts/g.gd"
 
+[shader_globals]
+
+sky_time={
+"type": "float",
+"value": 0.0
+}
+
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720

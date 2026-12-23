@@ -18,11 +18,12 @@ const PRESETS := {
 ##   shadow map size, soft-filter quality (0 hard .. 5) · prange: plant draw distance factor · pshadow: far plants
 ##   cast shadows · lshadow: spotlights cast shadows (the camp's night light, the headlights of the truck you drive)
 ##   relief: reach of the ground's close-up detail (1 = 120 m)
+##   csteps: how many slices a cloud is built from
 const QUALITY := {
-	"low": {"msaa": 0, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false, "relief": 0.2},
-	"medium": {"msaa": 0, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false, "relief": 0.4},
-	"high": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true, "relief": 1.0},
-	"ultra": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true, "relief": 1.6},
+	"low": {"msaa": 0, "splits": 2, "sdist": 90.0, "satlas": 1024, "sfilter": 1, "prange": 0.6, "pshadow": false, "lshadow": false, "csteps": 4, "relief": 0.2},
+	"medium": {"msaa": 0, "splits": 2, "sdist": 130.0, "satlas": 2048, "sfilter": 1, "prange": 0.8, "pshadow": false, "lshadow": false, "csteps": 6, "relief": 0.4},
+	"high": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true, "csteps": 10, "relief": 1.0},
+	"ultra": {"msaa": 2, "splits": 4, "sdist": 220.0, "satlas": 4096, "sfilter": 3, "prange": 1.0, "pshadow": true, "lshadow": true, "csteps": 12, "relief": 1.6},
 }
 static func quality() -> Dictionary:
 	return QUALITY.get(str(G.settings.get("preset", "high")), QUALITY.high)

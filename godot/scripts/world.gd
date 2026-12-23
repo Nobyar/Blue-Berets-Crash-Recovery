@@ -42,6 +42,7 @@ func apply_quality(q: Dictionary) -> void:
 		sun.directional_shadow_max_distance = float(q.sdist)
 		# two splits: the near one over the first fifth (the player, team and trucks), the far one the rest
 		sun.directional_shadow_split_1 = 0.06 if int(q.splits) >= 4 else 0.2
+	sky_mat.set_shader_parameter("cloud_steps", int(q.get("csteps", 8)))
 	for m in [terrain_mat, strip_mat]:
 		if m: m.set_shader_parameter("detail", float(q.get("relief", 1.0)))
 	if plants: plants.set_quality(float(q.prange), bool(q.pshadow))
@@ -57,14 +58,13 @@ func _build_env() -> void:
 	var M: Dictionary = Core.MAP
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
-	sky_mat.set_shader_parameter("haze", Vector3(M.haze[0], M.haze[1], M.haze[2]))
 	sky_mat.set_shader_parameter("cloud_cov", M.cloud)
 	sky_mat.set_shader_parameter("aurora", float(M.aurora))
-	sky_mat.set_shader_parameter("pack", load("res://textures/ground_pack.png"))
+	sky_mat.set_shader_parameter("pack", load("res://textures/sky_pack.png"))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
-	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL   # reflections: a slice a frame, and only when the light has moved
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -119,7 +119,30 @@ func sun_dir_for(t: float) -> Vector3:
 	var a := (t - 6.0) / 12.0 * PI
 	return Vector3(cos(a) * 0.92, sin(a), 0.38).normalized()
 
-## Sky colours, sun, ambient and fog from the time of day, as updateEnv() sets them (clear weather).
+## The sky through the day, by the sun's height (sine of its elevation); linear light, blended between rows.
+## [height, zenith, middle, horizon, glow round the sun, clouds in light, clouds in shade]
+const SKY_KEYS := [
+	[-0.30, Vector3(0.0110, 0.0190, 0.0480), Vector3(0.0170, 0.0290, 0.0640), Vector3(0.0330, 0.0480, 0.0850), Vector3(0, 0, 0), Vector3(0.075, 0.090, 0.130), Vector3(0.0120, 0.0180, 0.0360)],
+	[-0.16, Vector3(0.0130, 0.0270, 0.0800), Vector3(0.0320, 0.0460, 0.1150), Vector3(0.0850, 0.0700, 0.1050), Vector3(0.30, 0.085, 0.04), Vector3(0.120, 0.075, 0.100), Vector3(0.0220, 0.0240, 0.0480)],
+	[-0.05, Vector3(0.0300, 0.0620, 0.1800), Vector3(0.1100, 0.1150, 0.2300), Vector3(0.3600, 0.2050, 0.1900), Vector3(1.20, 0.36, 0.09), Vector3(0.950, 0.330, 0.220), Vector3(0.1050, 0.0820, 0.1300)],
+	[0.04, Vector3(0.0550, 0.1200, 0.3200), Vector3(0.2000, 0.2300, 0.3700), Vector3(0.6400, 0.4100, 0.2800), Vector3(1.50, 0.60, 0.18), Vector3(1.450, 0.760, 0.420), Vector3(0.2500, 0.2100, 0.2700)],
+	[0.16, Vector3(0.0620, 0.1650, 0.4500), Vector3(0.1900, 0.3300, 0.5600), Vector3(0.6200, 0.5700, 0.5200), Vector3(0.90, 0.58, 0.30), Vector3(1.350, 1.060, 0.800), Vector3(0.3300, 0.3500, 0.4400)],
+	[0.40, Vector3(0.0500, 0.1650, 0.4900), Vector3(0.1500, 0.3500, 0.7000), Vector3(0.5000, 0.6300, 0.7700), Vector3(0.42, 0.38, 0.30), Vector3(1.300, 1.250, 1.150), Vector3(0.4000, 0.4700, 0.5900)],
+	[1.00, Vector3(0.0420, 0.1500, 0.4600), Vector3(0.1300, 0.3300, 0.6900), Vector3(0.4700, 0.6200, 0.7800), Vector3(0.26, 0.25, 0.22), Vector3(1.300, 1.280, 1.220), Vector3(0.4300, 0.5100, 0.6400)],
+]
+static func sky_at(e: float) -> Array:
+	var i := 0
+	while i < SKY_KEYS.size() - 2 and e > SKY_KEYS[i + 1][0]: i += 1
+	var a: Array = SKY_KEYS[i]; var b: Array = SKY_KEYS[i + 1]
+	var k := Core.sstep(a[0], b[0], e)
+	var o := []
+	for j in range(1, a.size()): o.append((a[j] as Vector3).lerp(b[j], k))
+	return o
+
+var _sky_tod := -99.0   # time of day the sky shader's colours were last set for
+const SKY_STEP := 0.004   # game hours between those updates (a third of a second): each one rebuilds the reflections
+
+## Sky colours, sun, ambient and fog from the time of day (clear weather).
 func update_time(dt: float) -> void:
 	time_s += dt
 	tod = fposmod(tod + dt * TIME_SCALE / 3600.0, 24.0)
@@ -128,23 +151,28 @@ func update_time(dt: float) -> void:
 	var e := sd.y
 	var day := Core.sstep(-0.1, 0.22, e)
 	var night := 1.0 - Core.sstep(-0.3, -0.04, e)
-	var gold := exp(-(e * e) / 0.035) * Core.sstep(-0.25, 0.0, e)
-	var hot := Core.sstep(0.5, 1.0, e)
-	var zen := Vector3(lerpf(0.0015, lerpf(0.12, 0.3, hot), day), lerpf(0.0025, lerpf(0.3, 0.5, hot), day), lerpf(0.007, lerpf(0.78, 0.85, hot), day))
-	var hor := Vector3(lerpf(0.006, 0.72, day) + gold * 0.9, lerpf(0.008, 0.78, day) + gold * 0.3, lerpf(0.018, 0.86, day) * (1.0 - gold * 0.5))
-	var sun_c := Vector3(1.0, lerpf(0.42, 0.96, Core.sstep(0.0, 0.45, e)), lerpf(0.16, 0.88, Core.sstep(0.0, 0.5, e)))
+	var sk := sky_at(e)
 	var hz: Array = Core.MAP.haze
 	var dust := Vector3(hz[0], hz[1], hz[2]) * lerpf(0.035, 1.0, day)
+	var zen: Vector3 = sk[0]
+	var hor: Vector3 = (sk[2] as Vector3).lerp(dust, 0.14)
+	var sun_c := Vector3(1.0, lerpf(0.42, 0.96, Core.sstep(0.0, 0.45, e)), lerpf(0.16, 0.88, Core.sstep(0.0, 0.5, e)))
 	var fog_mul: float = Core.MAP.fog
 	var fogc := hor.lerp(dust, clampf(0.15 + (0.35 if fog_mul > 4 else 0.0), 0.0, 1.0))
-	sky_mat.set_shader_parameter("sun_dir", sd)
-	sky_mat.set_shader_parameter("moon_dir", md)
-	sky_mat.set_shader_parameter("time_s", time_s)
-	sky_mat.set_shader_parameter("zenith", zen)
-	sky_mat.set_shader_parameter("horizon", hor)
-	sky_mat.set_shader_parameter("sun_col", sun_c)
-	sky_mat.set_shader_parameter("fog_col", fogc)
-	sky_mat.set_shader_parameter("night", night)
+	RenderingServer.global_shader_parameter_set("sky_time", time_s)
+	if absf(tod - _sky_tod) > SKY_STEP:
+		_sky_tod = tod
+		sky_mat.set_shader_parameter("sun_dir", sd)
+		sky_mat.set_shader_parameter("moon_dir", md)
+		sky_mat.set_shader_parameter("zenith", zen)
+		sky_mat.set_shader_parameter("middle", sk[1])
+		sky_mat.set_shader_parameter("horizon", hor)
+		sky_mat.set_shader_parameter("glow", sk[3])
+		sky_mat.set_shader_parameter("cloud_lit", sk[4])
+		sky_mat.set_shader_parameter("cloud_dark", sk[5])
+		sky_mat.set_shader_parameter("sun_col", sun_c)
+		sky_mat.set_shader_parameter("fog_col", fogc)
+		sky_mat.set_shader_parameter("night", night)
 	sun.look_at_from_position(Vector3.ZERO, -sd if sd.y > -0.05 else -Vector3(sd.x, 0.05, sd.z), Vector3.UP)
 	sun.light_color = lin(sun_c)
 	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient
