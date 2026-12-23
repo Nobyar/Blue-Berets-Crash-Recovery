@@ -39,7 +39,7 @@ var fires: OmniLight3D     # the burning wreckage scattered around the site, fli
 var column: CPUParticles3D
 var debris: Array = []     # [node, velocity, spin axis, trail, fire] per burning chunk in flight
 var _fire_emitters: Array[CPUParticles3D] = []
-var _later: Array = []      # [at t, emitter] fireballs that light a moment after the first
+var _later: Array = []      # [at t, emitter] bursts waiting to go off, in the next frame or a set moment later
 const FIRE_T := 28.0
 
 ## p: impact point; hv: horizontal direction of travel; R: craft radius; pw: impact strength (0.2 to 1.5).
@@ -211,7 +211,7 @@ static func dust_burst(parent: Node3D, at: Vector3, n: int, spread: float, speed
 
 func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	# fire: 11 rolling fireballs bursting out and up, each cooling into soot as it swells
-	var fl := _parts(11, 2.6, PFX.blast(), at)
+	var fl := _parts(11, 2.6, PFX.blast(), at, delay)
 	fl.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX; fl.emission_box_extents = Vector3(size * 0.8, size * 0.35, size * 0.8)
 	fl.spread = 75; fl.direction = Vector3.UP; fl.initial_velocity_min = size * 0.2; fl.initial_velocity_max = size * 1.4
 	fl.gravity = Vector3(0, 1.0, 0); fl.damping_min = size * 0.5; fl.damping_max = size * 0.9
@@ -220,9 +220,8 @@ func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	fl.scale_amount_curve = _grow(0.35, 1.25)
 	fl.color_ramp = _ramp([Color(col.r * 1.7 + 0.2, col.g * 1.7 + 0.1, col.b * 1.6, 1.0), Color(col.r * 1.6, col.g * 1.35, col.b * 1.2, 1.0), Color(col.r, col.g * 0.6, col.b * 0.5, 0.0)], 0.7)
 	fl.preprocess = 0.0
-	if delay > 0: fl.emitting = false; _later.append([delay, fl])   # lit from _process (a timer's lambda outlived a freed impact)
-	# its smoke: 20 dark puffs rolling up out of it and spreading to 3x
-	var sm := _parts(20, 8.0, PFX.smoke(), at + Vector3(0, size * 0.3, 0))
+	# its smoke, a beat behind the fire: 20 dark puffs rolling up out of it and spreading to 3x
+	var sm := _parts(20, 8.0, PFX.smoke(), at + Vector3(0, size * 0.3, 0), delay + 0.15)
 	sm.spread = 60; sm.direction = Vector3.UP; sm.initial_velocity_min = size * 0.3; sm.initial_velocity_max = size * 0.9
 	sm.gravity = Vector3(0, 0.6, 0); sm.damping_min = size * 0.1; sm.damping_max = size * 0.2
 	sm.lifetime_randomness = 0.6
@@ -231,14 +230,17 @@ func _fireball(at: Vector3, size: float, col: Color, delay: float) -> void:
 	sm.scale_amount_curve = _grow(1.0, 3.0)
 	sm.color_ramp = _ramp(_smoke([Color(0.12, 0.1, 0.09, 0.0), Color(0.16, 0.14, 0.125, 0.85), Color(0.38, 0.36, 0.34, 0.0)]), 0.12)
 
-func _parts(n: int, life: float, look: ShaderMaterial, at: Vector3) -> CPUParticles3D:
+## A one-shot burst of n, set off from _process once the caller has shaped it (its first step runs at once, so anything
+## set after that is missed) and delay s have passed.
+func _parts(n: int, life: float, look: ShaderMaterial, at: Vector3, delay := 0.0) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
 	add_child(c)
 	c.position = at
 	c.one_shot = true; c.explosiveness = 0.95; c.amount = share(n, look); c.lifetime = life
 	c.local_coords = false
 	PFX.dress(c, look)
-	PFX.burst(c)
+	c.emitting = false
+	_later.append([t + delay, c])
 	return c
 
 ## How many of n puffs this quality preset gets: smoke is what fills the screen, so Medium draws ~3/4 of it and Low
@@ -282,6 +284,6 @@ func _process(dt: float) -> void:
 	_debris_tick(dt)
 	for k in range(_later.size() - 1, -1, -1):
 		if t >= _later[k][0]:
-			if is_instance_valid(_later[k][1]): PFX.burst(_later[k][1])
+			if is_instance_valid(_later[k][1]) and _later[k][1].one_shot: PFX.burst(_later[k][1])
 			_later.remove_at(k)
 	if t > maxf(LIFE, FIRE_T + 6.0): queue_free()
