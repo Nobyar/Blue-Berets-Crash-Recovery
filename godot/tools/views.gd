@@ -1,6 +1,6 @@
 extends SceneTree
 ## Landscape stills: a fixed set of viewpoints on a map (tools/views.json), rendered in one run, with the time each
-## frame took and the picture's mean brightness (0-255). BB_NOSAVE=1: timings only.
+## frame took and the picture's mean brightness (0-255). BB_NOSAVE=1: timings only; BB_LIVE=1: the clock runs while it is timed, as in play.
 ##   xvfb-run godot --rendering-driver opengl3 --path godot -s tools/views.gd -- <map> <outdir> [name,name...]
 ## BB_PRESET=low|medium|high|ultra picks the quality preset (default high).
 
@@ -47,7 +47,9 @@ func _run() -> void:
 		W.update_grass(cam.position, 99)
 		for i in 3: await RenderingServer.frame_post_draw
 		var t0 := Time.get_ticks_usec()
-		for i in 3: await RenderingServer.frame_post_draw
+		for i in 3:
+			if OS.get_environment("BB_LIVE") != "": W.update_time(1.0 / 30.0)
+			await RenderingServer.frame_post_draw
 		var ms := (Time.get_ticks_usec() - t0) / 3000.0
 		var im := root.get_texture().get_image()
 		if OS.get_environment("BB_NOSAVE") == "": im.save_jpg("%s/%s_%s.jpg" % [out, map, v.name], 0.92)
