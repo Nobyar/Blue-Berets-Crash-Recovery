@@ -91,5 +91,55 @@ def plastic():
     g = noise(100, 2, 41); g2 = 1 - ramp(np.abs(noise(48, 2, 42) - 0.5) * 2, 0, 0.35); scr = strokes(120, 0.005, 0.1, 43); d = ramp(noise(5, 6, 44), 0.45, 0.8)
     save('plastic', 0.36 + 0.06 * (g - 0.5) - 0.05 * g2 + 0.16 * scr + 0.16 * d, 0.6 + 0.1 * (g - 0.5) + 0.2 * d + 0.08 * scr, g * 0.1 - g2 * 0.12 - scr * 0.03, 3.0)
 
-ALL = {f.__name__: f for f in (paint, steel, rubber, canvas, plastic)}
+def concrete():
+    # board-formed old concrete: pour lines, tie holes, rain streaks, cracks, spalls
+    b = noise(3, 6, 51); g = noise(80, 3, 52); streak = ramp(noise(40, 3, 53, 3), 0.55, 0.85) * ramp(noise(4, 3, 54), 0.4, 0.7)
+    c = np.abs(noise(5, 5, 55) - 0.5) * 2; crack = 1 - ramp(c, 0.004, 0.022); crack = crack * ramp(noise(3, 3, 56), 0.48, 0.6)
+    spall = ramp(noise(14, 4, 57) + 0.2 * ramp(noise(3, 3, 58), 0.5, 0.8), 0.80, 0.84); lines = np.zeros((N, N), np.float32)
+    for k in range(6): lines[k * N // 6:(k * N // 6) + 2] = 1
+    holes = np.zeros((N, N), np.float32)
+    for cy in (0.25, 0.75):
+        for cx in (0.2, 0.7): holes = np.maximum(holes, 1 - ramp(np.hypot(xx - cx, yy - cy), 0.007, 0.011))
+    a = 0.42 + 0.18 * (b - 0.5) + 0.10 * (g - 0.5) - 0.13 * streak - 0.2 * crack + 0.06 * spall - 0.06 * lines - 0.25 * holes
+    save('concrete', a, 0.88 + 0.08 * (g - 0.5) - 0.05 * streak, g * 0.10 + b * 0.5 - crack * 0.16 - spall * 0.22 - lines * 0.08 - holes * 0.3, 4.0)
+
+def plaster():
+    # sun-baked render over block: trowel swirl, stains, hairline cracks, patches fallen off to the block courses
+    b = noise(3, 6, 61); tr = noise(18, 3, 62); g = noise(110, 2, 63); c = np.abs(noise(6, 5, 64) - 0.5) * 2; crack = (1 - ramp(c, 0.003, 0.016)) * ramp(noise(3, 3, 65), 0.45, 0.6)
+    off = ramp(noise(5, 5, 66), 0.665, 0.68); rim = np.clip(blur(off, 2.0) * 1.8 - off, 0, 1); row = (yy * 12) % 1; col = (xx * 6 + 0.5 * (np.floor(yy * 12) % 2)) % 1
+    mortar = np.maximum((np.minimum(row, 1 - row) < 0.05), (np.minimum(col, 1 - col) < 0.025)).astype(np.float32)
+    a = 0.44 + 0.2 * (b - 0.5) + 0.06 * (tr - 0.5) + 0.05 * (g - 0.5) - 0.16 * crack - 0.10 * rim; a = a * (1 - off) + off * (0.30 + 0.12 * (g - 0.5) + 0.05 * mortar)
+    save('plaster', a, 0.9 + 0.06 * (g - 0.5), g * 0.05 + tr * 0.14 + b * 0.3 - crack * 0.1 - off * (0.16 + 0.10 * mortar), 3.6)
+
+def wood():
+    # weathered timber, grain along U: rings, checks, knots, nail stains (boards themselves are modelled)
+    w = noise(3, 3, 71) * 0.10; kn = np.zeros((N, N), np.float32); r = np.random.default_rng(72); warp = np.zeros((N, N), np.float32)
+    for _ in range(9):
+        cx, cy = r.random(2); dx = (xx - cx + 0.5) % 1 - 0.5; dy = (yy - cy + 0.5) % 1 - 0.5; d = np.hypot(dx * 0.45, dy); kn = np.maximum(kn, 1 - ramp(d, 0.008, 0.016)); warp += np.sign(dy) * 0.012 * np.exp(-(d / 0.05) ** 2)
+    v = (yy + warp + w * 0.0) % 1; u = np.arange(N); g = noise(4, 4, 73, 128); ln = noise(2, 2, 74, 256); iy = (v * N).astype(int) % N
+    g = g[iy, u[None, :]]; ln = ln[iy, u[None, :]]; check = ramp(noise(5, 3, 75, 180)[iy, u[None, :]], 0.74, 0.80); b = noise(3, 5, 76)
+    a = 0.42 + 0.30 * (g - 0.5) + 0.16 * (ln - 0.5) + 0.16 * (b - 0.5) - 0.28 * check - 0.22 * kn
+    save('wood', a, 0.86 + 0.1 * (b - 0.5), g * 0.22 + ln * 0.08 - check * 0.22 - kn * 0.1, 3.2)
+
+def thatch():
+    # straw / palm thatch: overlapping strands running down V
+    a = np.zeros((N, N), np.float32) + 0.12; h = np.zeros((N, N), np.float32); r = np.random.default_rng(81)
+    im = Image.new('L', (N, N), 40); d = ImageDraw.Draw(im); hm = Image.new('L', (N, N), 0); e = ImageDraw.Draw(hm)
+    for k in range(5200):
+        x, y = r.random(2) * N; L = 50 + 90 * r.random(); t = (r.random() - 0.5) * 34; c = int(70 + 170 * r.random()); z = int(40 + 215 * k / 5200)
+        for ox in (-N, 0, N):
+            for oy in (-N, 0, N): d.line((x + ox, y + oy, x + t + ox, y + L + oy), fill=c, width=2); e.line((x + ox, y + oy, x + t + ox, y + L + oy), fill=z, width=2)
+    a = np.asarray(im, np.float32) / 255; h = np.asarray(hm, np.float32) / 255
+    save('thatch', a ** 1.3 * (0.8 + 0.5 * noise(3, 4, 82)), 0.95 * np.ones((N, N)), h * 0.12 + a * 0.12, 3.0)
+
+def chain():
+    # galvanised chain link, 64 mm diamonds: RGB = wire shade, A = coverage (cut-out). A 256 px tile holds 4 x 4 diamonds
+    S = 1024; im = Image.new('L', (S, S), 0); d = ImageDraw.Draw(im); sh = Image.new('L', (S, S), 0); e = ImageDraw.Draw(sh); q = S // 4; w = 26
+    for k in range(-5, 10):
+        for s in (1, -1):
+            x0 = k * q; pts = (x0, 0, x0 + s * S, S); d.line(pts, fill=255, width=w); e.line(pts, fill=150 if s > 0 else 205, width=w); e.line((pts[0] - 6, pts[1], pts[2] - 6, pts[3]), fill=235, width=7)
+    a = im.resize((256, 256), Image.BOX); c = sh.resize((256, 256), Image.BOX); cov = np.asarray(a, np.float32) / 255; col = np.asarray(c, np.float32) / np.maximum(cov, 0.2)
+    col = np.where(cov > 0.05, col, 170); Image.fromarray(np.dstack([np.clip(col, 0, 255)] * 3 + [np.clip(cov * 1.25, 0, 1) * 255]).astype(np.uint8), 'RGBA').save(f'{OUT}/chain_link.png'); print('chain')
+
+ALL = {f.__name__: f for f in (paint, steel, rubber, canvas, plastic, concrete, plaster, wood, thatch, chain)}
 for k in (sys.argv[1:] or ALL): ALL[k]()

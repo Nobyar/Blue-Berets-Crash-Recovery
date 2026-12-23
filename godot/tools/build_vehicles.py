@@ -257,7 +257,7 @@ def ltv():
     k.add(rbox((0.30, 0.22, 0.5), 0.05), 'canvas', (0.42, 0.38, 0.27), T(0.62, F0 + 0.12, 1.30)); k.add(rbox((0.30, 0.20, 0.44), 0.06), 'canvas', OLIVE, T(0.61, F0 + 0.31, 1.32) @ R('y', 6))
     k.add(tube(bend([(-0.2, 0.30, 2.2), (-0.2, 0.30, 2.31), (0.2, 0.30, 2.31), (0.2, 0.30, 2.2)], 0.05), 0.02, 7), 'steel', IRON, split=0); k.add(cyl(0.10, 0.10, 14, 'z'), 'steel', IRON, T(0, 0.82, 2.25), split=0)
     sp = Kit(); wheel(sp, 'w', -1)
-    for V, F, cls, c, an, d, uv in sp.nodes['w']['parts']: k.add((V, F), cls, c, T(0, 0.82, 2.37) @ R('y', 90), angle=an, dirt=0.5, split=0)
+    for V, F, cls, c, an, d, uv, _ in sp.nodes['w']['parts']: k.add((V, F), cls, c, T(0, 0.82, 2.37) @ R('y', 90), angle=an, dirt=0.5, split=0)
     tail(k, W, 2.21, 0.42, col); badges(k, W, -0.25, 2.222); whip(k, 0.85, 0.80, 1.10, 2.9)
     # pioneer tools strapped along the left bed side
     k.add(cyl(0.017, 0.95, 8, 'z'), 'canvas', (0.52, 0.38, 0.22), T(-1.035, 0.755, 1.55), split=0); k.add(rbox((0.02, 0.18, 0.24), 0.008), 'steel', IRON, T(-1.035, 0.74, 2.08), split=0)
