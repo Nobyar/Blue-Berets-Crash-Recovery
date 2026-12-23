@@ -173,10 +173,22 @@ func scene(path: String) -> Node3D:
 	var ps = load(path) if ResourceLoader.exists(path) else null
 	if ps is PackedScene:
 		var n = ps.instantiate()
-		if n is Node3D: return n
+		if n is Node3D:
+			_crisp(n)
+			return n
 		if n: n.free()
 	push_error("missing model " + path)
 	return Node3D.new()
+
+## Textures of an exported model filtered for slanted views (roads, floors, hulls seen end on went to a blur); how far is
+## the quality preset's `aniso`. Materials are shared by every copy of a model, so each is set once.
+func _crisp(root: Node) -> void:
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m := (mi as MeshInstance3D).mesh
+		if m == null: continue
+		for i in m.get_surface_count():
+			var bm := m.surface_get_material(i) as BaseMaterial3D
+			if bm and bm.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: bm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 ## Loads the height field, biome ids, trails and colour map baked by tools/bake_terrain.mjs from the browser game's own code.
 func load_terrain() -> void:

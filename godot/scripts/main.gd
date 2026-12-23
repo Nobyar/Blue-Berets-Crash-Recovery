@@ -9,6 +9,7 @@ extends Node
 var world: Node3D
 var hud: Control
 var layer: CanvasLayer
+var smooth: ScreenSmooth   # edge smoothing and sharpening over the 3D view
 var menu: Control
 var map_sel := "desert"
 var sp_sel := "grey"
@@ -21,7 +22,7 @@ func _ready() -> void:
 	G.root3d = null
 	var args := OS.get_cmdline_user_args()
 	drs_auto = args.is_empty()
-	get_viewport().size_changed.connect(func(): get_viewport().scaling_3d_scale = Settings.render_scale())
+	get_viewport().size_changed.connect(Settings.apply_scale)
 	if args.size() > 0 and args[0] == "--check":
 		var bad := 0
 		for f in DirAccess.get_files_at("res://scripts"):
@@ -49,6 +50,9 @@ func _ready() -> void:
 	add_child(G.controls)
 	layer = CanvasLayer.new()
 	add_child(layer)
+	smooth = ScreenSmooth.new()
+	add_child(smooth)
+	Settings.apply_scale()
 	if args.size() > 0 and args[0] == "--shot": await _shot(args); return
 	if args.size() > 0 and args[0] == "--scene": await _scene(args); return
 	if args.size() > 0 and args[0] == "--combat": await _combat(); return
@@ -535,7 +539,7 @@ func _drs_tick(raw: float) -> void:
 			if fps > 57 and G.drs < d.ceil:
 				d.hold -= 1
 				if d.hold <= 0: G.drs = minf(d.ceil, G.drs * 1.07); d.hold = 4
-	if G.drs != was: get_viewport().scaling_3d_scale = Settings.render_scale()
+	if G.drs != was: Settings.apply_scale()
 	_autoq_tick(fps)
 
 ## Automatic preset step-down: once the resolution is already at its floor and the frame rate has still stayed under
@@ -556,7 +560,7 @@ func _autoq_tick(fps: float) -> void:
 	G.settings.preset = order[i - 1]
 	Settings.apply(true)
 	G.drs = 1.0; _drs.ceil = 1.0; _drs.bad = 0
-	get_viewport().scaling_3d_scale = Settings.render_scale()
+	Settings.apply_scale()
 	if G.controls: G.controls.note = "GRAPHICS SET TO %s FOR SMOOTHER PLAY" % String(order[i - 1]).to_upper(); G.controls.note_t = 5.0
 	print("autoq: %.0f fps at the lowest resolution, preset now %s" % [fps, order[i - 1]])
 
@@ -4519,6 +4523,7 @@ func _perf_test(a: Array) -> void:
 		["shadow 1 split 90m", func(on): W.sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if on else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS; W.sun.directional_shadow_max_distance = 90.0 if on else 220.0],
 		["plants no shadow", func(on): for mi in W.plants.get_children(): if mi is GeometryInstance3D: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if on else (GeometryInstance3D.SHADOW_CASTING_SETTING_ON if mi.has_meta("sh") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)],
 		["no msaa", func(on): vp.msaa_3d = Viewport.MSAA_DISABLED if on else ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")],
+		["no smooth pass", func(on): smooth.visible = not on],
 		["no glow", func(on): W.env.glow_enabled = not on],
 		["sky not realtime", func(on): sky.process_mode = Sky.PROCESS_MODE_QUALITY if on else Sky.PROCESS_MODE_REALTIME],
 		["no fog", func(on): W.env.fog_enabled = not on],
@@ -4612,7 +4617,7 @@ func _stalls_test(a: Array) -> void:
 	G.settings.preset = OS.get_environment("BB_PRESET") if OS.get_environment("BB_PRESET") != "" else "low"; G.settings.scale = 0.5
 	await _start_game()
 	Settings.apply(true); G.settings.scale = 0.5; G.drs = 0.7
-	get_viewport().scaling_3d_scale = Settings.render_scale()
+	Settings.apply_scale()
 	G.god = true
 	var P = G.player; var M = G.mission
 	var frames := func(n: int) -> Array:
