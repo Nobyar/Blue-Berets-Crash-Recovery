@@ -258,6 +258,7 @@ static func dress(c: CPUParticles3D, m: ShaderMaterial) -> CPUParticles3D:
 
 ## Set a one-shot burst off. Only switching a new emitter on loses every particle due in its first frame, and a burst
 ## is due almost whole in one frame: at 30 frames a second a grenade threw a handful of its sparks, or none.
+## Call it last: the first step runs at once, so a speed, size or colour set after it is missed by the whole burst.
 static func burst(c: CPUParticles3D) -> void:
 	c.restart()
 	c.emitting = true
