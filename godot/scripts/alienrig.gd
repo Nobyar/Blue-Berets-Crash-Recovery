@@ -5,7 +5,6 @@ extends RefCounted
 ## poseChar()'s non-soldier walk and alienArms()'s species arm poses. Points are in the Char's own frame (facing -Z).
 
 static var _meta := {}
-static var _merged := {}
 
 static func meta() -> Dictionary:
 	if _meta.is_empty():
@@ -20,96 +19,36 @@ static func species_of(key: String) -> String:
 	return key.get_slice("_", 0)
 
 static func has(kind: String) -> bool:
-	return meta().has(kind) and ResourceLoader.exists("res://models/alien_%s.glb" % species_of(kind))
+	return meta().has(kind) and People.has(kind)
 
 var M: Dictionary
 var kind := ""
-var parts := {}
+var body            # People.Body: the drawn figure, posed part by part (the baker puts a recorder here)
 var pts: Array = []
 var look := Vector3.ZERO
-var jaw: Node3D
-var mand: Array = []
-var wings: Array = []
-var hair: Node3D
 var jaw_k := 0.0
 
 func build(c: Node3D, k: String) -> void:
+	setup(k)
+	body = People.body(c, k)
+
+func setup(k: String) -> void:
 	kind = species_of(k)
 	M = meta()[k]
-	# the glb is read and its parts merged once per species (tens of milliseconds, a visible hitch when the occupants
-	# came out at the crash, more on a phone); every alien after that shares the merged meshes
-	if not _merged.has(k): _merged[k] = _template(k)
-	for nm in _merged[k]:
-		var tp: Dictionary = _merged[k][nm]
-		var holder := Node3D.new()
-		holder.name = nm
-		var mi := MeshInstance3D.new()
-		mi.mesh = tp.mesh
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		holder.add_child(mi)
-		for ps: PackedScene in tp.keep:
-			var x: Node3D = ps.instantiate()
-			holder.add_child(x)
-			match str(x.name):
-				"jaw": jaw = x
-				"mand0", "mand1": mand.append(x)
-				"wing0", "wing1": wings.append(x)
-				"hair": hair = x
-		c.add_child(holder)
-		parts[nm] = holder
 	pts.resize(15)
 	pts.fill(Vector3.ZERO)
 
-## One species' parts, read from its glb: per part the merged mesh and the live bits (jaw, mandibles, hair, wings)
-## packed as scenes to copy. Built once and kept for the session.
-static func _template(k: String) -> Dictionary:
-	var out := {}
-	var Mk_: Dictionary = meta()[k]
-	var names := ["torso", "head", "hand0", "hand1", "foot0", "foot1"]
-	for i in 8: names.append("limb%d" % i)
-	for i in int(Mk_.ntail): names.append("tail%d" % i)
-	for i in int(Mk_.nxl): names.append("xleg%d" % i)
-	var sp := species_of(k)
-	var scn := Core.scene("res://models/alien_%s.glb" % sp)
-	# the head keeps its moving bits (jaw, mandibles, hair) and the torso its wings as live nodes; the rest is merged
-	var live := {"head": ["jaw", "mand0", "mand1", "hair"], "torso": ["wing0", "wing1"]}
-	for nm in names:
-		var n := scn.find_child(nm, true, false) as Node3D
-		if n == null: continue
-		var keep: Array = []
-		for ln in live.get(nm, []):
-			var x := n.find_child(ln, true, false) as Node3D
-			if x:
-				var xf := OpRig._rel(x, n)
-				x.get_parent().remove_child(x)
-				x.owner = null
-				for sub in x.find_children("*", "", true, false): sub.owner = null
-				x.transform = xf
-				for sub in x.find_children("*", "MeshInstance3D", true, false) + ([x] if x is MeshInstance3D else []):
-					(sub as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-					if sp == "reptilian": (sub as MeshInstance3D).mesh = ReptBody.reskin((sub as MeshInstance3D).mesh, float(Mk_.head))
-				for sub in x.find_children("*", "", true, false): sub.owner = x
-				var ps := PackedScene.new()
-				ps.pack(x)
-				x.free()
-				keep.append(ps)
-		out[nm] = {"mesh": OpRig._merge(n), "keep": keep}
-	scn.free()
-	if sp == "reptilian": ReptBody.rebuild(out, Mk_)
-	return out
-
-## Build every species' parts ahead (during loading), so no alien is the first of its kind mid-mission.
+## Load every species' body ahead (during loading), so no alien is the first of its kind mid-mission.
 static func warm(kinds: Array) -> void:
 	for k in kinds:
-		if has(k) and not _merged.has(k): _merged[k] = _template(k)
+		if has(k): People.mesh(k)
 
 func _sc(name: String) -> Vector3:
 	var a: Array = M.scale.get(name, [1, 1, 1])
 	return Vector3(a[0], a[1], a[2])
 
 func _place(name: String, at: Vector3, b: Basis, sc: Vector3) -> void:
-	var n: Node3D = parts.get(name)
-	if n: n.transform = Transform3D(b.scaled_local(sc), at)
+	body.place(name, Transform3D(b.scaled_local(sc), at))
 
 # ---------------------------------------------------------------- pose
 func pose(c: Char) -> void:
@@ -229,6 +168,10 @@ func draw(c: Char, dt: float) -> void:
 	else:
 		if not rag.is_empty(): rag = {}   # back on its feet (a reptilian that was playing dead)
 		pose(c)
+	arrange(c)
+
+## Put every part between the joint points.
+func arrange(c: Char) -> void:
 	var p := pts
 	var h: float = M.h
 	var alive := not c.dead
@@ -262,19 +205,19 @@ func draw(c: Char, dt: float) -> void:
 		elif not alive: b = OpRig.basis_y(-y2, fw)   # lying: the sole stays square to the shin, as when standing
 		else: b = OpRig.basis_y(Vector3.UP, Vector3(fw.x, 0, fw.z).normalized())
 		_place(e[2], p[e[1]], b, _sc(e[2]))
-	if jaw:
+	if body.has("jaw"):
 		jaw_k = lerpf(jaw_k, 1.0 if alive and (c.aim > 0.5 or c.hostile) else 0.0, 0.15)
-		jaw.rotation.x = 0.08 + jaw_k * 0.5 + sin(G.t * 1.7 + c.seed) * 0.03
-	if mand.size() == 2:
+		body.hinge("jaw", Vector3(0.08 + jaw_k * 0.5 + sin(G.t * 1.7 + c.seed) * 0.03, 0, 0))
+	if body.has("mand0"):
 		var o := 0.2 + 0.3 * absf(sin(G.t * 7 + c.seed)) if alive else 0.5
-		mand[0].rotation.z = o; mand[1].rotation.z = -o
-	if wings.size() == 2:
+		body.hinge("mand0", Vector3(0, 0, o)); body.hinge("mand1", Vector3(0, 0, -o))
+	if body.has("wing0"):
 		var lift := clampf((c.speed_now - 4.5) / 3, 0, 1) * 0.6 if alive else 0.0
 		var vib := sin(G.t * 95 + c.seed) * 0.12 if lift > 0.05 else 0.0
-		wings[0].rotation = Vector3(0.04 + lift * 0.6 + vib, -(0.05 + lift * 0.55), 0)
-		wings[1].rotation = Vector3(0.04 + lift * 0.6 - vib, 0.05 + lift * 0.55, 0)
-	if hair:
-		hair.rotation = Vector3(0.1 + minf(c.speed_now, 4) * 0.07 + sin(G.t * 0.8 + c.seed) * 0.05, 0, sin(G.t * 0.55 + c.seed * 2) * 0.035)
+		body.hinge("wing0", Vector3(0.04 + lift * 0.6 + vib, -(0.05 + lift * 0.55), 0))
+		body.hinge("wing1", Vector3(0.04 + lift * 0.6 - vib, 0.05 + lift * 0.55, 0))
+	if body.has("hair"):
+		body.hinge("hair", Vector3(0.1 + minf(c.speed_now, 4) * 0.07 + sin(G.t * 0.8 + c.seed) * 0.05, 0, sin(G.t * 0.55 + c.seed * 2) * 0.035))
 	# thick tail: droops from the hips, levels out, tip lifts; sways as it walks
 	var nt := int(M.ntail)
 	if nt > 0:

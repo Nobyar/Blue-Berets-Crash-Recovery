@@ -935,7 +935,7 @@ func _sled_rider_test(a: Array) -> void:
 		if pel.y < 0.62 or pel.y > 0.85 or pel.z < 0.0 or pel.z > 0.9: fails.append("pelvis off the seat")
 		if hl.distance_to(grip_l) > 0.12 or hr.distance_to(grip_r) > 0.12: fails.append("hands off the grips")
 		if absf(fl.y - 0.33) > 0.08 or absf(fr.y - 0.33) > 0.08 or absf(fl.x) < 0.25 or absf(fr.x) < 0.25: fails.append("boots off the running boards")
-		if rg.parts.has("gun") and rg.parts.gun.visible: fails.append("rifle in hand while riding")
+		if rg.gun_on: fails.append("rifle in hand while riding")
 	await _save(out + "/sled_chase.png")
 	var cam := Camera3D.new(); cam.far = 4000; world.add_child(cam)
 	G.hud.visible = false
@@ -1547,7 +1547,8 @@ func _ops(a: Array, aliens := false) -> void:
 	add_child(world)
 	G.world = world; G.root3d = world
 	world.build(a[1])
-	world.tod = 14.5; world.update_time(0.0)
+	world.tod = float(OS.get_environment("BB_TOD")) if OS.get_environment("BB_TOD") != "" else 14.5
+	world.update_time(0.0)
 	var F: Vector3 = Core.LM.fob + Vector3(40, 0, 30)
 	var roles := ["lead", "a1", "a2", "a3", "tech", "a1"]
 	var setups := [[0.0, 0.0, "stand"], [1.4, 0.0, "stand"], [4.5, 0.0, "stand"], [0.0, 1.0, "stand"], [0.0, 0.0, "kneel"], [0.0, 0.0, "stand"]]
@@ -1581,9 +1582,7 @@ func _ops(a: Array, aliens := false) -> void:
 				tri += (ar[Mesh.ARRAY_INDEX].size() if ar[Mesh.ARRAY_INDEX] != null else ar[Mesh.ARRAY_VERTEX].size()) / 3
 				sf += 1
 		var top := -INF
-		for mi in c.find_children("*", "MeshInstance3D", true, false):
-			var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
-			top = maxf(top, bb.end.y)
+		for bb: AABB in _part_boxes(c): top = maxf(top, bb.end.y)
 		print("figure %s: %d triangles, %d surfaces, stands %.2f m (%.1f ft)" % [roles[cs.find(c)], tri, sf, top - c.global_position.y, (top - c.global_position.y) / 0.3048])
 	for k in 30:
 		await get_tree().process_frame
@@ -1660,19 +1659,19 @@ func _deaths_test(a: Array) -> void:
 	print("DEATHS %s %s" % ["PASS" if fails.is_empty() else "FAIL", ", ".join(fails)])
 	get_tree().quit()
 
+## World boxes of a figure's parts where its pose has them (a body is one skinned mesh, scripts/people.gd).
+func _part_boxes(c: Node3D) -> Array:
+	return (c as Char).rig.body.world_boxes()
+
 func _top_above_ground(c: Node3D) -> float:
 	var top := -INF
-	for mi in c.find_children("*", "MeshInstance3D", true, false):
-		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
-		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+	for bb: AABB in _part_boxes(c):
 		top = maxf(top, bb.end.y - Core.height_at(bb.get_center().x, bb.get_center().z))
 	return top
 
 func _lowest_below_ground(c: Node3D) -> float:
 	var low := 0.0
-	for mi in c.find_children("*", "MeshInstance3D", true, false):
-		if not (mi as MeshInstance3D).is_visible_in_tree() or (mi as MeshInstance3D).mesh == null: continue
-		var bb: AABB = (mi as MeshInstance3D).global_transform * (mi as MeshInstance3D).get_aabb()
+	for bb: AABB in _part_boxes(c):
 		# the part's middle under the ground means it is buried (an edge dipping in is normal contact)
 		low = maxf(low, Core.height_at(bb.get_center().x, bb.get_center().z) - bb.get_center().y)
 	return low
@@ -3887,7 +3886,7 @@ func _chatter_report() -> void:
 	print("CHATTER DONE")
 
 func _exit_tree() -> void:
-	AlienRig._merged.clear()   # the shared alien parts (AlienRig.warm), released before the engine checks for leaks
+	People.clear()   # the shared bodies (scripts/people.gd), released before the engine checks for leaks
 
 ## The on-screen .50 cal button: where around a parked 4x4 it shows (old reach vs the tailgate rule), that a tap on it
 ## mounts the gun and a tap on LEAVE GUN gets off, that it never shows beside the cab. run.sh [--resolution WxH] --
@@ -4234,7 +4233,6 @@ func _exit_test(a: Array) -> void:
 			var e0: Vector2 = poly[i]; var e1: Vector2 = poly[(i + 1) % poly.size()]
 			if (e0.y > p2.y) != (e1.y > p2.y) and p2.x < e0.x + (p2.y - e0.y) * (e1.x - e0.x) / (e1.y - e0.y): inside_w = not inside_w
 		return inside_w
-	var vcache := {}
 	var door_poke := 0.0; var door_clear := INF; var door_frames := 0; var door_bad := 0
 	var door_low := INF; var door_high := -INF; var door_at := Vector3.ZERO; var door_stoop := 0.0
 	if hatch_ok:
@@ -4260,12 +4258,9 @@ func _exit_test(a: Array) -> void:
 				var hx: Transform3D = M.hatch.global_transform.affine_inverse()
 				var any_out := false
 				var any_in := false
-				for mi: MeshInstance3D in al.find_children("*", "MeshInstance3D", true, false):
-					if not mi.is_visible_in_tree() or mi.mesh == null: continue
-					if not vcache.has(mi.mesh): vcache[mi.mesh] = mi.mesh.get_faces()
-					var xf: Transform3D = hx * mi.global_transform
-					for v: Vector3 in vcache[mi.mesh]:
-						var q: Vector3 = xf * v
+				if al.is_visible_in_tree():
+					for v: Vector3 in al.rig.body.world_points():
+						var q: Vector3 = hx * v
 						var fz: float = M.hatch._depth(q.x, q.y)   # the frame is bent onto the skin: its back at -0.3, front +0.16
 						if q.z < fz - 0.3 or q.z > fz + 0.16: continue
 						any_in = true
@@ -4617,7 +4612,7 @@ func _warm_lighting(cam: Camera3D) -> void:
 		var key := ""
 		if gi is MeshInstance3D:
 			var mi := gi as MeshInstance3D
-			if mi.mesh == null or mi.skin != null or mi.mesh.get_surface_count() == 0: continue
+			if mi.mesh == null or mi.mesh.get_surface_count() == 0: continue   # (a skinned body stands in at rest: same shader)
 			var ids := []
 			for si in mi.mesh.get_surface_count():
 				var m := mi.get_active_material(si)

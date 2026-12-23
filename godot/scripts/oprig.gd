@@ -15,68 +15,25 @@ static func meta() -> Dictionary:
 	return _meta
 
 static func has(role: String) -> bool:
-	return meta().has(role) and ResourceLoader.exists("res://models/op_%s.glb" % role)
+	return meta().has(role) and People.has("op_" + role)
 
 var M: Dictionary
-var parts := {}
+var body            # People.Body: the drawn figure, posed part by part (the baker puts a recorder here)
 var fa := 0.3
 var sl := 0.45
 var look := Vector3.ZERO
 var pts: Array = []
-var body := {}   # OpBody's sculpted parts for this role (they replace the baked ones) and their bone lengths
+var gun_on := true
 
 func build(c: Node3D, role: String, fore_len: float, shin_len: float) -> void:
-	M = meta()[role]
+	setup(role)
 	fa = fore_len; sl = shin_len
-	var scn := Core.scene("res://models/op_%s.glb" % role)
-	var names := ["chest", "pelvis", "neck", "head", "gun", "hand0", "hand1", "boot0", "boot1"]
-	for i in 8: names.append("limb%d" % i)
-	if not _merged.has(role):
-		var mm := {}
-		for nm in names:
-			var n := scn.find_child(nm, true, false) as Node3D
-			if n: mm[nm] = _merge(n)
-		_merged[role] = mm
-	scn.free()
-	body = OpBody.parts(role, _merged[role], M)
-	for nm in _merged[role]:
-		var mi := MeshInstance3D.new()
-		mi.name = nm
-		mi.mesh = body.get(nm, _merged[role][nm])
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		c.add_child(mi)
-		parts[nm] = mi
+	body = People.body(c, "op_" + role)
+
+func setup(role: String) -> void:
+	M = meta()[role]
 	pts.resize(15)
 	pts.fill(Vector3.ZERO)
-
-## One mesh per part, one surface per material: ~160 mesh pieces per operator become 17 draw groups.
-static var _merged := {}
-static func _merge(root: Node3D) -> ArrayMesh:
-	var by_mat := {}
-	for x in root.find_children("*", "MeshInstance3D", true, false) + ([root] if root is MeshInstance3D else []):
-		var mi := x as MeshInstance3D
-		if mi.mesh == null: continue
-		var xf := _rel(mi, root)
-		for si in mi.mesh.get_surface_count():
-			var mat := mi.get_active_material(si)
-			if not by_mat.has(mat):
-				var st0 := SurfaceTool.new(); st0.begin(Mesh.PRIMITIVE_TRIANGLES)
-				by_mat[mat] = st0
-			(by_mat[mat] as SurfaceTool).append_from(mi.mesh, si, xf)
-	var am := ArrayMesh.new()
-	for mat in by_mat:
-		var st: SurfaceTool = by_mat[mat]
-		st.set_material(mat)
-		st.commit(am)
-	return am
-
-static func _rel(n: Node3D, root: Node3D) -> Transform3D:
-	var t := Transform3D.IDENTITY
-	var cur: Node = n
-	while cur != null and cur != root:
-		t = (cur as Node3D).transform * t
-		cur = cur.get_parent()
-	return t
 
 func _sc(name: String) -> Vector3:
 	var a: Array = M.scale.get(name, [1, 1, 1])
@@ -92,9 +49,7 @@ static func basis_y(y: Vector3, ref: Vector3) -> Basis:
 	return Basis(x, y, x.cross(y).normalized())
 
 func _place(name: String, at: Vector3, b: Basis, sc: Vector3) -> void:
-	var n: Node3D = parts.get(name)
-	if n == null: return
-	n.transform = Transform3D(b.scaled_local(sc), at)
+	body.place(name, Transform3D(b.scaled_local(sc), at))
 
 # ---------------------------------------------------------------- pose (poseChar + poseHuman, soldier branch)
 const GAIT := {"run_at": [2.0, 3.0], "cad_walk": [1.25, 0.45], "cad_run": [2.45, 0.12], "duty": [0.62, 0.36], "roll": 0.08,
@@ -276,6 +231,10 @@ func pose(c: Char, dt: float) -> void:
 func draw(c: Char, dt: float) -> void:
 	if c.dead: return
 	pose(c, dt)
+	arrange(c, dt)
+
+## Put every part between the joint points.
+func arrange(c: Char, dt: float) -> void:
 	var p := pts
 	var s: float = M.s
 	var wf: float = M.wf
@@ -285,13 +244,12 @@ func draw(c: Char, dt: float) -> void:
 	var fw := lf.cross(up).normalized()
 	lf = up.cross(fw)
 	var br := 1.0 + sin(G.t * 1.5 + c.seed) * 0.012 if alive else 1.0
-	var cs := _sc("chest")
-	if body.has("chest"): cs = Vector3(s * (0.97 + 0.03 * wf), s, s * (0.97 + 0.03 * wf))
+	var cs := Vector3(s * (0.97 + 0.03 * wf), s, s * (0.97 + 0.03 * wf))
 	_place("chest", p[1], Basis(lf, up, fw), Vector3(cs.x, cs.y, cs.z * br))
 	var t1: Vector3 = (p[9] - p[10]).normalized()
 	var t2 := t1.cross(up).normalized()
 	t1 = up.cross(t2)
-	_place("pelvis", p[2], Basis(t1, up, t2), Vector3.ONE * s if body.has("pelvis") else _sc("pelvis"))
+	_place("pelvis", p[2], Basis(t1, up, t2), Vector3.ONE * s)
 	# limbs: arms twist with the chest, legs with the hips, so elbows point back and knees forward
 	for i in 8:
 		var l: Array = LIMBS[i]
@@ -300,9 +258,8 @@ func draw(c: Char, dt: float) -> void:
 		var ln: float = maxf(y.length(), 1e-4)
 		y /= ln
 		var ref := (fw + up * 0.4) if i < 4 else (t2 + up * 0.5)
-		var k := (0.9 + 0.1 * wf) if i < 4 else wf
-		var L0 := float(M.len[i])
-		if body.len.has(i): k = s * (0.97 + 0.03 * wf); L0 = float(body.len[i]) * s
+		var k := s * (0.97 + 0.03 * wf)
+		var L0: float = OpBody.LEN[i] * s
 		_place("limb%d" % i, a + y * ln * 0.5, basis_y(y, ref), Vector3(s * k, ln / L0, s * k))
 	# hands at the wrists, palms in (and round the rifle when carrying it)
 	for e in [[5, 7, 1.0, "hand0"], [6, 8, -1.0, "hand1"]]:
@@ -314,7 +271,7 @@ func draw(c: Char, dt: float) -> void:
 	for i in 2:
 		var ft: Vector3 = p[13 + i]
 		var bn := "boot%d" % i
-		var bsc := Vector3.ONE * s if body.has(bn) else _sc(bn)
+		var bsc := Vector3.ONE * s
 		if alive and (c.pose == "stand" or c.pose == "ride"):
 			var f2 := Vector3(fw.x, 0, fw.z).normalized()
 			_place(bn, ft, Basis(Vector3.UP.cross(f2), Vector3.UP, f2), bsc)
@@ -334,22 +291,20 @@ func draw(c: Char, dt: float) -> void:
 	if alive: hy = hy.lerp(up, 0.6).normalized()
 	var hb := basis_y(hy, look)
 	if c.aim > 0.5 and alive: hb = hb * Basis.from_euler(Vector3(0.1, 0, -0.16))
-	if body.has("head"): _place("head", p[0] - hy * OpBody.HEAD_DROP * s, hb, Vector3.ONE * OpBody.HEAD_UNIT * (0.75 + 0.25 * s))
-	else: _place("head", p[0], hb, Vector3.ONE * float(M.head) * 1.1)
+	_place("head", p[0] - hy * OpBody.HEAD_DROP * s, hb, Vector3.ONE * OpBody.HEAD_UNIT * (0.75 + 0.25 * s))
 	var n1: Vector3 = p[1] + up * 0.01 * s
 	var n2: Vector3 = p[0] - hy * 0.07 * s
 	var ny := n2 - n1
 	var nl := maxf(ny.length(), 1e-4)
 	ny /= nl
-	var nk := s * (OpBody.NECK_THICK if body.has("head") else 1.0)
+	var nk := s * OpBody.NECK_THICK
 	_place("neck", n1 + ny * nl / 2, basis_y(ny, fw), Vector3(nk, nl, nk))
 	# rifle: along the line from the firing hand to the support hand, or straight ahead when aiming
-	var gun: Node3D = parts.get("gun")
-	if gun:
-		gun.visible = alive and c.pose != "ride"   # slung while riding (the JS rider has no rifle in hand)
-		if gun.visible:
-			var d: Vector3 = (p[7] - p[8]).normalized()
-			if c.aim > 0.5: d = Vector3(fw.x, 0, fw.z).normalized()
-			var gx := d.cross(Vector3.UP).normalized()
-			var gz := gx.cross(d)
-			_place("gun", p[8] + d * 0.08 + gz * 0.04, Basis(gx, d, gz), _sc("gun"))
+	gun_on = alive and c.pose != "ride"   # slung while riding (the JS rider has no rifle in hand)
+	if gun_on:
+		var d: Vector3 = (p[7] - p[8]).normalized()
+		if c.aim > 0.5: d = Vector3(fw.x, 0, fw.z).normalized()
+		var gx := d.cross(Vector3.UP).normalized()
+		var gz := gx.cross(d)
+		_place("gun", p[8] + d * 0.08 + gz * 0.04, Basis(gx, d, gz), _sc("gun"))
+	else: body.show_part("gun", false)

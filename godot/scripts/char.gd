@@ -222,7 +222,9 @@ func animate(dt: float) -> void:
 			return
 	dt = _lod_dt; _lod_dt = 0.0
 	_animate_joints(dt)
-	if rig: rig.draw(self, dt)
+	if rig:
+		People.relight()
+		rig.draw(self, dt)
 
 func _animate_joints(dt: float) -> void:
 	var sp := speed_now

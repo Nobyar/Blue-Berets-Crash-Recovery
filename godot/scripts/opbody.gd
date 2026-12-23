@@ -10,8 +10,10 @@ extends RefCounted
 ## Bone lengths in metres for a 1.8 m operator (anthropometric averages, shoulder joint to wrist and hip to sole).
 const ARM := {"upper": 0.31, "fore": 0.263}
 const LEG := {"thigh": 0.43, "shin": 0.5}   # hip joint to knee, knee to the sole
-## Mesh resolution (around, along): kept low enough for phones; smooth normals hide the facets.
-const SEG := 14
+## The eight limbs' bone lengths in OpRig.LIMBS order.
+const LEN := [0.31, 0.263, 0.31, 0.263, 0.43, 0.5, 0.43, 0.5]
+## Mesh resolution (around, along): the bodies carry their own distance detail levels (tools/bake_people.gd), so near figures can afford it.
+const SEG := 20
 
 static var _cache := {}
 
@@ -40,21 +42,35 @@ static func parts(role: String, baked: Dictionary, meta := {}) -> Dictionary:
 	_cache[role] = out
 	return out
 
-## The baked operator's materials by job, read from the parts that carry them (see bake_chars.mjs for the build order).
+## What each piece of kit is made of (People.stuff): colour, roughness, metal, detail layer, relief, ground dust. The
+## team's dark slate uniform as before, light enough for its weave, camouflage and stitching to read in daylight.
 static func _mats(b: Dictionary) -> Dictionary:
-	var g := func(part: String, si: int, fb: Color) -> Material:
-		var m: ArrayMesh = b.get(part)
-		if m and si < m.get_surface_count() and m.surface_get_material(si): return m.surface_get_material(si)
-		return Mk.mat(fb, 0.9)
+	var skin := Color(0.6, 0.45, 0.35)
+	var nk: ArrayMesh = b.get("neck")
+	if nk and nk.surface_get_material(0) is StandardMaterial3D: skin = (nk.surface_get_material(0) as StandardMaterial3D).albedo_color
 	return {
-		"shirt": g.call("limb0", 0, Color(0.34, 0.36, 0.39)), "nylon": g.call("limb0", 1, Color(0.23, 0.24, 0.26)),
-		"hard": g.call("limb1", 1, Color(0.11, 0.12, 0.13)), "pants": g.call("limb4", 0, Color(0.31, 0.32, 0.35)),
-		"strap": g.call("limb4", 1, Color(0.14, 0.15, 0.16)), "glove": g.call("hand0", 0, Color(0.23, 0.24, 0.25)),
-		"metal": g.call("gun", 0, Color(0.05, 0.05, 0.055)), "poly": g.call("gun", 1, Color(0.08, 0.08, 0.085)),
-		"holster": g.call("pelvis", 3, Color(0.15, 0.16, 0.17)),
-		"molle": g.call("chest", 1, Color(0.24, 0.25, 0.27)), "skin": g.call("neck", 0, Color(0.6, 0.45, 0.35)),
-		"sole": g.call("boot0", 0, Color(0.04, 0.04, 0.04)), "leather": g.call("boot0", 1, Color(0.23, 0.2, 0.17)),
+		"shirt": People.stuff("shirt", Color(0.47, 0.49, 0.515), 0.93, 0.0, People.RIPSTOP, 0.8, 0.25),
+		"pants": People.stuff("pants", Color(0.45, 0.468, 0.49), 0.93, 0.0, People.RIPSTOP, 0.8, 0.45),
+		"nylon": People.stuff("nylon", Color(0.4, 0.415, 0.435), 0.88, 0.0, People.CORDURA, 0.85, 0.3),
+		"molle": People.stuff("molle", Color(0.375, 0.39, 0.41), 0.88, 0.0, People.CORDURA, 0.85, 0.3),
+		"strap": People.stuff("strap", Color(0.32, 0.33, 0.345), 0.85, 0.0, People.WEBBING, 0.8, 0.25),
+		"holster": People.stuff("holster", Color(0.33, 0.34, 0.35), 0.62, 0.0, People.PLAIN, 0.8, 0.25),
+		"hard": People.stuff("hard", Color(0.31, 0.32, 0.335), 0.58, 0.0, People.PLAIN, 0.8, 0.4),
+		"shell": People.stuff("shell", Color(0.42, 0.435, 0.455), 0.78, 0.0, People.RIPSTOP, 0.45, 0.2),
+		"glove": People.stuff("glove", Color(0.38, 0.38, 0.385), 0.8, 0.0, People.LEATHER, 0.7, 0.3),
+		"leather": People.stuff("leather", Color(0.54, 0.46, 0.36), 0.72, 0.0, People.LEATHER, 0.8, 0.4),
+		"sole": People.stuff("sole", Color(0.2, 0.195, 0.19), 0.9, 0.0, People.PLAIN, 0.9, 0.8),
+		"metal": People.stuff("metal", Color(0.36, 0.365, 0.38), 0.46, 0.65, People.METAL, 0.7, 0.08),
+		"poly": People.stuff("poly", Color(0.32, 0.328, 0.34), 0.62, 0.0, People.PLAIN, 0.8, 0.1),
+		"skin": People.stuff("skin" + skin.to_html(), skin_tone(skin), 0.56, 0.0, People.SKIN, 0.6, 0.0, 1.0),
 	}
+
+## The browser game's skin tones brought up to how light real skin is (they went muddy in Godot's daylight).
+static func skin_tone(c: Color) -> Color:
+	var k := 0.62 if c.get_luminance() > 0.4 else 0.76
+	var o := Color(pow(c.r, k), pow(c.g, k), pow(c.b, k))
+	var l := o.get_luminance()
+	return o.lerp(Color(l, l, l), 0.2)
 
 # ---------------------------------------------------------------- geometry kernel
 ## Collects triangles per material; commit() gives one ArrayMesh with a surface per material.
@@ -119,11 +135,11 @@ class Mb:
 	func _quad(S: Array, a: int, b: int, c: int, d: int) -> void:
 		_tri(S, a, b, c); _tri(S, a, c, d)
 
-	## Copy the surfaces of mesh `src` (skipping materials in `skip`) through transform t.
-	func add_mesh(src: ArrayMesh, t: Transform3D, skip: Array) -> void:
+	## Copy the surfaces of mesh `src` (skipping materials in `skip`; printed_only = just the tapes and patches) through transform t.
+	func add_mesh(src: ArrayMesh, t: Transform3D, skip: Array, printed_only := false) -> void:
 		for si in src.get_surface_count():
 			var m := src.surface_get_material(si)
-			if m in skip: continue
+			if m in skip or (printed_only and not People.is_print(m)): continue
 			var ar := src.surface_get_arrays(si)
 			var S := _s(m)
 			var b0: int = (S[0] as PackedVector3Array).size()
@@ -251,15 +267,15 @@ static func upper_arm(M: Dictionary, sd: float) -> ArrayMesh:
 	var sculpt := func(y: float, a: float) -> float:
 		var t := y / L + 0.5   # 0 shoulder .. 1 elbow
 		var k := 1.0
-		k += _bump(a, outer, 0.9, 0.16) * exp(-pow((t - 0.12) / 0.16, 2))    # deltoid, out and over the joint
+		k += _bump(a, outer, 0.9, 0.11) * exp(-pow((t - 0.16) / 0.17, 2))    # deltoid, out and over the joint
 		k += _bump(a, PI / 2, 0.75, 0.12) * exp(-pow((t - 0.52) / 0.2, 2))    # biceps
 		k += _bump(a, -PI / 2, 0.9, 0.1) * exp(-pow((t - 0.38) / 0.22, 2))    # triceps
 		return k * folds(y, a, 0.035, [L * 0.42])
 	loft(mb, M.shirt, [
-		[-L * 0.66, 0.018, 0.018, 0.018],
-		[-L * 0.62, 0.036, 0.034, 0.036],
-		[-L * 0.55, 0.049, 0.047, 0.049],
-		[-L * 0.45, 0.053, 0.051, 0.052],
+		[-L * 0.64, 0.014, 0.014, 0.014],
+		[-L * 0.61, 0.030, 0.029, 0.031],
+		[-L * 0.55, 0.043, 0.042, 0.045],
+		[-L * 0.45, 0.051, 0.050, 0.051],
 		[-L * 0.3, 0.051, 0.05, 0.05],
 		[-L * 0.1, 0.048, 0.049, 0.048],
 		[L * 0.1, 0.045, 0.046, 0.045],
@@ -498,7 +514,7 @@ static func chest(M: Dictionary, baked: Dictionary, meta: Dictionary, role := ""
 		tube(mb, M.molle, pth, [[0.03, 0.009], [0.032, 0.011], [0.033, 0.012], [0.032, 0.011], [0.03, 0.009]], 8, true, Vector3(1, 0, 0))
 	chest_gear(mb, M, role)
 	# the browser game's call-sign tapes and role kit (medic pouch, tablet, flag patch) stay as they were
-	if baked.has("chest"): mb.add_mesh(baked.chest, _bsc(meta, "chest"), [M.shirt, M.molle, M.nylon, M.hard, M.strap])
+	if baked.has("chest"): mb.add_mesh(baked.chest, _bsc(meta, "chest"), [], true)
 	return mb.commit()
 
 ## Pelvis (origin between the hip joints, +X the operator's LEFT, +Z the front): hips and seat in the combat trousers,
@@ -583,6 +599,30 @@ static func chest_gear(mb: Mb, M: Dictionary, role: String) -> void:
 		block(mb, M.hard, Vector3(0.03, 0.018, 0.01), pc + Vector3(sx, -0.06, -0.047), Basis.IDENTITY, 0.003, 6)   # buckles
 	_pouch(mb, M, Vector3(0.16, 0.1, 0.045), pc + Vector3(0, -0.085, -0.055), Basis(Vector3(0, 1, 0), PI), true)
 	tube(mb, M.strap, [Vector3(-0.045, -0.02, -0.15), Vector3(-0.03, 0.01, -0.165), Vector3(0.03, 0.01, -0.165), Vector3(0.045, -0.02, -0.15)], [0.006, 0.008, 0.008, 0.006], 6, true)  # drag handle
+	# tourniquet on the left strap, chem lights and shears, a fragmentation grenade each side, drinking tube, carabiner
+	var red := People.stuff("tab", Color(0.72, 0.3, 0.12), 0.7, 0.0, People.WEBBING, 0.6)
+	var lit := People.stuff("chem", Color(0.42, 0.6, 0.3), 0.3, 0.0, People.PLAIN, 0.2)
+	tube(mb, M.strap, [Vector3(0.09, -0.115, 0.172), Vector3(0.1, -0.06, 0.142), Vector3(0.106, -0.015, 0.098)], [[0.018, 0.009], [0.018, 0.01], [0.018, 0.009]], 8, true, Vector3(1, 0, 0))
+	tube(mb, M.hard, [Vector3(0.095, -0.1, 0.178), Vector3(0.104, -0.035, 0.132)], [0.0045, 0.0045], 6, true, Vector3(1, 0, 0))
+	block(mb, red, Vector3(0.036, 0.012, 0.004), Vector3(0.09, -0.112, 0.184), tf, 0.0015, 6)
+	for k in 2:
+		tube(mb, lit, [Vector3(-0.1 - k * 0.014, -0.085, 0.176), Vector3(-0.1 - k * 0.014, -0.16, 0.184)], [0.0055, 0.0055], 8, true, Vector3(1, 0, 0))
+	block(mb, M.strap, Vector3(0.036, 0.012, 0.018), Vector3(-0.107, -0.13, 0.181), tf, 0.003, 6)
+	for sx in [-1.0, 1.0]:
+		var gc := Vector3(sx * 0.152, -0.235, 0.142)
+		ellipsoid(mb, People.stuff("frag", Color(0.3, 0.33, 0.24), 0.6, 0.1, People.METAL, 0.6, 0.2), gc, Vector3(0.026, 0.033, 0.026), Basis.IDENTITY, 12, 8)
+		tube(mb, M.metal, [gc + Vector3(0, 0.03, 0), gc + Vector3(0, 0.046, 0)], [0.011, 0.009], 8, true, Vector3(1, 0, 0))
+		block(mb, M.metal, Vector3(0.012, 0.05, 0.004), gc + Vector3(sx * 0.016, 0.02, 0.016), Basis(Vector3(0, 0, 1), sx * 0.25), 0.001, 6)
+		tube(mb, M.metal, [gc + Vector3(-0.014, 0.04, 0.012), gc + Vector3(-0.02, 0.028, 0.02), gc + Vector3(-0.012, 0.018, 0.022), gc + Vector3(-0.006, 0.03, 0.018), gc + Vector3(-0.014, 0.04, 0.012)], [0.0016, 0.0016, 0.0016, 0.0016, 0.0016], 5, false)
+		block(mb, M.strap, Vector3(0.012, 0.075, 0.05), gc + Vector3(0, -0.008, -0.012), Basis(Vector3(0, 1, 0), sx * 0.6), 0.003, 6)
+	tube(mb, M.hard, [Vector3(-0.06, 0.0, -0.15), Vector3(-0.1, 0.028, -0.04), Vector3(-0.116, 0.02, 0.07), Vector3(-0.108, -0.06, 0.158), Vector3(-0.104, -0.11, 0.185)], [0.006, 0.0065, 0.0065, 0.0065, 0.005], 8, true)
+	tube(mb, M.poly, [Vector3(-0.104, -0.108, 0.185), Vector3(-0.1, -0.13, 0.194)], [0.0075, 0.006], 8, true, Vector3(1, 0, 0))
+	# stitched edge binding round the plate pocket, side buckles on the cummerbund
+	for sx in [-1.0, 1.0]:
+		tube(mb, M.strap, [Vector3(sx * 0.076, -0.052, 0.16), Vector3(sx * 0.128, -0.112, 0.158), Vector3(sx * 0.137, -0.2, 0.157), Vector3(sx * 0.137, -0.335, 0.165)], [[0.003, 0.004], [0.003, 0.004], [0.003, 0.004], [0.003, 0.004]], 5, true)
+		for yy in [-0.235, -0.3]:
+			block(mb, M.hard, Vector3(0.012, 0.03, 0.036), Vector3(sx * 0.198, yy, 0.055), Basis(Vector3(0, 1, 0), sx * -0.3), 0.004, 8)
+			block(mb, M.strap, Vector3(0.006, 0.022, 0.12), Vector3(sx * 0.203, yy, -0.02), Basis.IDENTITY, 0.002, 6)
 	if role == "weapons":
 		for px in [-0.16, 0.16]:
 			_pouch(mb, M, Vector3(0.06, 0.12, 0.05), Vector3(px * 1.15, -0.27, 0.14), Basis(Vector3(0, 1, 0), 0.5 if px > 0 else -0.5), true)
@@ -608,7 +648,7 @@ static func belt_kit(mb: Mb, M: Dictionary) -> void:
 		block(mb, M.hard, Vector3(0.026, 0.02, 0.016), Vector3(px, 0.09, 0.124 - (px - 0.118) * 0.7), mb_b, 0.003, 6)
 	_pouch(mb, M, Vector3(0.12, 0.13, 0.06), Vector3(0.135, 0.0, -0.125), Basis(Vector3(0, 1, 0), PI - 0.5), false)    # dump pouch
 	_pouch(mb, M, Vector3(0.11, 0.075, 0.055), Vector3(-0.025, 0.06, -0.165), Basis(Vector3(0, 1, 0), PI), true)       # trauma kit
-	block(mb, Mk.mat(Color(0.55, 0.08, 0.06), 0.8), Vector3(0.03, 0.03, 0.002), Vector3(-0.025, 0.06, -0.193), Basis.IDENTITY, 0.001, 6)
+	block(mb, People.stuff("medred", Color(0.55, 0.08, 0.06), 0.8, 0.0, People.CORDURA, 0.5), Vector3(0.03, 0.03, 0.002), Vector3(-0.025, 0.06, -0.193), Basis.IDENTITY, 0.001, 6)
 
 ## The rifle (frame: +Y the muzzle, +Z up, X across; origin at the receiver, as drawHuman holds it): M4-pattern carbine
 ## with a free-float M-LOK handguard, suppressor, collapsible stock, curved polymer magazine, vertical grip, red dot on
@@ -755,6 +795,20 @@ static func front_z(x: float, y: float) -> float:
 	var u := clampf(absf(x) / maxf(r.x, 1e-3), 0.0, 1.0)
 	return c.x + c.y * sqrt(1.0 - u * u) + _feat(x, y)
 
+## A round patch lying on the eyeball (centre E, radii R, turned by b) at (x, y) from its middle: iris, pupil, glint.
+static func _eye_disc(mb: Mb, m: Material, E: Vector3, R: Vector3, b: Basis, x: float, y: float, r: float) -> void:
+	var P := []
+	var C := []
+	for k in 4:
+		var row := PackedVector3Array()
+		var rr := r * maxf(1.0 - k / 3.0, 0.02)
+		for j in 16:
+			var px := x + cos(TAU * j / 16) * rr
+			var py := y + sin(TAU * j / 16) * rr
+			row.append(E + b * Vector3(px, py, R.z * sqrt(maxf(0.0, 1.0 - pow(px / R.x, 2) - pow(py / R.y, 2)))))
+		P.append(row); C.append(E)
+	mb.grid(m, P, C, true, false, false)
+
 ## The head: skull and face in one skin-toned sheet coloured by vertex (buzz-cut hair under the helmet, stubble or a
 ## short beard by role, lips, shading in the eye sockets and nostrils), eyes with lids, brows. Head units, +Z the face.
 static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: String) -> void:
@@ -765,10 +819,10 @@ static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: Str
 	var hr := Color(clampf(hair.r / maxf(skin_col.r, 0.02), 0, 1), clampf(hair.g / maxf(skin_col.g, 0.02), 0, 1), clampf(hair.b / maxf(skin_col.b, 0.02), 0, 1))
 	var ys := []
 	var y := -1.24
-	while y < -0.9: ys.append(y); y += 0.05
-	for k in 42: ys.append(-0.9 + 0.03 * k)          # fine rows across the face (one lands on the mouth at -0.6)
+	while y < -0.901: ys.append(y); y += 0.034
+	for k in 63: ys.append(-0.9 + 0.02 * k)          # fine rows across the face (one lands on the mouth at -0.6)
 	for k in 9: ys.append(0.36 + (CROWN - 0.005 - 0.36) * sin(PI / 2 * (k + 1) / 9.0))
-	var n := 48
+	var n := 72
 	var P := []
 	var C := []
 	for yy in ys:
@@ -787,7 +841,7 @@ static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: Str
 			row.append(p)
 		P.append(row)
 		C.append(Vector3(0, yy, c.x))
-	var lip_c := Color(0.93, 0.66, 0.64)
+	var lip_c := Color(0.92, 0.74, 0.71)
 	mb.col = func(p: Vector3) -> Color:
 		var ax := absf(p.x)
 		var front := _ss(0.35, 0.6, p.z)
@@ -801,12 +855,12 @@ static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: Str
 		# beard / stubble: cheeks below the cheekbones, jaw, chin and under it, the moustache over the lip
 		var yl := lerpf(-0.46, -0.27, clampf(ax / 0.6, 0, 1))
 		var bz := _ss(yl + 0.06, yl - 0.06, p.y) * _ss(-0.3, -0.12, p.z) * (1.0 - lip)
-		if beard > 0.0: k = k.lerp(hr, clampf(bz * (0.25 + 0.75 * beard), 0, 1) * (0.55 + 0.4 * beard))
+		if beard > 0.0: k = k.lerp(hr, clampf(bz * (0.2 + 0.6 * beard) * (0.82 + 0.18 * sin(p.x * 23.0 + p.y * 31.0)), 0, 1) * (0.55 + 0.35 * beard))
 		k = k.lerp(lip_c, lip * (1.0 - 0.6 * beard * _ss(-0.62, -0.56, p.y)))
 		var line := exp(-pow((p.y + 0.6) / 0.022, 2)) * (1.0 - _ss(0.15, 0.2, ax)) * front
 		k = k.lerp(Color(0.42, 0.28, 0.27), line * 0.8)
 		# shading: eye sockets, nostrils, under the jaw; a little colour in the cheeks and on the nose
-		k = k.lerp(Color(0.78, 0.7, 0.68), 0.6 * _g(ax, p.y, 0.3, 0.1, 0.15, 0.11) * front)
+		k = k.lerp(Color(0.78, 0.7, 0.68), 0.35 * _g(ax, p.y, 0.3, 0.1, 0.17, 0.12) * front)
 		k = k.lerp(Color(0.3, 0.2, 0.2), 0.9 * _g(ax, p.y, 0.075, -0.36, 0.035, 0.03) * front)
 		k = k.lerp(Color(1.0, 0.9, 0.87), 0.4 * (_g(ax, p.y, 0.45, -0.2, 0.14, 0.12) + _g(p.x, p.y, 0.0, -0.22, 0.06, 0.06)) * front)
 		k = k * (1.0 - 0.18 * _ss(-0.98, -1.18, p.y))
@@ -815,26 +869,41 @@ static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: Str
 	mb.grid(skin, P, C, true, true, true)
 	mb.col = Callable()
 	# eyes: whites, iris and pupil, looking ahead, under upper and lower lids of skin
-	var white := Mk.mat(Color(0.82, 0.8, 0.76), 0.3)
-	var iris := Mk.mat(f[1], 0.25)
-	var pupil := Mk.mat(Color(0.02, 0.02, 0.02), 0.1)
+	var white := People.stuff("eyewhite", Color(0.8, 0.77, 0.73), 0.16, 0.0, People.PLAIN, 0.0, 0.0, 0.5)
+	var iris := People.stuff("iris" + role, (f[1] as Color).lightened(0.22), 0.12, 0.0, People.PLAIN, 0.0)
+	var pupil := People.stuff("pupil", Color(0.02, 0.02, 0.02), 0.08, 0.0, People.PLAIN, 0.0)
+	var rim := People.stuff("irisrim" + role, (f[1] as Color) * 0.45, 0.12, 0.0, People.PLAIN, 0.0)
+	var glint := People.stuff("glint", Color(0.9, 0.92, 0.95), 0.1, 0.0, People.PLAIN, 0.0)
+	var lash := People.stuff("lash", Color(0.09, 0.065, 0.05), 0.8, 0.0, People.STRAND, 0.3)
 	for sd in [-1.0, 1.0]:
-		var E := Vector3(sd * 0.3, 0.1, 0.0)
-		E.z = front_z(E.x, E.y) - 0.07
-		ellipsoid(mb, white, E, Vector3(0.115, 0.115, 0.115), Basis.IDENTITY, 12, 7)
-		ellipsoid(mb, iris, E + Vector3(0, 0, 0.1), Vector3(0.052, 0.052, 0.022), Basis.IDENTITY, 12, 5)
-		ellipsoid(mb, pupil, E + Vector3(0, 0, 0.114), Vector3(0.022, 0.022, 0.01), Basis.IDENTITY, 8, 4)
-		ellipsoid(mb, skin, E, Vector3(0.127, 0.127, 0.127), Basis(Vector3(0, 0, 1), PI).rotated(Vector3(1, 0, 0), 0.18), 14, 6, 0.6)   # upper lid
-		ellipsoid(mb, skin, E, Vector3(0.124, 0.124, 0.124), Basis(Vector3(1, 0, 0), -0.12), 14, 5, 0.64)                                # lower lid
+		# the opening is about 30 x 11 mm, almond-shaped, the outer corner a touch higher
+		var E := Vector3(sd * 0.305, 0.095, 0.0)
+		E.z = front_z(E.x, E.y) - 0.062
+		var tilt := Basis(Vector3(0, 0, 1), sd * 0.07) * Basis(Vector3(0, 1, 0), sd * 0.2)
+		var R := Vector3(0.165, 0.105, 0.112)
+		ellipsoid(mb, white, E, R, tilt, 20, 12)
+		_eye_disc(mb, rim, E, R * 1.008, tilt, -sd * 0.03, 0.0, 0.059)
+		_eye_disc(mb, iris, E, R * 1.014, tilt, -sd * 0.03, 0.0, 0.051)
+		_eye_disc(mb, pupil, E, R * 1.02, tilt, -sd * 0.03, 0.0, 0.022)
+		_eye_disc(mb, glint, E, R * 1.03, tilt, -sd * 0.03 + 0.016, 0.018, 0.007)
+		var up_b := tilt * Basis(Vector3(1, 0, 0), 0.05)
+		ellipsoid(mb, skin, E, R * 1.09, up_b * Basis(Vector3(0, 0, 1), PI), 24, 8, 0.6)      # upper lid
+		ellipsoid(mb, skin, E, R * 1.07, tilt * Basis(Vector3(1, 0, 0), -0.1), 24, 7, 0.66)   # lower lid
+		# lashes: a dark line along the edge of the upper lid
+		var lp := []
+		for k in 7:
+			var aa := lerpf(0.18, 0.82, k / 6.0) * PI
+			lp.append(E + up_b * Vector3(cos(aa) * 0.951 * R.x * 1.1, 0.309 * R.y * 1.1, sin(aa) * 0.951 * R.z * 1.12))
+		tube(mb, lash, lp, [0.004, 0.007, 0.008, 0.008, 0.008, 0.007, 0.004], 5, true, Vector3(0, 0, 1))
 		# brow, following the ridge
 		var bp := []
 		var br := []
-		for k in 4:
-			var bx: float = sd * (0.13 + 0.11 * k)
-			var by: float = 0.245 + 0.035 * sin(PI * (k + 0.6) / 4.2)
-			bp.append(Vector3(bx, by, front_z(bx, by) + 0.012))
-			br.append([0.024 - 0.004 * k, 0.012])
-		tube(mb, Mk.mat(hair, 1.0), bp, br, 6, true, Vector3(0, 0, 1))
+		for k in 8:
+			var bx: float = sd * (0.12 + 0.05 * k)
+			var by: float = 0.25 + 0.04 * sin(PI * (k + 1.2) / 9.8)
+			bp.append(Vector3(bx, by, front_z(bx, by) + 0.004))
+			br.append([[0.012, 0.02, 0.023, 0.023, 0.021, 0.017, 0.012, 0.005][k], 0.012])
+		tube(mb, People.stuff("hair" + hair.to_html(), hair, 0.75, 0.0, People.STRAND, 0.8), bp, br, 6, true, Vector3(0, 0, 1))
 
 ## Head gear, in the head's own units (1 = about the skull's radius; +Z the face): the browser game's face and hair kept,
 ## its helmet replaced by a high-cut ballistic shell (lower at the back, cut high over the ears) with a rubber edge trim,
@@ -848,10 +917,9 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 	for si in baked.get_surface_count():
 		var sm := baked.surface_get_material(si) as StandardMaterial3D
 		if sm == null: continue
-		if shell == null and sm.albedo_texture != null and absf(sm.roughness - 0.75) < 0.02: shell = sm
 		if lens == null and sm.roughness < 0.08: lens = sm
-	if shell == null: shell = M.hard
-	if lens == null: lens = Mk.mat(Color(0.03, 0.035, 0.04), 0.05, 0.3)
+	shell = M.shell
+	lens = People.stuff("lens", Color(0.06, 0.065, 0.07), 0.08, 0.3, People.PLAIN, 0.0, 0.05)
 	# the browser game's face is replaced by a sculpted one; its skin tone and hair colour carry over
 	var skin_src: StandardMaterial3D = null
 	var hair := Color(0.2, 0.16, 0.12)
@@ -859,15 +927,13 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 	var hair_found := false
 	for si in baked.get_surface_count():
 		var sm := baked.surface_get_material(si) as StandardMaterial3D
-		if sm == null or sm.albedo_texture != null: continue
+		if sm == null or sm.albedo_texture != null or sm.has_meta("stuff"): continue
 		if skin_src == null and absf(sm.roughness - 0.65) < 0.02: skin_src = sm
 		if not hair_found and sm.roughness > 0.97 and _cdist(sm.albedo_color, strap_c) > 0.03 and sm != M.strap:
 			hair = sm.albedo_color; hair_found = true
 	if skin_src == null and M.skin is StandardMaterial3D: skin_src = M.skin
-	var skin: StandardMaterial3D = skin_src.duplicate() if skin_src else Mk.mat(Color(0.6, 0.45, 0.35), 0.65)
-	skin.vertex_color_use_as_albedo = true
-	skin.vertex_color_is_srgb = true
-	skin.roughness = 0.6
+	var tone: Color = skin_src.albedo_color if skin_src else Color(0.6, 0.45, 0.35)
+	var skin := People.stuff("skin" + tone.to_html(), skin_tone(tone), 0.56, 0.0, People.SKIN, 0.6, 0.0, 1.0)
 	face(mb, skin, hair, skin.albedo_color, role)
 	# the helmet and everything on it sit tipped back on the smaller skull, the brim at the top of the forehead
 	var hx := Transform3D(Basis(Vector3(1, 0, 0), HELMET_TILT), Vector3(0, 0.03, 0))
@@ -941,7 +1007,7 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 		for sd in [-1.0, 1.0]: block(mb, M.hard, Vector3(0.02, 0.03, 0.8), Vector3(sd * 0.63, 0.12, 0.4), Basis(Vector3(0, 1, 0), -sd * 0.4), 0.008, 6)
 	mb.xf = hx
 	if not (role == "a2" or role == "a3"):
-		loft_lens(mb, lens, Vector3(0, 0.58, 1.05), 0.6, 0.16, 0.5, Basis(Vector3(1, 0, 0), -0.5))
+		loft_lens(mb, lens, Vector3(0, 0.6, 1.12), 0.62, 0.15, 0.3, Basis(Vector3(1, 0, 0), -0.42))
 	# NVG: mount arm off the shroud, binocular tubes flipped up
 	if role == "lead" or role == "a1":
 		block(mb, M.hard, Vector3(0.16, 0.2, 0.2), Vector3(0, 0.62, 1.18), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
@@ -952,7 +1018,7 @@ static func head_gear(M: Dictionary, baked: ArrayMesh, role: String) -> ArrayMes
 			tube(mb, M.strap, [b0 + Vector3(0, 0.36, -0.12), b0 + Vector3(0, 0.42, -0.14)], [0.1, 0.1], 12, true, Vector3(0, 0, 1))
 		tube(mb, M.strap, [Vector3(-0.2, 0.9, 1.0), Vector3(-0.5, 0.7, 0.6), Vector3(-0.8, 0.3, -0.3)], [0.02, 0.02, 0.02], 4, false)  # power cable
 	if role == "a1":
-		block(mb, Mk.emissive(Color(0.5, 1.0, 0.82), 0.6), Vector3(0.2, 0.1, 0.2), Vector3(0, 1.08, -0.6), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
+		block(mb, People.stuff("strobe", Color(0.5, 1.0, 0.82), 0.4, 0.0, People.PLAIN, 0.0, 0.0, 0.0, 0.6), Vector3(0.2, 0.1, 0.2), Vector3(0, 1.08, -0.6), Basis(Vector3(1, 0, 0), -0.6), 0.03, 8)
 		block(mb, M.hard, Vector3(0.24, 0.06, 0.24), Vector3(0, 1.02, -0.58), Basis(Vector3(1, 0, 0), -0.6), 0.02, 8)
 	if role == "a3":
 		block(mb, M.hard, Vector3(0.16, 0.16, 0.36), Vector3(0.98, 0.42, 0.3), Basis.IDENTITY, 0.03, 10)
