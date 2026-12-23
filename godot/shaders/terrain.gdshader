@@ -18,7 +18,7 @@ uniform float ice = 0.0;          // the lake is ice: polished, reflects the sky
 uniform float wet = 0.0;          // mud: standing water in the low spots of the lake bed and the tracks
 uniform float snow_cover = 0.0;   // drifts lying over open ground (uses the dune / drift material)
 uniform vec3 snow_col = vec3(0.70, 0.74, 0.79);
-uniform float strip = 0.0;        // 1: a mesh that brings its own colour (the crash furrow) and is all turned earth
+uniform float strip = 0.0;        // 1: the crash furrow's mesh, all turned earth; its vertex alpha runs from 0 at the sides to 1
 uniform vec4 hole = vec4(1e9, 1e9, 1e9, 1e9);   // stairwell opening down to the bunker: x0, z0, x1, z1
 uniform vec4 scorch[8];           // burnt ground: x, z, radius, strength
 uniform int scorch_n = 0;
@@ -108,9 +108,11 @@ void fragment() {
 		float across = abs((mask.g - 0.5) * 24.0);
 		float rut = (smoothstep(0.55, 0.2, abs(across - 0.95 - 0.12 * p2.g)) + 0.6 * smoothstep(0.5, 0.2, abs(across - 2.9))) * (1.0 - strip) * smoothstep(0.0, 1.5, inside);
 		vec4 d = layer(3.0, uv, dx, dy, near);
-		float k = max(strip, smoothstep(-0.9, 0.9, inside + (d.a - hgt) * 1.6 * near + (p2.g - 0.5) * 4.0 + (p2.r - 0.5) * 0.8));
+		float k = smoothstep(-0.9, 0.9, inside + (d.a - hgt) * 1.6 * near + (p2.g - 0.5) * 4.0 + (p2.r - 0.5) * 0.8);
+		// the crash furrow: earth thrown up dark and damp, ragged where it meets the ground beside it
+		if (strip > 0.5) k = smoothstep(0.10, 0.50, COLOR.a + (d.a - 0.5) * 0.5 * near + (p2.g - 0.5) * 0.5);
 		vec3 tc = mix(tint, track_col, track_mix * (0.75 + 0.4 * p3.g)) * d.rgb;
-		if (strip > 0.5) tc = COLOR.rgb * 0.66 * d.rgb;
+		if (strip > 0.5) tc = mix(tint, track_col, track_mix) * d.rgb * mix(0.75, 0.42, COLOR.a) * (0.8 + 0.4 * p2.r);
 		tc *= 1.0 - 0.17 * rut * (0.5 + 0.5 * p2.b + 0.3 * p2.g);
 		col = mix(col, tc, k);
 		hgt = mix(hgt, d.a, k);

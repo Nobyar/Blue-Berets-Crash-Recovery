@@ -430,7 +430,7 @@ func _crash_scar() -> void:
 			var c := col.get_pixel(gi, gj)
 			var edge := 1.0 - pow(absf(u - 0.5) * 2.0, 3.0)   # soften into the ground at the sides
 			var f := lerpf(1.0, dk, edge)
-			cols.append(Color(c.r * f + 0.03 * edge, c.g * f + 0.025 * edge, c.b * f + 0.02 * edge, Core.BIO[gj * Core.NV + gi] / 7.0))
+			cols.append(Color(c.r * f + 0.03 * edge, c.g * f + 0.025 * edge, c.b * f + 0.02 * edge, edge))   # alpha: 1 down the middle of the furrow, 0 at its sides (terrain.gdshader strip)
 	for j in np - 1:
 		for k in XS - 1:
 			var a := j * XS + k; var b := a + XS
