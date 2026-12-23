@@ -2,25 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b7tbvmip8fk6w"
-path="res://.godot/imported/veh_ltv_0.jpg-4a45bdb1d32c0357fd8b4e44a1e03b3e.ctex"
+uid="uid://cp4eyhif0u38e"
+path="res://.godot/imported/srf_paint_n.png-fdf6b8288e3c5dfabec97693ed88cf93.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "ca082fa1859d2e2e37b90ee85184a627"
 }
 
 [deps]
 
-source_file="res://models/veh_ltv_0.jpg"
-dest_files=["res://.godot/imported/veh_ltv_0.jpg-4a45bdb1d32c0357fd8b4e44a1e03b3e.ctex"]
+source_file="res://textures/srf_paint_n.png"
+dest_files=["res://.godot/imported/srf_paint_n.png-fdf6b8288e3c5dfabec97693ed88cf93.ctex"]
 
 [params]
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.8
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
