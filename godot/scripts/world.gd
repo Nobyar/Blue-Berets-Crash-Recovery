@@ -123,7 +123,7 @@ func sun_dir_for(t: float) -> Vector3:
 ## [height, zenith, middle, horizon, glow round the sun, clouds in light, clouds in shade]
 const SKY_KEYS := [
 	[-0.30, Vector3(0.0283, 0.0459, 0.1038), Vector3(0.0457, 0.0731, 0.1444), Vector3(0.0813, 0.1109, 0.1758), Vector3(0, 0, 0), Vector3(0.120, 0.145, 0.210), Vector3(0.0420, 0.0580, 0.0980)],
-	[-0.16, Vector3(0.0291, 0.0567, 0.1504), Vector3(0.0645, 0.0869, 0.1946), Vector3(0.1333, 0.1029, 0.1382), Vector3(0.30, 0.085, 0.04), Vector3(0.120, 0.075, 0.100), Vector3(0.0560, 0.0620, 0.1150)],
+	[-0.16, Vector3(0.0420, 0.0800, 0.1950), Vector3(0.0980, 0.1200, 0.2450), Vector3(0.2300, 0.1550, 0.1800), Vector3(0.42, 0.125, 0.055), Vector3(0.260, 0.130, 0.140), Vector3(0.0720, 0.0720, 0.1250)],
 	[-0.05, Vector3(0.0538, 0.1042, 0.2707), Vector3(0.1725, 0.1691, 0.3027), Vector3(0.4435, 0.2368, 0.1965), Vector3(1.20, 0.36, 0.09), Vector3(0.950, 0.330, 0.220), Vector3(0.1050, 0.0820, 0.1300)],
 	[0.04, Vector3(0.0924, 0.1890, 0.4512), Vector3(0.3024, 0.3260, 0.4695), Vector3(0.7885, 0.4736, 0.2895), Vector3(1.50, 0.60, 0.18), Vector3(1.450, 0.760, 0.420), Vector3(0.2500, 0.2100, 0.2700)],
 	[0.16, Vector3(0.1042, 0.2599, 0.6345), Vector3(0.2873, 0.4678, 0.7106), Vector3(0.7638, 0.6584, 0.5377), Vector3(0.90, 0.58, 0.30), Vector3(1.350, 1.060, 0.800), Vector3(0.3300, 0.3500, 0.4400)],
@@ -201,12 +201,12 @@ func update_time(dt: float) -> void:
 	var amb := hs * 0.6 + Vector3(0.55, 0.42, 0.3) * 0.4
 	env.ambient_light_color = lin(amb)
 	# low sun: more fill, so shade keeps its colour instead of going black
-	var low := Core.sstep(-0.20, -0.02, e) * (1.0 - Core.sstep(0.10, 0.45, e))
+	var low := Core.sstep(-0.32, -0.04, e) * (1.0 - Core.sstep(0.10, 0.45, e))
 	env.ambient_light_energy = ((hemi + 0.35 * day) / PI * 1.9 + 0.35 * low) * (1.0 - under_k * 0.85)
 	sun.light_energy *= 1.0 - under_k
 	env.fog_density = air.fog * lerpf(1.0, 0.45, night)
 	env.fog_light_color = lin(fogc)
-	env.tonemap_exposure = lerpf(lerpf(air.exp, 1.05, low), 2.3, Core.sstep(-0.05, -0.3, e))
+	env.tonemap_exposure = lerpf(lerpf(air.exp, 1.05, low), 2.3, Core.sstep(-0.03, -0.2, e))
 	if plants: plants.tick(time_s)
 
 ## three.js colours set with setRGB are linear; Godot light/ambient/fog colours are sRGB and converted to linear,
