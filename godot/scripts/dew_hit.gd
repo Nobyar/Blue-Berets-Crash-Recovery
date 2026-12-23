@@ -78,7 +78,6 @@ void fragment() {
 """
 
 static var _sh := {}
-static var _spark_tex: Texture2D
 var spot: MeshInstance3D
 var spot_m: ShaderMaterial
 var glare: MeshInstance3D
@@ -98,17 +97,6 @@ static func _shader(code: String) -> Shader:
 		var s := Shader.new(); s.code = code; _sh[code] = s
 	return _sh[code]
 
-## A small round hot dot for the sparks.
-static func _spark() -> Texture2D:
-	if _spark_tex: return _spark_tex
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1)); g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.35, Color(1, 1, 1, 0.8))
-	var tx := GradientTexture2D.new(); tx.gradient = g; tx.width = 32; tx.height = 32
-	tx.fill = GradientTexture2D.FILL_RADIAL; tx.fill_from = Vector2(0.5, 0.5); tx.fill_to = Vector2(1.0, 0.5)
-	_spark_tex = tx
-	return tx
-
 func _ready() -> void:
 	_rng.randomize()
 	var q := QuadMesh.new(); q.size = Vector2(2, 2)
@@ -119,7 +107,7 @@ func _ready() -> void:
 	crawl_mesh = ImmediateMesh.new()
 	var am := ShaderMaterial.new(); am.shader = _shader(ARC_SH)
 	crawl = _mi(crawl_mesh, am); crawl.extra_cull_margin = 64.0
-	sparks = _particles(140, 0.8, PFX.mat(_spark(), true))
+	sparks = _particles(140, 0.8, PFX.glow())
 	sparks.direction = Vector3.UP; sparks.spread = 60.0
 	sparks.initial_velocity_min = 8.0; sparks.initial_velocity_max = 28.0
 	sparks.gravity = Vector3(0, -14.0, 0); sparks.damping_min = 2.0; sparks.damping_max = 6.0
@@ -148,12 +136,11 @@ func _mi(m: Mesh, mat: Material) -> MeshInstance3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi); return mi
 
-func _particles(n: int, life: float, mat: Material) -> CPUParticles3D:
+func _particles(n: int, life: float, mat: ShaderMaterial) -> CPUParticles3D:
 	var c := CPUParticles3D.new()
 	add_child(c)
 	c.amount = n; c.lifetime = life; c.local_coords = false; c.emitting = false
-	var q := QuadMesh.new(); q.material = mat; c.mesh = q
-	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	PFX.dress(c, mat)
 	return c
 
 static func _curve(a: float, b: float) -> Curve:

@@ -90,6 +90,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--lag": await _lag_test(args); return
 	if args.size() > 0 and args[0] == "--crashcost": await _crashcost_test(args); return
 	if args.size() > 0 and args[0] == "--compass": await _compass_test(args); return
+	if args.size() > 0 and args[0] == "--fx": await FxTest.run(self, args); return
 	if args.size() > 0 and args[0] == "--perf": await _perf_test(args); return
 	if args.size() > 0 and args[0] == "--stalls": await _stalls_test(args); return
 	if args.size() > 0 and args[0] == "--reach": await _reach_test(args); return

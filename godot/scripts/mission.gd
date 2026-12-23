@@ -396,8 +396,7 @@ func _gust(dir: Vector3, pw: float) -> void:
 	c.global_position = player.pos - dir * 26.0 + Vector3(0, 1.5, 0)
 	c.one_shot = true; c.explosiveness = 0.6; c.amount = int(60 + 70 * pw); c.lifetime = 2.4
 	c.local_coords = false
-	var q := QuadMesh.new(); q.material = PFX.puff(false); c.mesh = q
-	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	PFX.dress(c, PFX.smoke())
 	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX; c.emission_box_extents = Vector3(14, 2.5, 14)
 	c.direction = (dir + Vector3(0, 0.12, 0)).normalized(); c.spread = 12
 	c.initial_velocity_min = 22.0 * pw + 8.0; c.initial_velocity_max = 40.0 * pw + 12.0
@@ -1370,11 +1369,8 @@ func pulse(manual: bool) -> void:
 	var at: Vector3 = tr.pos + Vector3(0, 4, 0)
 	var ring := CPUParticles3D.new()
 	world.add_child(ring); ring.global_position = at
-	ring.one_shot = true; ring.explosiveness = 1.0; ring.amount = 64; ring.lifetime = 2.2
-	var q := QuadMesh.new(); q.size = Vector2(6, 6)
-	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.vertex_color_use_as_albedo = true
-	m.albedo_texture = load("res://scripts/craft.gd")._puff_tex(); q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); ring.mesh = q
+	ring.one_shot = true; ring.explosiveness = 1.0; ring.amount = 64; ring.lifetime = 2.2; ring.scale_amount_min = 6.0; ring.scale_amount_max = 6.0
+	PFX.dress(ring, PFX.puff(true))
 	ring.direction = Vector3(1, 0.25, 0); ring.spread = 180; ring.flatness = 0.92; ring.initial_velocity_min = 150; ring.initial_velocity_max = 165
 	ring.gravity = Vector3.ZERO; ring.color = Color(0.5, 0.8, 2.4, 1)
 	ring.emitting = true
@@ -1440,12 +1436,9 @@ func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> voi
 	world.add_child(c)
 	c.global_position = p
 	c.one_shot = true; c.explosiveness = 0.95; c.amount = 14; c.lifetime = 0.9
-	var q := QuadMesh.new(); q.size = Vector2(0.25, 0.25)
-	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
+	PFX.dress(c, PFX.puff(false))
 	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
-	c.scale_amount_min = 0.5; c.scale_amount_max = 1.6
+	c.scale_amount_min = 0.12; c.scale_amount_max = 0.4
 	c.color = Color(col.r, col.g, col.b, 0.8)
 	c.emitting = true
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 1.5})
@@ -1454,37 +1447,63 @@ func spark_burst(p: Vector3, col: Color, n: int) -> void:
 	var c := CPUParticles3D.new()
 	world.add_child(c)
 	c.global_position = p
-	c.one_shot = true; c.explosiveness = 0.9; c.amount = n; c.lifetime = 1.6
-	var q := QuadMesh.new(); q.size = Vector2(1.2, 1.2)
-	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
-	c.spread = 180; c.initial_velocity_min = 10; c.initial_velocity_max = 40; c.gravity = Vector3(0, -9, 0)
-	c.color = Color(col.r * 3, col.g * 3, col.b * 3, 1)
+	c.one_shot = true; c.explosiveness = 0.95; c.amount = n; c.lifetime = 1.6; c.lifetime_randomness = 0.6
+	PFX.dress(c, PFX.spark(14.0))
+	c.spread = 180; c.initial_velocity_min = 8; c.initial_velocity_max = 40; c.gravity = Vector3(0, -9, 0)
+	c.damping_min = 2.0; c.damping_max = 8.0
+	c.scale_amount_min = 0.015; c.scale_amount_max = 0.05
+	c.color_ramp = CrashImpact._ramp([Color(col.r * 3 + 0.6, col.g * 3 + 0.6, col.b * 3 + 0.6, 1), Color(col.r * 2.5, col.g * 2.2, col.b * 2.2, 1), Color(col.r, col.g * 0.4, col.b * 0.4, 0)], 0.35)
 	c.emitting = true
 	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 2.0})
 
+## One burst of particles that frees itself: n of them from a ball of radius r at p, thrown up and out.
+func _burst(p: Vector3, look: ShaderMaterial, n: int, life: float, r: float, size: Vector2, speed: Vector2, spread: float, grav: float) -> CPUParticles3D:
+	var c := CPUParticles3D.new()
+	world.add_child(c)
+	c.global_position = p
+	c.one_shot = true; c.explosiveness = 0.95; c.amount = CrashImpact.share(n, look); c.lifetime = life; c.lifetime_randomness = 0.4
+	c.local_coords = false
+	PFX.dress(c, look)
+	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; c.emission_sphere_radius = r
+	c.direction = Vector3.UP; c.spread = spread; c.gravity = Vector3(0, grav, 0)
+	c.initial_velocity_min = speed.x; c.initial_velocity_max = speed.y
+	c.scale_amount_min = size.x; c.scale_amount_max = size.y
+	fx.append({"kind": "once", "node": c, "t": 0.0, "life": life * 1.2})
+	return c
+
+## A grenade, charge or falling escort going off, k its size (a frag is 0.7): a flash, fireballs that boil over into
+## soot, a fan of dirt and clods thrown up and falling back, sparks, a skirt of dust running out along the ground, and
+## the smoke that hangs over it all.
 func explosion(p: Vector3, k: float, big: bool) -> void:
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.7, 0.4); l.omni_range = 60 * k; l.light_energy = 12
 	world.add_child(l); l.global_position = p + Vector3(0, 3, 0)
 	fx.append({"kind": "flash", "node": l, "t": 0.0})
-	spark_burst(p, Color(1.0, 0.6, 0.25), int(40 * k))
-	var c := CPUParticles3D.new()
-	world.add_child(c)
-	c.global_position = p
-	c.one_shot = true; c.explosiveness = 0.85; c.amount = int(36 * k); c.lifetime = 5.0
-	var q := QuadMesh.new()
-	var m := StandardMaterial3D.new(); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true; m.albedo_texture = load("res://scripts/craft.gd")._puff_tex()
-	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD); c.mesh = q
-	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE; c.emission_sphere_radius = 3.0 * k
-	c.direction = Vector3.UP; c.spread = 70; c.initial_velocity_min = 4 * k; c.initial_velocity_max = 14 * k; c.gravity = Vector3(0, -2, 0); c.damping_min = 2; c.damping_max = 4
-	c.scale_amount_min = 4 * k; c.scale_amount_max = 9 * k
-	c.color_ramp = load("res://scripts/craft.gd")._ramp(Color(1.0, 0.7, 0.4, 0.9), Color(0.3, 0.27, 0.24, 0.7), Color(0.4, 0.38, 0.35, 0.0))
-	c.emitting = true
-	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 6.0})
+	spark_burst(p, Color(1.0, 0.6, 0.25), int(50 * k))
+	var d0 := CrashImpact.dust_col()
+	var dk := Color(d0.r * 0.42, d0.g * 0.42, d0.b * 0.42)
+	var fire := _burst(p + Vector3(0, 0.6 * k, 0), PFX.blast(), int(12 * k) + 3, 0.95, 0.9 * k, Vector2(3.0, 5.0) * k, Vector2(2.0, 8.0) * k, 80, 2.0)
+	fire.damping_min = 6.0; fire.damping_max = 10.0
+	fire.scale_amount_curve = CrashImpact._grow(0.35, 1.3)
+	fire.color_ramp = CrashImpact._ramp([Color(2.1, 1.25, 0.55, 1.0), Color(1.8, 0.85, 0.28, 1.0), Color(1.0, 0.4, 0.1, 0.0)], 0.6)
+	fire.emitting = true
+	var dirt := _burst(p, PFX.smoke(), int(26 * k) + 4, 1.5, 0.5 * k, Vector2(0.9, 2.2) * k, Vector2(5.0, 17.0) * k, 38, -13.0)
+	dirt.scale_amount_curve = CrashImpact._grow(0.5, 2.0)
+	dirt.color_ramp = CrashImpact._ramp([Color(dk.r, dk.g, dk.b, 0.0), Color(dk.r * 1.2, dk.g * 1.2, dk.b * 1.2, 0.9), Color(d0.r * 0.8, d0.g * 0.8, d0.b * 0.8, 0.0)], 0.3)
+	dirt.emitting = true
+	var clods := _burst(p, PFX.smoke(), int(44 * k), 1.7, 0.4 * k, Vector2(0.07, 0.26) * k, Vector2(6.0, 19.0) * k, 50, -13.0)
+	clods.color_ramp = CrashImpact._ramp([Color(dk.r * 0.6, dk.g * 0.6, dk.b * 0.6, 1.0), Color(dk.r * 0.7, dk.g * 0.7, dk.b * 0.7, 1.0), Color(dk.r, dk.g, dk.b, 0.0)], 0.85)
+	clods.emitting = true
+	var skirt := _burst(p + Vector3(0, 0.5 * k, 0), PFX.smoke(), int(20 * k) + 2, 2.6, 0.6 * k, Vector2(1.6, 2.6) * k, Vector2(9.0, 15.0) * k, 180, 0.2)
+	skirt.direction = Vector3.RIGHT; skirt.flatness = 1.0; skirt.damping_min = 9.0 * k; skirt.damping_max = 14.0 * k
+	skirt.scale_amount_curve = CrashImpact._grow(0.8, 3.0)
+	skirt.color_ramp = CrashImpact._ramp([Color(d0.r, d0.g, d0.b, 0.0), Color(d0.r, d0.g, d0.b, 0.55), Color(d0.r, d0.g, d0.b, 0.0)], 0.12)
+	skirt.emitting = true
+	var pall := _burst(p + Vector3(0, 1.2 * k, 0), PFX.smoke(), int(16 * k) + 3, 6.0, 1.2 * k, Vector2(2.6, 4.4) * k, Vector2(1.5, 7.0) * k, 55, 0.35)
+	pall.damping_min = 1.5; pall.damping_max = 3.0
+	pall.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
+	pall.color_ramp = CrashImpact._ramp(CrashImpact._smoke([Color(0.2, 0.17, 0.15, 0.0), Color(0.24, 0.21, 0.19, 0.75), Color(0.45, 0.43, 0.4, 0.0)]), 0.14)
+	pall.emitting = true
 	var d := p.distance_to(player.pos)
 	get_tree().create_timer(d / 343.0).timeout.connect(func():
 		G.sfx("exp" + str(1 + randi() % 2), p, 6.0 if big else 0.0, 0.8 if big else 1.0, 4000)
