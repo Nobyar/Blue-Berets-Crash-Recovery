@@ -165,7 +165,8 @@ void fragment() {
 		float r = length(uv - scorch[i].xy) / scorch[i].z;
 		if (r < 1.7) {
 			float b = scorch[i].w * (1.0 - smoothstep(0.25, 1.25, r + (p2.g - 0.5) * 0.7 + (hgt - 0.5) * 0.25 * near));
-			col = mix(col, vec3(0.022, 0.019, 0.017) * (0.6 + 0.8 * hgt), b);
+			// soot and ash over the ground's own grain: dark in the sun, still readable in the wreck's shadow
+			col = mix(col, vec3(0.085, 0.077, 0.070) * (0.55 + 0.9 * hgt) * (0.8 + 0.4 * p2.r) + col * 0.14, b);
 			rough = mix(rough, 0.95, b);
 		}
 	}
