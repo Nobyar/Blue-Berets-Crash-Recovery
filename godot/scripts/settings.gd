@@ -7,7 +7,7 @@ static var path := "user://settings.json"
 
 const PRESETS := {
 	"low": {"scale": 0.7, "shadows": false, "bloom": false, "dens": 0.35},
-	"medium": {"scale": 0.85, "shadows": true, "bloom": true, "dens": 0.65},
+	"medium": {"scale": 1.0, "shadows": true, "bloom": true, "dens": 0.65},
 	"high": {"scale": 1.0, "shadows": true, "bloom": true, "dens": 1.0},
 	"ultra": {"scale": 1.0, "shadows": true, "bloom": true, "dens": 1.4},
 }
@@ -62,6 +62,8 @@ static func defaults() -> Dictionary:
 		if s is Dictionary:
 			# files from before the Mac default: "toggle" there was always the player's own pick (the default was "hold")
 			if not s.has("adsPicked") and s.get("adsMode", "") == "toggle": s.adsPicked = true
+			# Medium used to draw at 0.85: files saved with it (from before the "smooth" setting) move to its new scale
+			if not s.has("smooth") and s.get("preset", "") == "medium" and absf(float(s.get("scale", 1.0)) - 0.85) < 0.001: s.scale = PRESETS.medium.scale
 			for k in s:
 				if d.has(k) and (typeof(s[k]) == typeof(d[k]) or (d[k] is float and s[k] is int) or (d[k] is int and s[k] is float)): d[k] = s[k]
 	# aim mode: until the player picks one in the menu it follows the device (a saved file from before the setting's
