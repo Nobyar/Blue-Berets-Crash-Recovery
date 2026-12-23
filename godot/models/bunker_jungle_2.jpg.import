@@ -2,13 +2,13 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bstufk5urvtj7"
+uid="uid://bwraqflx6u1v5"
 path="res://.godot/imported/bunker_jungle_2.jpg-16f8818e031ae8defff3c80a0d608c3e.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "b2378534460e9260dd550ce7701204ef"
+"md5": "b2d4807355a6b8d9fa2cadc89e404793"
 }
 
 [deps]
@@ -20,7 +20,7 @@ dest_files=["res://.godot/imported/bunker_jungle_2.jpg-16f8818e031ae8defff3c80a0
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

@@ -1,5 +1,5 @@
 // Exports the browser game's FOB bunker per map (buildBunker() in src/02y_bunker.js): every mesh it adds (rooms, hall,
-// atrium, stairwell, head-house, blast door, signs, props, with their baked lamp lighting) to godot/models/bunker_<map>.glb,
+// atrium, stairwell, head-house, blast door, signs, props, with their baked lamp lighting) to godot/tools/world_src/bunker_<map>.glb,
 // and its layout numbers (BK), the stairwell hole in the ground, the colliders it registers and the ground cells it
 // clears to godot/data/bunker_<map>.json. Run through the test runner with the page served (see bake_plants.mjs):
 //   THREE_DIR=node_modules/three node test/run.mjs ../godot/tools/bake_bunker
@@ -41,7 +41,7 @@ export default async function (p, errs) {
         cols: B.cols.map(c => [c.x, c.z, c.hw, c.hd, c.yaw, c.y0, c.y1]), bio: B.bio };
       return { glb: btoa(s), bk };
     });
-    fs.writeFileSync(path.join(ROOT, 'models', `bunker_${map}.glb`), Buffer.from(res.glb, 'base64'));
+    fs.writeFileSync(path.join(ROOT, 'tools', 'world_src', `bunker_${map}.glb`), Buffer.from(res.glb, 'base64'));
     fs.writeFileSync(path.join(ROOT, 'data', `bunker_${map}.json`), JSON.stringify(res.bk));
     console.log(map, 'bunker glb', Math.round(res.glb.length * 0.75 / 1024), 'KB, colliders', res.bk.cols.length, 'bio cells', res.bk.bio.length, 'BK', JSON.stringify({ x: res.bk.x, z: res.bk.z, fy: res.bk.fy, top: res.bk.top }));
   }
