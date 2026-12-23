@@ -437,7 +437,7 @@ func _help_open() -> void:
 	if help_box: help_box.queue_free(); help_box = null; return
 	help_box = PanelContainer.new(); help_box.position = Vector2(60, 70); menu.add_child(help_box)
 	var l := Label.new(); l.add_theme_font_size_override("font_size", 14)
-	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController (Xbox, PlayStation or any standard pad; press a button on it once the page is open):\nleft stick move / steer · right stick look · RT fire / throttle · LT aim / brake · A jump / handbrake\nB crouch (hold: prone) · X reload · Y interact / drive / man the .50 · L3 sprint · R3 night vision\nLB frag · RB flashbang · LB+RB pulse array · d-pad up psionic assets, down light, left / right weapon · Back map · Start pause\n\nTouch (phones, tablets): left half moves, right half looks, buttons on the right\n\n(click again, or B, to close)"
+	l.text = "CONTROLS\n\nKeyboard + mouse: WASD move · Shift sprint · Space jump · C / Z crouch / prone · Q / E lean\nLMB fire · RMB aim · R reload · 1-7 weapons · G frag · B flashbang · T pulse array\nF interact / drive · X ping psionic assets · M tactical map · N / L night vision / light · Esc pause\n\nController (Xbox, PlayStation or any standard pad; press a button on it once the page is open):\nleft stick move / steer · right stick look · RT fire / throttle · LT aim / brake · A jump / handbrake\nB crouch (hold: prone) · X reload · Y interact / drive / man the .50 · L3 sprint · R3 night vision\nLB frag · RB flashbang · LB+RB pulse array · d-pad up psionic assets, down light, left / right weapon · Back map · Start pause\n\nTouch (phones, tablets): left half moves (push well forward to sprint), right half looks, buttons on the right\n\n(click again, or B, to close)"
 	help_box.add_child(l)
 	help_box.gui_input.connect(func(e): if e is InputEventMouseButton and e.pressed: _help_open())
 
@@ -1047,7 +1047,28 @@ func _controls_test(a: Array) -> void:
 	print("touch walk %.2f m" % walked)
 	if walked < 1.0: fails.append("touch stick did not move the player (%.2f m)" % walked)
 	await _save(out + "/touch_hud.png")
-	_touch(0, Vector2(200, 460), false)
+	# the thumb on past the outer arc: a sprint, over as the thumb comes back; and a side push never is one
+	P.stamina = 100.0
+	var y9: float = P.yaw
+	P.yaw += PI; p0 = P.pos   # back across the room
+	_drag(0, Vector2(200, 420), Vector2(0, -40))
+	await _step(20)
+	print("touch sprint %s, speed %.1f m/s" % [P.sprinting, Vector2(P.vel.x, P.vel.z).length()])
+	if not P.sprinting: fails.append("a full push did not sprint")
+	_drag(0, Vector2(200, 480), Vector2(0, 60))
+	await _step(4)
+	if P.sprinting: fails.append("the sprint did not end")
+	_drag(0, Vector2(300, 480), Vector2(100, 0))
+	await _step(4)
+	if P.sprinting: fails.append("a sideways push sprints")
+	P.yaw = y9
+	# paused with a finger down: nothing may stay held
+	set_paused(true)
+	await get_tree().process_frame; await get_tree().process_frame
+	set_paused(false)
+	if G.controls.move != Vector2.ZERO: fails.append("the stick stayed pushed through a pause")
+	_touch(0, Vector2(300, 480), false)
+	await _step(2)
 	var y0: float = P.yaw
 	_touch(1, Vector2(800, 300), true)
 	_drag(1, Vector2(900, 300), Vector2(100, 0))

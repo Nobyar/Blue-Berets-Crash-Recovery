@@ -5,7 +5,7 @@ extends Node
 ##   Controller: left stick move / steer, right stick look; RT fire or throttle, LT aim or brake; A jump / handbrake,
 ##   B crouch (hold: prone), X reload, Y interact; LB frag, RB flashbang, LB+RB pulse array; L3 sprint, R3 night vision;
 ##   d-pad up psionic assets, down flashlight, left / right weapon; Back map; Start pause.
-##   Touch: left 40% of the screen is a floating move stick, the rest drags the view; FIRE, AIM, JUMP, RLD, USE, PSI and a
+##   Touch: left 40% of the screen is a floating move stick (pushed well forward: sprint), the rest drags the view; FIRE, AIM, JUMP, RLD, USE, PSI and a
 ##   ••• tray (MAP, CROUCH, LIGHT, NVG, FRAG, FLASH, PULSE, MENU).
 
 ## action, label, default key (the keys the game code asks for; a rebinding maps the default onto the new key)
@@ -316,6 +316,42 @@ class TouchHud extends Control:
 			if p.distance_to(b[2]) < b[3]: return b
 		return []
 
+	## Every finger let go: a release that lands on the pause menu or while the page is in the background never reaches
+	## the buttons here, and left the player walking or firing by itself.
+	func release_all() -> void:
+		mv = -1; lk = -1; lk_btn = false
+		ctrl.move = Vector2.ZERO; ctrl.fire = false
+		for a in btn_touch.values(): ctrl.vheld[a] = false
+		btn_touch.clear()
+		_run(false)
+		queue_redraw()
+
+	func _notification(what: int) -> void:
+		if ctrl and (what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT): release_all()
+
+	## The move stick: STICK_R px to full walk, a round dead zone, then straight on past STICK_RUN radii pushed forward is a
+	## sprint (there was no way to sprint on a touch screen). Past STICK_TRAIL radii the ring follows the thumb, so turning
+	## back answers at once.
+	const STICK_R := 50.0
+	const STICK_DZ := 0.12
+	const STICK_RUN := 1.55
+	const STICK_KEEP := 1.2   # a sprint lasts until the thumb comes back inside this
+	const STICK_TRAIL := 2.0
+	var running := false
+	func _stick() -> void:
+		var v := (mvp - mv0) / STICK_R
+		var l := v.length()
+		if l > STICK_TRAIL:
+			mv0 = mvp - v / l * STICK_TRAIL * STICK_R
+			v *= STICK_TRAIL / l; l = STICK_TRAIL
+		ctrl.move = v / l * clampf((l - STICK_DZ) / (1.0 - STICK_DZ), 0.0, 1.0) if l > STICK_DZ else Vector2.ZERO
+		_run(G.player.veh == null and l > (STICK_KEEP if running else STICK_RUN) and -v.y > l * (0.5 if running else 0.7))
+
+	func _run(on: bool) -> void:
+		if on == running: return
+		running = on
+		ctrl._pad_set("sprint", on)
+
 	func _input(e: InputEvent) -> void:
 		if not visible or G.phase == "menu" or G.player == null: return
 		if G.main and G.main.paused: return
@@ -336,7 +372,7 @@ class TouchHud extends Control:
 					lk = e.index; lkp = e.position; lk_btn = false   # a finger on the view takes the aim over from one dragging off FIRE / AIM
 				get_viewport().set_input_as_handled()
 			else:
-				if e.index == mv: mv = -1; ctrl.move = Vector2.ZERO
+				if e.index == mv: mv = -1; ctrl.move = Vector2.ZERO; _run(false)
 				if e.index == lk: lk = -1
 				var a = btn_touch.get(e.index)
 				if a != null:
@@ -348,8 +384,7 @@ class TouchHud extends Control:
 		elif e is InputEventScreenDrag:
 			if e.index == mv:
 				mvp = e.position
-				var dv: Vector2 = ((mvp - mv0) / 50.0).clamp(Vector2(-1, -1), Vector2(1, 1))
-				ctrl.move = dv
+				_stick()
 				queue_redraw()
 			elif e.index == lk:
 				var k: float = ctrl.TOUCH_LOOK * float(G.settings.get("touchSens", 1.0)) / (0.0022 * 450.0) * ctrl.aim_friction()
@@ -370,14 +405,19 @@ class TouchHud extends Control:
 
 	func _process(_dt: float) -> void:
 		var want: bool = G.phase != "menu" and G.player != null and not (G.main and G.main.paused)
-		if visible != want: visible = want
+		if visible != want:
+			visible = want
+			if not want: release_all()
 		if visible: queue_redraw()
 
 	func _draw() -> void:
 		var font := get_theme_default_font()
 		if mv >= 0:
-			draw_circle(mv0, 50, Color(1, 1, 1, 0.10)); draw_arc(mv0, 50, 0, TAU, 40, Color(1, 1, 1, 0.35), 2)
-			draw_circle(mv0 + ctrl.move * 30, 22, Color(1, 1, 1, 0.35))
+			draw_circle(mv0, STICK_R, Color(1, 1, 1, 0.10)); draw_arc(mv0, STICK_R, 0, TAU, 40, Color(1, 1, 1, 0.35), 2, true)
+			# the outer arc ahead: push the thumb past it to sprint
+			if G.player and G.player.veh == null:
+				draw_arc(mv0, STICK_R * STICK_RUN, -PI / 2 - 0.6, -PI / 2 + 0.6, 20, Color(0.27, 0.96, 0.6, 0.9) if running else Color(1, 1, 1, 0.3), 4.0 if running else 2.0, true)
+			draw_circle(mv0 + (mvp - mv0).limit_length(STICK_R * STICK_RUN), 22, Color(0.27, 0.96, 0.6, 0.45) if running else Color(1, 1, 1, 0.35))
 		var p = G.player
 		var use_on: bool = p != null and G.hud != null and G.hud._prompt(p) != ""
 		for b in _btns():
