@@ -855,7 +855,7 @@ static func face(mb: Mb, skin: Material, hair: Color, skin_col: Color, role: Str
 		# beard / stubble: cheeks below the cheekbones, jaw, chin and under it, the moustache over the lip
 		var yl := lerpf(-0.46, -0.27, clampf(ax / 0.6, 0, 1))
 		var bz := _ss(yl + 0.06, yl - 0.06, p.y) * _ss(-0.3, -0.12, p.z) * (1.0 - lip)
-		if beard > 0.0: k = k.lerp(hr, clampf(bz * (0.2 + 0.6 * beard) * (0.82 + 0.18 * sin(p.x * 23.0 + p.y * 31.0)), 0, 1) * (0.55 + 0.35 * beard))
+		if beard > 0.0: k = k.lerp(hr, clampf(bz * (0.2 + 0.6 * beard), 0, 1) * (0.55 + 0.35 * beard))
 		k = k.lerp(lip_c, lip * (1.0 - 0.6 * beard * _ss(-0.62, -0.56, p.y)))
 		var line := exp(-pow((p.y + 0.6) / 0.022, 2)) * (1.0 - _ss(0.15, 0.2, ax)) * front
 		k = k.lerp(Color(0.42, 0.28, 0.27), line * 0.8)

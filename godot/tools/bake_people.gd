@@ -217,7 +217,7 @@ func weld(key: String, parts: Dictionary, live: Dictionary, at: Dictionary, name
 				B.w.append_array(PackedFloat32Array([1.0 - wo, wo, 0.0, 0.0]))
 				B.gun.append(1 if nm == "gun" else 0)
 			for k in I.size(): B.i.append(b0 + I[k])
-	print("  phase welded"); occlude(bk, H, op); print("  phase shaded")
+	print("  phase welded"); occlude(bk, H, op, 0.85 if key == "nordic" else 0.55); print("  phase shaded")
 	var im := ImporterMesh.new()
 	var order := bk.keys()
 	order.sort_custom(func(a, b): return a == "body" and b != "body")
@@ -281,7 +281,7 @@ func thinned(im: ImporterMesh) -> ImporterMesh:
 	return out
 
 ## Light reaching every vertex, traced against the resting body (the rifle only shades itself: it moves about).
-func occlude(bk: Dictionary, H: float, op: bool) -> void:
+func occlude(bk: Dictionary, H: float, op: bool, open: float) -> void:
 	var tm := []
 	for g in 2:
 		var F := PackedVector3Array()
@@ -316,7 +316,7 @@ func occlude(bk: Dictionary, H: float, op: bool) -> void:
 				if L < reach: hit += 1.0 - L / reach * 0.7
 			seen[ck] = clampf(1.0 - hit / RAYS * 0.95, 0.12, 1.0)
 		var c: Color = B.c[v]
-		c.a = seen[ck] if op else lerpf(0.55, 1.0, seen[ck])   # an alien's joints open as it moves: no black rims there
+		c.a = seen[ck] if op else lerpf(open, 1.0, seen[ck])   # an alien's joints open as it moves: no black rims there
 		B.c[v] = c
 
 # ---------------------------------------------------------------- what the exported parts are made of
@@ -324,7 +324,7 @@ func occlude(bk: Dictionary, H: float, op: bool) -> void:
 const LOOK := {
 	"nordic": {
 		"e6c4aa": [People.SKIN, 0.16, 0.46, 0.0, 0.5, Color(0.86, 0.77, 0.71)],
-		"1f2a3d": [People.STRAND, 0.4, 0.5, 0.0, 0.0, Color(0.24, 0.31, 0.46)],     # gown: heavy silk
+		"1f2a3d": [People.STRAND, 0.4, 0.5, 0.0, 0.0, Color(0.31, 0.41, 0.63)],     # gown: heavy silk
 		"c9ced6": [People.STRAND, 0.8, 0.4, 0.0, 0.3, Color(0.8, 0.81, 0.83)],      # silver hair
 		"e0b84e": [People.METAL, 0.4, 0.28, 0.9, 0.0, Color(0.88, 0.72, 0.36)],
 		"5e4426": [People.LEATHER, 0.7, 0.6, 0.0, 0.0, Color(0.46, 0.34, 0.22)],
@@ -339,7 +339,7 @@ const LOOK := {
 	"insectoid": {
 		"3d7426": [People.CHITIN, 0.85, 0.3, 0.2, -0.6, Color(0.36, 0.52, 0.24)],
 		"0d1208": [People.CHITIN, 0.7, 0.34, 0.25, -0.35, Color(0.17, 0.2, 0.12)],
-		"123a10": [People.CHITIN, 0.25, 0.1, 0.0, -0.5, Color(0.3, 0.78, 0.34), 0.25],   # compound eyes
+		"123a10": [People.CHITIN, 0.25, 0.1, 0.0, -0.5, Color(0.34, 0.92, 0.42), 0.8],   # compound eyes
 		"a8e0a8": [People.CHITIN, 0.3, 0.15, 0.0, -0.8, null],                      # wings
 		"9aa44a": [People.PLATES, 0.6, 0.4, 0.0, 0.3, null],
 		"020302": [People.PLAIN, 0.0, 0.15, 0.0, 0.0, null]},
