@@ -116,6 +116,7 @@ func open() -> void:
 	visible = true
 	for k in craft.hull_meshes.size():
 		if _cut[k] != null: (craft.hull_meshes[k] as MeshInstance3D).mesh = _cut[k]
+	if _cut.size() > craft.hull_meshes.size() and _cut[-1] != null and is_instance_valid(hatch): hatch.frame_mi.mesh = _cut[-1]
 	G.wreck["chamber"] = self
 	# the hull's walking mask (hull_mask.gd) holds everyone off the skin everywhere but here: open the way up the ramp
 	# to the doorway, as wide as the door (the chamber's own walls take over at the mouth), so no one on the ramp
@@ -516,10 +517,15 @@ func ray(from: Vector3, dir: Vector3, max_t: float) -> float:
 ## doorway and every walled outline (convex prisms), so no hull skin, fin or belly shows inside the room and the doorway
 ## has clean edges. CUT_TRIS triangles per call so no frame stalls. Unchanged meshes stay null.
 const CUT_TRIS := 2500
+const SILL_CLEAR := 0.12     # a door frame's sill more than this over the floor is cut away with the doorway
 var _cs := {}
 var _vols: Array = []   # [planes (outward normals, inside <= 0), local AABB]
 func _cut_step() -> bool:
 	var hm: Array = craft.hull_meshes
+	var fr: MeshInstance3D = null
+	if hatch and is_instance_valid(hatch) and is_instance_valid(hatch.get("frame_mi")) and float(hatch.sill_top()) > sill_y + SILL_CLEAR:
+		fr = hatch.frame_mi   # the door frame's lower edge stands in the way in (a hatch leaning back over a thin rim)
+		hm = hm + [fr]
 	if _cs.is_empty():
 		_cut.resize(hm.size())
 		_cs = {"k": 0}
@@ -535,6 +541,7 @@ func _cut_step() -> bool:
 		if not _cs.has("out"):
 			_cs.out = ArrayMesh.new(); _cs.changed = false; _cs.si = 0
 			var xf: Transform3D = Transform3D(craft.basis, craft.pos) * craft.hull.transform * (craft.global_transform.affine_inverse() * m3.global_transform)
+			if m3 == fr: xf = fr.global_transform
 			_cs.li = transform.affine_inverse() * xf    # mesh -> chamber frame (y stays the world height)
 		var si: int = _cs.si
 		if si >= src.get_surface_count():
