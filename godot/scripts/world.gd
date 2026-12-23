@@ -161,6 +161,7 @@ func update_time(dt: float) -> void:
 	env.ambient_light_color = lin(amb)
 	env.ambient_light_energy = (hemi + 0.35 * day) / PI * (1.0 - under_k * 0.85)
 	sun.light_energy *= 1.0 - under_k
+	Viewmodel.light(day, night, under_k)
 	# FogExp2 (JS, clear weather 0.00005 x the map's fog factor) matched to Godot's exponential fog at half visibility
 	env.fog_density = 0.00005 * fog_mul * 0.83
 	env.fog_light_color = lin(fogc)

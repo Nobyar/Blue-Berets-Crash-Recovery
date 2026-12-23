@@ -76,6 +76,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--sled": await _sled_rider_test(args); return
 	if args.size() > 0 and args[0] == "--muzzle": await _muzzle_test(args); return
 	if args.size() > 0 and args[0] == "--scope": await _scope_test(args); return
+	if args.size() > 0 and args[0] == "--vmlight": await _vmlight_test(args); return
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
@@ -3164,6 +3165,50 @@ func _knife_test(a: Array) -> void:
 			P.tick(1.0 / 60.0)
 		while P.fire_cd > 0: P.tick(1.0 / 60.0)
 	print("KNIFE DONE")
+	get_tree().quit()
+
+## Is the weapon readable in the real game's light? Stills in the starting bunker and outdoors at noon, sunset,
+## dusk and night, with the average brightness (0-255) of the weapon and arms only: the pixels that change when they're hidden.
+## run.sh -- --vmlight <out> [map]. BB_VMFILL=0 switches the weapon's own light off to compare. VMLIGHT PASS / FAIL.
+func _vmlight_test(a: Array) -> void:
+	var out: String = a[1] if a.size() > 1 else "/tmp/vmlight"
+	DirAccess.make_dir_recursive_absolute(out)
+	map_sel = a[2] if a.size() > 2 else "desert"; sp_sel = "grey"
+	await _start_game()
+	G.god = true; hud.visible = false
+	var P = G.player
+	var fails: Array = []
+	var shoot := func(n: String, lo: float, hi: float):
+		playing = false
+		await _save(out + "/%s.png" % n)
+		var im := get_viewport().get_texture().get_image()
+		P.vm_root.visible = false
+		for i in 2: await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var bg := get_viewport().get_texture().get_image()
+		P.vm_root.visible = true
+		var sum := 0.0; var cnt := 0; var black := 0
+		for y in range(im.get_height() / 3, im.get_height(), 3):
+			for x in range(im.get_width() / 3, im.get_width(), 3):
+				var c := im.get_pixel(x, y); var b := bg.get_pixel(x, y)
+				if absf(c.r - b.r) + absf(c.g - b.g) + absf(c.b - b.b) < 0.05: continue
+				var l := c.get_luminance() * 255.0
+				sum += l; cnt += 1
+				if l < 8.0: black += 1
+		var mean := sum / maxf(cnt, 1.0)
+		print("vmlight %s: weapon brightness %.1f, near-black %.0f%% of %d px" % [n, mean, 100.0 * black / maxf(cnt, 1.0), cnt])
+		if mean < lo or mean > hi: fails.append("%s %.1f outside %.0f-%.0f" % [n, mean, lo, hi])
+		playing = true
+	P.pitch = -0.05
+	await _step(40)
+	await shoot.call("bunker", 26.0, 90.0)
+	var F: Vector3 = Core.LM.fob
+	P.spawn_at(Vector3(F.x + 120, 0, F.z + 120), 0.6); P.pitch = -0.05
+	world.under_k = 0.0
+	for h in [["noon", 12.0, 30.0, 130.0], ["sunset", Core.MAP.tod, 24.0, 110.0], ["dusk", 18.6, 11.0, 90.0], ["night", 0.5, 10.0, 60.0]]:
+		world.tod = h[1]; await _step(15)
+		await shoot.call(h[0], h[2], h[3])
+	print("VMLIGHT ", "PASS" if fails.is_empty() else "FAIL", " ", fails)
 	get_tree().quit()
 
 ## Can the player walk up to the hatch on every craft? For each species and seed (random wreck yaw and hatch side) a
