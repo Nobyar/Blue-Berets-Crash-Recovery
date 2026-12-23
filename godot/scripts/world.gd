@@ -200,6 +200,54 @@ func _build_terrain() -> void:
 			chunks.append(ch)
 			_fill_chunk(ch)
 
+## Distant ground in fewer triangles: each chunk's mesh also carries index lists that skip vertices (every 2nd, 4th, 8th),
+## and the renderer picks one by how far the chunk is: a list is used only once its error is under a pixel on screen.
+## The rim of a chunk keeps every vertex in every list, so neighbours at different detail meet without cracks.
+const LOD_STEPS := [2, 4, 8]
+const LOD_CELL_PX := 12.0   # a coarser cell may cover at most this many pixels (the ground's colour is per vertex)
+static var _grids := {}
+static func _grid_idx(st: int) -> PackedInt32Array:
+	if _grids.has(st): return _grids[st]
+	var CV := CS + 1
+	var idx := PackedInt32Array()
+	var lo := 0 if st == 1 else st
+	for j in range(lo, CS - lo, st):
+		for i in range(lo, CS - lo, st):
+			var a := j * CV + i
+			idx.append_array([a, a + st, a + st * CV, a + st, a + st * CV + st, a + st * CV])
+	if st > 1:
+		# the band round the rim: full-detail vertices along the outside joined to the coarse square inside
+		for side in 4:
+			var at := func(u: int, v: int) -> int:   # u along the side, v in from the rim
+				match side:
+					0: return v * CV + u
+					1: return u * CV + CS - v
+					2: return (CS - v) * CV + CS - u
+				return (CS - u) * CV + v
+			var o := 0; var n := st
+			while o < CS or n < CS - st:
+				# step whichever edge is behind (the outer one runs st further at both ends)
+				if n >= CS - st or (o < CS and o + 1 <= n + st / 2):
+					idx.append_array([at.call(o, 0), at.call(o + 1, 0), at.call(n, st)]); o += 1
+				else:
+					idx.append_array([at.call(o, 0), at.call(n + st, st), at.call(n, st)]); n += st
+	_grids[st] = idx
+	return idx
+
+## How far (m) the ground of the chunk at grid x0, z0 strays from its mesh with every st-th vertex, measured halfway
+## along the coarse edges, and never less than keeps a coarse cell within LOD_CELL_PX.
+func _lod_error(x0: int, z0: int, st: int) -> float:
+	var H := Core.H
+	var NV := Core.NV
+	var h := st / 2
+	var e := st * Core.CELL / LOD_CELL_PX
+	for j in range(0, CS, st):
+		for i in range(0, CS, st):
+			var g := (z0 + j) * NV + x0 + i
+			var a := H[g]
+			e = maxf(e, maxf(absf(H[g + h] - (a + H[g + st]) * 0.5), absf(H[g + h * NV] - (a + H[g + st * NV]) * 0.5)))
+	return e
+
 func _fill_chunk(ch: Dictionary) -> void:
 	var CV := CS + 1
 	var H := Core.H
@@ -213,7 +261,6 @@ func _fill_chunk(ch: Dictionary) -> void:
 	var norms := PackedVector3Array(); norms.resize(CV * CV)
 	var tans := PackedFloat32Array(); tans.resize(CV * CV * 4)
 	var cols := PackedColorArray(); cols.resize(CV * CV)
-	var idx := PackedInt32Array()
 	for j in CV:
 		for i in CV:
 			var gx: int = ch.cx * CS + i
@@ -229,22 +276,17 @@ func _fill_chunk(ch: Dictionary) -> void:
 			var t := Vector3(2.0 * CELL, hr - hl, 0).normalized()
 			tans[o * 4] = t.x; tans[o * 4 + 1] = t.y; tans[o * 4 + 2] = t.z; tans[o * 4 + 3] = 1.0
 			cols[o] = Color(col[g * 3] / 255.0, col[g * 3 + 1] / 255.0, col[g * 3 + 2] / 255.0, bio[g] / 7.0)
-	for j in CS:
-		for i in CS:
-			var a := j * CV + i
-			var b := a + 1
-			var c := a + CV
-			var d := c + 1
-			idx.append_array([a, b, c, b, d, c])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_TANGENT] = tans
 	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_INDEX] = idx
+	arr[Mesh.ARRAY_INDEX] = _grid_idx(1)
+	var lods := {}
+	for st in LOD_STEPS: lods[_lod_error(ch.cx * CS, ch.cz * CS, st)] = _grid_idx(st)
 	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], lods)
 	(ch.mi as MeshInstance3D).mesh = m
 
 ## Re-mesh chunks touched by a deformation (crash craters), scorching the colour map under it.
