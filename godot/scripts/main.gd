@@ -4234,6 +4234,10 @@ func _exit_test(a: Array) -> void:
 	while c.state != "wrecked" and k < 4000:
 		await _step(1); k += 1
 	await _step(30)
+	k = 0
+	while M.hatch == null and k < 600:   # the hatch is found and built over the next couple of hundred frames
+		await _step(1); k += 1
+	await _step(60)
 	var hp: Vector3 = c.hatch_p
 	var hs: Vector3 = c.hatch_stand_p if c.hatch_stand_p != Vector3.ZERO else hp + c.hatch_n * 3.0
 	P.spawn_at(hs, Core.yaw_to(hp.x - hs.x, hp.z - hs.z))
