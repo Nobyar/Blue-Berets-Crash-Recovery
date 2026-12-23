@@ -78,6 +78,7 @@ func _ready() -> void:
 	if args.size() > 0 and args[0] == "--knife": await _knife_test(args); return
 	if args.size() > 0 and args[0] == "--sprint": await _sprint_test(args); return
 	if args.size() > 0 and args[0] == "--feel": await _feel_test(args); return
+	if args.size() > 0 and args[0] == "--ride": await _ride_test(args); return
 	if args.size() > 0 and args[0] == "--grass": await _grass_test(args); return
 	if args.size() > 0 and args[0] == "--menu": await _menu_test(args); return
 	if args.size() > 0 and args[0] == "--brief": await _brief_test(args); return
@@ -3117,6 +3118,69 @@ func _feel_test(a: Array) -> void:
 			sh[1] += pow(rad_to_deg(P.cam.rotation.x - sh[0]), 2.0); sh[0] = P.cam.rotation.x; sh[2] += 1)
 		print("FEEL %3d fps: jolt running %.2f, landing %.2f m/s; speed against a truck %.2f m/s; gun sway %.4f; shaken view %.3f deg a frame" % [fps, run, land, wall, sway, sqrt(sh[1] / sh[2])])
 	print("FEEL DONE")
+	get_tree().quit()
+
+## --ride [map]: the player drives a 4x4, stepped by hand at 30, 60 and 120 frames a second and at an uneven rate: how
+## much the truck's distance from the chase camera shakes at a steady speed (biggest change between frames, cm), the
+## time to 20 m/s, the speed left after brushing a wall at 20 degrees and after hitting it square, and the field of
+## view a second after climbing in from a marksman scope.
+func _ride_test(a: Array) -> void:
+	map_sel = a[1] if a.size() > 1 else "desert"
+	await _start_game()
+	playing = false
+	G.god = true
+	var P = G.player; var M = G.mission
+	var v = M.trucks[0]
+	G.craft.visible = false; G.craft.set_process(false)
+	var F: Vector3 = Core.LM.fob
+	var at := Vector3(F.x + 230, 0, F.z + 260)
+	const HD := 3.74   # away from the camp, over open ground
+	for rate in [30, 60, 120, 0]:
+		var n := [0]
+		var step := func() -> void:
+			n[0] += 1
+			var dt: float = 1.0 / rate if rate > 0 else [1.0 / 60.0, 1.0 / 60.0, 1.0 / 30.0, 1.0 / 60.0, 1.0 / 90.0][n[0] % 5]
+			G.t += dt
+			P.tick(dt); v.tick(dt)
+			P.pos = v.pos; P.position = v.position
+			v.chase_cam(P.cam, P.vyaw, P.pitch, dt)
+		var put := func(p: Vector3, y: float) -> void:
+			v.pos = p; v.yaw = y; v.speed = 0.0; v.steer = 0.0; v._place(0.0)
+			P.veh = v; v.driver = true
+		P.veh = null
+		P.spawn_at(at, 0.6); P.select(1); P._rmb = true
+		P.tick(1.0 / 60.0); P._rmb = true
+		for i in 90: P.tick(1.0 / 60.0)
+		put.call(at, HD)
+		var t0: float = G.t
+		while G.t - t0 < 1.0: step.call()
+		var fov: float = P.cam.fov
+		P.held[KEY_W] = true
+		t0 = G.t; var t20 := -1.0; var d0 := -1.0; var worst := 0.0
+		while G.t - t0 < 9.0:
+			step.call()
+			if v.speed > 20.0 and t20 < 0.0: t20 = G.t - t0
+			if G.t - t0 > 5.0:
+				var d: float = Vector2(P.cam.global_position.x - v.position.x, P.cam.global_position.z - v.position.z).length()
+				if d0 >= 0.0: worst = maxf(worst, absf(d - d0))
+				d0 = d
+		# a long wall laid down ahead: brushed at 20 degrees, then hit square
+		var left := []
+		for slant in [deg_to_rad(20.0), PI / 2]:
+			put.call(at, HD); v.speed = 15.0
+			var wy: float = HD + slant   # the wall's length runs along this heading
+			var ln := Core.fwd_of(wy)
+			var c := at + Core.fwd_of(HD) * 25.0 + ln * (20.0 if slant < 1.0 else 0.0)
+			var wall := {"x": c.x, "z": c.z, "hw": 0.3, "hd": 40.0, "cs": cos(wy), "sn": sin(wy), "rad": 41.0, "y1": 1e6}
+			world.colliders.append(wall)
+			t0 = G.t
+			while G.t - t0 < 3.0: step.call()
+			left.append(absf(v.speed))
+			world.colliders.erase(wall)
+		P.held[KEY_W] = false
+		print("RIDE %s: camera shake %.1f cm a frame, 20 m/s in %.1f s, after brushing a wall %.1f m/s, square on %.1f m/s, view %.0f deg after a scope" % ["uneven" if rate == 0 else "%d fps" % rate, worst * 100.0, t20, left[0], left[1], fov])
+		v.driver = false
+	print("RIDE DONE")
 	get_tree().quit()
 
 ## Sprint motion: the player stands, walks, sprints, then drops back to a walk and stops (own tick at 60 Hz, W and

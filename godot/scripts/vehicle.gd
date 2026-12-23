@@ -271,44 +271,83 @@ func tick(dt: float) -> void:
 		engine.pitch_scale = 0.7 + absf(speed) / 22.0 * 0.9 + absf(thr) * 0.1
 		engine.volume_db = -14 + absf(thr) * 4 + absf(speed) * 0.2
 
+## How the ride feels. PEDAL: how fast a key press becomes full throttle (per second), so the truck leans into a start
+## instead of being shoved. SQUAT / SWAY: how far the body pitches and rolls (rad per m/s2) under throttle, brakes and
+## cornering. HEAVE: how much of a crest or a dip the springs take up. SCRAPE_TURN: how fast (rad/s) a wall it scrapes
+## along turns the nose to run beside it.
+const PEDAL := 5.0
+const SQUAT := 0.0055
+const SWAY := 0.0045
+const HEAVE := 0.55
+const SCRAPE_TURN := 2.2
+var pedal := 0.0
+var acc := 0.0        # forward acceleration, eased (m/s2)
+var side := 0.0       # cornering acceleration, eased (m/s2, + to the left)
+var squat_r := 0.0
+var sway_r := 0.0
+var _vy := 0.0
+
 func _drive(dt: float, thr: float, st: float, brake: bool) -> void:
+	if driver:   # (a teammate's thr is already worked out to the speed he wants)
+		pedal = move_toward(pedal, thr, dt * PEDAL) if signf(thr) == signf(pedal) or absf(pedal) < 0.01 else 0.0
+		thr = pedal
+	var sp0 := speed
+	var yaw0 := yaw
 	var n := Core.normal_at(pos.x, pos.z)
 	var fw := Core.fwd_of(yaw)
 	var slope_acc := -Vector3(fw.x, 0, fw.z).dot(Vector3(n.x, 0, n.z)) * -9.0
 	var sl := kind == "sled"
-	if thr > 0: speed += thr * ((10.0 if sl else 7.0) if speed >= 0 else 14.0) * dt
+	var top := 30.0 if sl else 26.0
+	# at the player's foot the pull fades toward top speed, as an engine's does (the same time to 80% of it as before)
+	var pull := lerpf(1.4, 0.45, clampf(speed / top, 0.0, 1.0)) if driver else 1.0
+	if thr > 0: speed += thr * ((10.0 if sl else 7.0) * pull if speed >= 0 else 14.0) * dt
 	elif thr < 0: speed += thr * (12.0 if speed > 0 else 4.0) * dt
 	else: speed = move_toward(speed, 0.0, 2.0 * dt)
 	if brake: speed = move_toward(speed, 0.0, 16.0 * dt)
 	speed += slope_acc * dt * 0.3
 	var rough := 1.0 - 0.25 * (1.0 - Core.sstep(0.85, 0.98, n.y))
-	speed = clampf(speed, -7.0, (30.0 if sl else 26.0) * rough)
+	speed = clampf(speed, -7.0, top * rough)
 	steer = lerpf(steer, st, 1.0 - exp(-dt * 5.0))
 	var turn := steer * clampf(absf(speed) / 6.0, 0, 1) * lerpf(1.15 if sl else 0.9, 0.42 if sl else 0.35, clampf(absf(speed) / 26.0, 0, 1))
 	yaw += turn * dt * signf(speed) if absf(speed) > 0.1 else 0.0
 	var move := Core.fwd_of(yaw) * speed * dt
 	pos += move
-	# colliders and the wreck stop the truck
-	var tmp := Char.new()
-	tmp.radius = 0.8 if sl else 1.6
-	tmp.pos = pos
+	# colliders and the wreck stop the truck: head on at once, at a slant only by what runs into them, and the nose
+	# comes round to run alongside (each frame of contact used to halve the speed, so a brush against a tent at 60
+	# frames a second stopped it dead)
+	var was := pos
+	var rad := 0.8 if sl else 1.6
 	if G.world:
 		for c in G.world.colliders:
 			# not the bunker's walls under the ground, nor anything knocked down (as the player's _collide)
 			if c.get("dead", false) or pos.y > float(c.get("y1", 1e9)) - 0.05: continue
-			tmp._push_box(c)
-	if G.wreck.has("pos"): tmp.pos = G.wreck_push(tmp.pos, 1.8)
-	if tmp.pos.distance_to(pos) > 0.05: speed *= 0.5
-	pos.x = clampf(tmp.pos.x, -Core.EDGE, Core.EDGE)
-	pos.z = clampf(tmp.pos.z, -Core.EDGE, Core.EDGE)
-	tmp.free()
+			pos = Char.push_box(pos, rad, c)
+	if G.wreck.has("pos"): pos = G.wreck_push(pos, 1.8)
+	pos.y = was.y
+	pos.x = clampf(pos.x, -Core.EDGE, Core.EDGE)
+	pos.z = clampf(pos.z, -Core.EDGE, Core.EDGE)
+	var out := pos - was
+	if out.length_squared() > 1e-8:
+		var wn := out.normalized()
+		var go := Core.fwd_of(yaw) * signf(speed)
+		var into := maxf(0.0, -go.dot(wn))
+		if into > 0.0:
+			if driver and absf(speed) * into > 4.0 and G.player:
+				G.player.shake = maxf(G.player.shake, clampf(absf(speed) * into * 0.05, 0.2, 0.9))
+				G.sfx("cas1", pos, -4.0, 0.45, 120)
+			speed *= 1.0 - into * into
+			var turn_to := signf(go.cross(wn).y)   # which way round is along the wall
+			if into < 0.95 and absf(speed) > 0.5: yaw += turn_to * minf(dt * SCRAPE_TURN, asin(minf(into, 1.0)))
+	if dt > 0.0:
+		acc = lerpf(acc, clampf((speed - sp0) / dt, -16.0, 12.0), 1.0 - exp(-dt * 9.0))
+		side = lerpf(side, clampf(Core.ang_diff(yaw, yaw0) / dt * speed, -12.0, 12.0), 1.0 - exp(-dt * 7.0))
 	roll_spin -= speed * dt / 0.42
 	for i in wheels.size():
 		var r0: Vector3 = wheel_rest[i]
 		(wheels[i] as Node3D).rotation = Vector3(r0.x + roll_spin, r0.y + (steer * 0.45 if i < 2 else 0.0), r0.z)
 	for sk in skis: (sk as Node3D).rotation.y = steer * 0.4
 	# the rider leans the sled into the turn
-	lean = lerpf(lean, steer * clampf(absf(speed) / 15.0, 0, 1) * 0.22, minf(1.0, dt * 5.0))
+	lean = lerpf(lean, steer * clampf(absf(speed) / 15.0, 0, 1) * 0.22, 1.0 - exp(-dt * 5.0))
 	if sled_body: sled_body.rotation.z = lean
 
 func _place(dt: float) -> void:
@@ -325,14 +364,26 @@ func _place(dt: float) -> void:
 	var tr := atan2(hr - hl, 2.0 * Wd)
 	# a little suspension: spring toward the ground, kicked by bumps
 	var bump := (Core.vnoise(pos.x * 0.7, pos.z * 0.7) - 0.5) * absf(speed) * 0.02
-	susp_v += (-susp * 60.0 - susp_v * 9.0 + bump * 40.0) * dt
-	susp += susp_v * dt
-	pitch_r = lerpf(pitch_r, tp, minf(1.0, dt * 10.0)) if dt > 0 else tp
-	roll_r = lerpf(roll_r, tr, minf(1.0, dt * 10.0)) if dt > 0 else tr
+	if dt > 0.0:
+		# over a crest the body floats on upward, in a dip it presses down into the springs
+		var vy := (gy - pos.y) / dt if absf(gy - pos.y) < 2.0 else 0.0
+		susp_v = clampf(susp_v + clampf(_vy - vy, -3.0, 3.0) * HEAVE, -3.0, 3.0)
+		_vy = vy
+		var steps := ceili(dt / 0.01)   # short steps, so the springs behave the same at any frame rate
+		for i in steps:
+			susp_v += (-susp * 60.0 - susp_v * 9.0 + bump * 40.0) * dt / steps
+			susp += susp_v * dt / steps
+		susp = clampf(susp, -0.5, 0.5)
+	else: _vy = 0.0
+	pitch_r = lerpf(pitch_r, tp, 1.0 - exp(-dt * 10.0)) if dt > 0 else tp
+	roll_r = lerpf(roll_r, tr, 1.0 - exp(-dt * 10.0)) if dt > 0 else tr
+	var ride := 0.0 if dt <= 0.0 else (1.0 if driver else 0.5)   # gentler under a gunner, who is trying to aim
+	squat_r = lerpf(squat_r, acc * SQUAT * ride, 1.0 - exp(-dt * 8.0))
+	sway_r = lerpf(sway_r, side * SWAY * ride * (0.0 if kind == "sled" else 1.0), 1.0 - exp(-dt * 6.0))
 	pos.y = gy
 	position = Vector3(pos.x, gy + susp * 0.3, pos.z)
 	rotation = Vector3.ZERO
-	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch_r) * Basis(Vector3.BACK, -roll_r)
+	basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch_r + squat_r) * Basis(Vector3.BACK, -roll_r - sway_r)
 
 ## The player on the snowmobile (seatDriver in 05_craft.js): the browser game's driver figure (an operator, role a3,
 ## rifle slung) sits astride the seat with boots on the running boards and gloves on the grips, and leans with the sled.
@@ -427,14 +478,37 @@ func _ai_drive(_dt: float) -> Vector2:
 		thr = clampf((want - speed) * 0.5, -0.6, 1.0)
 	return Vector2(thr, clampf(err * 2.0, -1, 1))
 
-## Chase camera with free look (mouse turns the view round the truck).
+## Chase camera with free look (mouse turns the view round the truck). At speed it falls back a
+## little and the view widens (CAM_FOV degrees at top speed); bumps reach it softened (CAM_Y_RATE).
+const CAM_FOV := 9.0
+const CAM_Y_RATE := 7.0
+var _cam_on := -1     # the frame it last ran, to start afresh after a time away
+var _cam_y := 0.0     # the truck's height as the camera follows it
+var _cam_k := 0.0     # how fast it is going, 0..1, eased
+var _cam_lift := 0.0  # raised over ground that comes up behind the truck
 func chase_cam(cam: Camera3D, look_yaw: float, look_pitch: float, dt: float) -> void:
-	cam_yaw = lerp_angle(cam_yaw, yaw, minf(1.0, dt * 3.0))
+	var fr := Engine.get_process_frames()
+	var fresh := _cam_on < 0 or (dt > 0.0 and fr - _cam_on > 30) or absf(_cam_y - pos.y) > 8.0
+	_cam_on = fr
+	var P = G.player
+	if fresh:
+		cam_yaw = yaw; _cam_y = pos.y; _cam_lift = 0.0; _cam_k = 0.0
+	cam_yaw = lerp_angle(cam_yaw, yaw, 1.0 - exp(-dt * 3.4))
+	_cam_y = lerpf(_cam_y, pos.y, 1.0 - exp(-dt * CAM_Y_RATE))
+	_cam_k = lerpf(_cam_k, clampf(absf(speed) / 26.0, 0.0, 1.0), 1.0 - exp(-dt * 2.0))
 	var a := cam_yaw + look_yaw
 	var sl := kind == "sled"
-	var back := Core.fwd_of(a) * (-6.0 if sl else -9.0)
-	var target := pos + Vector3(0, 1.4 if sl else 2.0, 0)
-	var cp := target + back + Vector3(0, (2.4 if sl else 3.8) - look_pitch * 4.0, 0)
-	cp.y = maxf(cp.y, Core.height_at(cp.x, cp.z) + 1.2)
-	cam.global_position = cam.global_position.lerp(cp, minf(1.0, dt * 8.0)) if cam.global_position.distance_to(cp) < 30 else cp
+	var far := (6.0 if sl else 9.0) + _cam_k * 1.6
+	var target := Vector3(pos.x, _cam_y + (1.4 if sl else 2.0), pos.z)
+	var cp := target - Core.fwd_of(a) * far + Vector3(0, (2.4 if sl else 3.8) - look_pitch * 4.0, 0)
+	var need := maxf(0.0, Core.height_at(cp.x, cp.z) + 1.2 - cp.y)
+	_cam_lift = maxf(need, lerpf(_cam_lift, need, 1.0 - exp(-dt * 4.0)))
+	cp.y += _cam_lift
+	cam.global_position = cp
 	cam.look_at(target + Core.fwd_of(a) * 10.0, Vector3.UP)
+	if P:
+		P.shake = maxf(0.0, P.shake - dt * 1.6)
+		cam.rotation += P._shake_dir(P.shake * P.shake * 0.03 * float(G.settings.get("shake", 1.0)))
+		# (also brings the view back from a scope or a sprint he climbed in with: it used to stay zoomed in at the wheel)
+		var fov: float = float(G.settings.get("fov", 75.0)) + CAM_FOV * _cam_k * _cam_k * float(G.settings.get("bob", 1.0))
+		cam.fov = lerpf(cam.fov, fov, 1.0 - exp(-dt * 6.0))
