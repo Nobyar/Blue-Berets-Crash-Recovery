@@ -68,7 +68,8 @@ func _build_env() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY   # shade takes the sky's colour from above, the ground's from below
+	env.ambient_light_sky_contribution = 0.6
 	env.ambient_light_energy = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES   # the browser game renders with ACES filmic
@@ -84,14 +85,13 @@ func _build_env() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(M.haze[0], M.haze[1], M.haze[2])
-	env.fog_density = 0.00028 * M.fog
-	env.fog_sky_affect = 0.25
-	env.fog_sun_scatter = 0.35
-	env.fog_aerial_perspective = 0.4
+	env.fog_sky_affect = 0.0          # the sky shader does its own haze
+	env.fog_sun_scatter = 0.25
+	env.fog_aerial_perspective = 0.65  # far hills take the colour of the sky behind them
 	env.fog_height_density = 0.0
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = AIR[Core.map_id].con
+	env.adjustment_saturation = AIR[Core.map_id].sat
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -122,13 +122,13 @@ func sun_dir_for(t: float) -> Vector3:
 ## The sky through the day, by the sun's height (sine of its elevation); linear light, blended between rows.
 ## [height, zenith, middle, horizon, glow round the sun, clouds in light, clouds in shade]
 const SKY_KEYS := [
-	[-0.30, Vector3(0.0110, 0.0190, 0.0480), Vector3(0.0170, 0.0290, 0.0640), Vector3(0.0330, 0.0480, 0.0850), Vector3(0, 0, 0), Vector3(0.075, 0.090, 0.130), Vector3(0.0120, 0.0180, 0.0360)],
-	[-0.16, Vector3(0.0130, 0.0270, 0.0800), Vector3(0.0320, 0.0460, 0.1150), Vector3(0.0850, 0.0700, 0.1050), Vector3(0.30, 0.085, 0.04), Vector3(0.120, 0.075, 0.100), Vector3(0.0220, 0.0240, 0.0480)],
-	[-0.05, Vector3(0.0300, 0.0620, 0.1800), Vector3(0.1100, 0.1150, 0.2300), Vector3(0.3600, 0.2050, 0.1900), Vector3(1.20, 0.36, 0.09), Vector3(0.950, 0.330, 0.220), Vector3(0.1050, 0.0820, 0.1300)],
-	[0.04, Vector3(0.0550, 0.1200, 0.3200), Vector3(0.2000, 0.2300, 0.3700), Vector3(0.6400, 0.4100, 0.2800), Vector3(1.50, 0.60, 0.18), Vector3(1.450, 0.760, 0.420), Vector3(0.2500, 0.2100, 0.2700)],
-	[0.16, Vector3(0.0620, 0.1650, 0.4500), Vector3(0.1900, 0.3300, 0.5600), Vector3(0.6200, 0.5700, 0.5200), Vector3(0.90, 0.58, 0.30), Vector3(1.350, 1.060, 0.800), Vector3(0.3300, 0.3500, 0.4400)],
-	[0.40, Vector3(0.0500, 0.1650, 0.4900), Vector3(0.1500, 0.3500, 0.7000), Vector3(0.5000, 0.6300, 0.7700), Vector3(0.42, 0.38, 0.30), Vector3(1.300, 1.250, 1.150), Vector3(0.4000, 0.4700, 0.5900)],
-	[1.00, Vector3(0.0420, 0.1500, 0.4600), Vector3(0.1300, 0.3300, 0.6900), Vector3(0.4700, 0.6200, 0.7800), Vector3(0.26, 0.25, 0.22), Vector3(1.300, 1.280, 1.220), Vector3(0.4300, 0.5100, 0.6400)],
+	[-0.30, Vector3(0.0283, 0.0459, 0.1038), Vector3(0.0457, 0.0731, 0.1444), Vector3(0.0813, 0.1109, 0.1758), Vector3(0, 0, 0), Vector3(0.120, 0.145, 0.210), Vector3(0.0420, 0.0580, 0.0980)],
+	[-0.16, Vector3(0.0291, 0.0567, 0.1504), Vector3(0.0645, 0.0869, 0.1946), Vector3(0.1333, 0.1029, 0.1382), Vector3(0.30, 0.085, 0.04), Vector3(0.120, 0.075, 0.100), Vector3(0.0560, 0.0620, 0.1150)],
+	[-0.05, Vector3(0.0538, 0.1042, 0.2707), Vector3(0.1725, 0.1691, 0.3027), Vector3(0.4435, 0.2368, 0.1965), Vector3(1.20, 0.36, 0.09), Vector3(0.950, 0.330, 0.220), Vector3(0.1050, 0.0820, 0.1300)],
+	[0.04, Vector3(0.0924, 0.1890, 0.4512), Vector3(0.3024, 0.3260, 0.4695), Vector3(0.7885, 0.4736, 0.2895), Vector3(1.50, 0.60, 0.18), Vector3(1.450, 0.760, 0.420), Vector3(0.2500, 0.2100, 0.2700)],
+	[0.16, Vector3(0.1042, 0.2599, 0.6345), Vector3(0.2873, 0.4678, 0.7106), Vector3(0.7638, 0.6584, 0.5377), Vector3(0.90, 0.58, 0.30), Vector3(1.350, 1.060, 0.800), Vector3(0.3300, 0.3500, 0.4400)],
+	[0.40, Vector3(0.0868, 0.2685, 0.7139), Vector3(0.2268, 0.4961, 0.8883), Vector3(0.6272, 0.7409, 0.8107), Vector3(0.42, 0.38, 0.30), Vector3(1.300, 1.250, 1.150), Vector3(0.4000, 0.4700, 0.5900)],
+	[1.00, Vector3(0.0753, 0.2520, 0.6918), Vector3(0.1966, 0.4678, 0.8756), Vector3(0.5896, 0.7291, 0.8212), Vector3(0.26, 0.25, 0.22), Vector3(1.300, 1.280, 1.220), Vector3(0.4300, 0.5100, 0.6400)],
 ]
 static func sky_at(e: float) -> Array:
 	var i := 0
@@ -138,6 +138,15 @@ static func sky_at(e: float) -> Array:
 	var o := []
 	for j in range(1, a.size()): o.append((a[j] as Vector3).lerp(b[j], k))
 	return o
+
+## Air and light per map. fog: haze per metre (0.0001 hides about 18% at 2 km) · exp: daylight exposure · sat, con: colour
+## grade · bounce: light the ground throws back up onto undersides, as a share of the sunlight (linear colour)
+const AIR := {
+	"desert": {"fog": 0.00011, "exp": 0.80, "sat": 1.03, "con": 1.04, "bounce": Vector3(0.34, 0.24, 0.15)},
+	"antarctic": {"fog": 0.00015, "exp": 0.72, "sat": 1.02, "con": 1.05, "bounce": Vector3(0.44, 0.49, 0.56)},
+	"jungle": {"fog": 0.00040, "exp": 0.92, "sat": 0.98, "con": 1.02, "bounce": Vector3(0.11, 0.12, 0.06)},
+	"tundra": {"fog": 0.00020, "exp": 0.80, "sat": 1.02, "con": 1.04, "bounce": Vector3(0.34, 0.34, 0.34)},
+}
 
 var _sky_tod := -99.0   # time of day the sky shader's colours were last set for
 const SKY_STEP := 0.004   # game hours between those updates (a third of a second): each one rebuilds the reflections
@@ -152,13 +161,13 @@ func update_time(dt: float) -> void:
 	var day := Core.sstep(-0.1, 0.22, e)
 	var night := 1.0 - Core.sstep(-0.3, -0.04, e)
 	var sk := sky_at(e)
+	var air: Dictionary = AIR[Core.map_id]
 	var hz: Array = Core.MAP.haze
 	var dust := Vector3(hz[0], hz[1], hz[2]) * lerpf(0.035, 1.0, day)
 	var zen: Vector3 = sk[0]
 	var hor: Vector3 = (sk[2] as Vector3).lerp(dust, 0.14)
 	var sun_c := Vector3(1.0, lerpf(0.42, 0.96, Core.sstep(0.0, 0.45, e)), lerpf(0.16, 0.88, Core.sstep(0.0, 0.5, e)))
-	var fog_mul: float = Core.MAP.fog
-	var fogc := hor.lerp(dust, clampf(0.15 + (0.35 if fog_mul > 4 else 0.0), 0.0, 1.0))
+	var fogc := hor.lerp(dust, 0.4 if Core.map_id == "jungle" else 0.12)
 	RenderingServer.global_shader_parameter_set("sky_time", time_s)
 	if absf(tod - _sky_tod) > SKY_STEP:
 		_sky_tod = tod
@@ -173,6 +182,8 @@ func update_time(dt: float) -> void:
 		sky_mat.set_shader_parameter("sun_col", sun_c)
 		sky_mat.set_shader_parameter("fog_col", fogc)
 		sky_mat.set_shader_parameter("night", night)
+		var sun_k := Core.sstep(-0.04, 0.35, e)
+		sky_mat.set_shader_parameter("ground", (air.bounce as Vector3) * (sun_c * sun_k * 0.9 + hor * 0.35))
 	sun.look_at_from_position(Vector3.ZERO, -sd if sd.y > -0.05 else -Vector3(sd.x, 0.05, sd.z), Vector3.UP)
 	sun.light_color = lin(sun_c)
 	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient
@@ -189,12 +200,13 @@ func update_time(dt: float) -> void:
 	if float(Core.MAP.get("aurora", 0)) > 0: hs = hs.lerp(Vector3(0.25, 0.9, 0.5), 0.18 * float(Core.MAP.aurora) * night)
 	var amb := hs * 0.6 + Vector3(0.55, 0.42, 0.3) * 0.4
 	env.ambient_light_color = lin(amb)
-	env.ambient_light_energy = (hemi + 0.35 * day) / PI * (1.0 - under_k * 0.85)
+	# low sun: more fill, so shade keeps its colour instead of going black
+	var low := Core.sstep(-0.20, -0.02, e) * (1.0 - Core.sstep(0.10, 0.45, e))
+	env.ambient_light_energy = ((hemi + 0.35 * day) / PI * 1.9 + 0.35 * low) * (1.0 - under_k * 0.85)
 	sun.light_energy *= 1.0 - under_k
-	# FogExp2 (JS, clear weather 0.00005 x the map's fog factor) matched to Godot's exponential fog at half visibility
-	env.fog_density = 0.00005 * fog_mul * 0.83
+	env.fog_density = air.fog * lerpf(1.0, 0.45, night)
 	env.fog_light_color = lin(fogc)
-	env.tonemap_exposure = lerpf(1.0, 2.3, Core.sstep(-0.05, -0.3, e))
+	env.tonemap_exposure = lerpf(lerpf(air.exp, 1.05, low), 2.3, Core.sstep(-0.05, -0.3, e))
 	if plants: plants.tick(time_s)
 
 ## three.js colours set with setRGB are linear; Godot light/ambient/fog colours are sRGB and converted to linear,

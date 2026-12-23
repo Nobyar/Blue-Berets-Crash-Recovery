@@ -242,6 +242,7 @@ def litter(seed):
     L.leaves(2600, 44, ((0.95, 0.68, 0.45), (0.78, 0.55, 0.38), (0.58, 0.42, 0.33), (0.70, 0.52, 0.38), (1.1, 0.88, 0.58), (0.62, 0.70, 0.42), (0.85, 0.64, 0.46)), 0.06)
     m = SMOOTH(0.1, 1.0, L.noise(2, 10, 1.3) + 0.35 * L.noise(30, 160, 0.6))
     L.tint(m * 0.6, (0.66, 0.98, 0.52)); L.H += m * 0.05 * (1 + 0.4 * L.noise(80, 300, 0.2))
+    L.C *= np.array([0.80, 1.0, 0.86], np.float32)
     L.strokes(1100, 40, 2.4, ((0.55, 0.86, 0.38), (0.78, 1.05, 0.48), (0.45, 0.68, 0.33)), 0.08, 0.9)
     return L.done(0.075, 0.5)
 
@@ -312,7 +313,7 @@ RECIPES = {
 
 # ground colours are linear light. The browser game's were bright enough to burn out to white under the noon sun;
 # GRADE = (saturation, strength) brings them to what sand, snow and soil actually reflect.
-GRADE = {'desert': (1.12, 0.40), 'antarctic': (1.15, 0.47), 'jungle': (0.75, 0.24), 'tundra': (0.95, 0.42)}
+GRADE = {'desert': (1.38, 0.40), 'antarctic': (1.15, 0.47), 'jungle': (0.85, 0.24), 'tundra': (0.95, 0.42)}
 
 def layout(mid):
     NV, CELL = 513, 8.0 * MAP_K

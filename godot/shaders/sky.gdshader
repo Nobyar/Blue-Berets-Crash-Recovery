@@ -17,6 +17,7 @@ uniform vec3 sun_col = vec3(1.0, 0.96, 0.88);
 uniform vec3 cloud_lit = vec3(1.0);
 uniform vec3 cloud_dark = vec3(0.4, 0.45, 0.55);
 uniform vec3 fog_col = vec3(0.72, 0.78, 0.86);
+uniform vec3 ground = vec3(0.2);     // light coming back up off the land, for the reflection copy
 uniform float fog_mix = 0.0;
 uniform float night = 0.0;
 uniform int cloud_steps = 8;        // Settings.QUALITY csteps
@@ -79,7 +80,7 @@ void sky() {
 		// enough for ambient reflections: the gradient, the glow and a wash of cloud
 		col = mix(col, mix(cloud_dark, cloud_lit, 0.5), cloud_cov * 0.45 * smoothstep(0.0, 0.2, h));
 		if (night > 0.01) col += vec3(0.05, 0.30, 0.14) * aurora * night * smoothstep(0.1, 0.6, h) * 0.12;
-		if (d.y < 0.0) col = mix(horizon, fog_col * 0.6, clamp(-d.y * 6.0, 0.0, 1.0));
+		if (d.y < 0.0) col = mix(horizon, ground, clamp(-d.y * 4.0, 0.0, 1.0));
 		COLOR = col;
 	} else {
 		float clear = 1.0;     // how much of what lies behind the clouds comes through
@@ -159,7 +160,7 @@ void sky() {
 					back = mix(back, vec3(1.0, 0.97, 0.90) * al * (lit * 0.62 + 0.01), smoothstep(1.0, 0.93, r2) * night);
 				}
 			}
-			back += vec3(0.16, 0.19, 0.26) * (pow(max(cm, 0.0), 30.0) * 0.022 + pow(max(cm, 0.0), 260.0) * 0.12 + pow(max(cm, 0.0), 2500.0) * 0.5) * night;
+			back += vec3(0.16, 0.19, 0.26) * (pow(max(cm, 0.0), 30.0) * 0.05 + pow(max(cm, 0.0), 260.0) * 0.12 + pow(max(cm, 0.0), 2500.0) * 0.5) * night;
 		}
 		// aurora: curtains sampled on stacked height layers so folds, rays and the green-to-red colouring come out in
 		// perspective; jittered per pixel
