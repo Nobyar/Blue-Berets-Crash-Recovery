@@ -123,16 +123,19 @@ static func run(main: Node, a: Array) -> void:
 					await _film(main, out, part, [66, 200, 600])
 			"screen":
 				G.hud.visible = true
-				P.spawn_at(M.fob.dish_spot, 0.0); P.cam.current = true; P._place_cam(1.0, 0.0)
+				P.spawn_at(o, 0.0); P.cam.current = true; P._place_cam(1.0, 0.0)
 				var mat: ShaderMaterial = G.hud.ov_mat
 				G.hud.set_process(false); G.hud.overlay.visible = true
 				W.update_grass(P.pos, 99)
+				print("screen plain       %6.1f ms a frame" % await _ms(main))
 				mat.set_shader_parameter("hurt", 0.8); await main._save(out + "/screen_hurt.png")
 				mat.set_shader_parameter("hurt", 0.0); mat.set_shader_parameter("ring", 0.8); mat.set_shader_parameter("beat", 0.5)
 				await main._save(out + "/screen_ring.png")
+				print("screen shellshock  %6.1f ms a frame" % await _ms(main))
 				mat.set_shader_parameter("ring", 0.0); mat.set_shader_parameter("beat", 0.0); mat.set_shader_parameter("nv", 1.0)
 				W.tod = 23.0; W.update_time(0.0)
 				await main._save(out + "/screen_nv.png")
+				print("screen night vision %5.1f ms a frame" % await _ms(main))
 				mat.set_shader_parameter("nv", 0.0); G.hud.overlay.visible = false; G.hud.visible = false
 				W.tod = float(a[4]) if a.size() > 4 else 15.0; W.update_time(0.0)
 	print("FX DONE")

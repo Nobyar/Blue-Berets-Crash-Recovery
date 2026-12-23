@@ -14,7 +14,14 @@ uniform float ring = 0.0;    // concussion: the view swims soft and washes out  
 uniform float beat = 0.0;    // concussion heartbeat: the edges close in and darken with each beat
 const float SCOPE_R = 0.44;   // lens radius in screen heights when the scope is fully up
 uniform sampler2D screen : hint_screen_texture, filter_linear;
-float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time_s * 7.0) * 43758.5453); }
+// hashes without sin(): that one turns into stripes in a phone's lower precision
+float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float soft(vec2 p) {      // smooth noise, one lump a unit
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec3 lin(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec2 c = (uv - 0.5) * vec2(SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x, 1.0);
@@ -35,19 +42,21 @@ void fragment() {
 	if (ring > 0.01) {
 		// shellshock: a soft swimming blur, colour fringes pulling apart toward the edges, a drifting double image,
 		// washed-out colour, and a dark tunnel that closes in on each heartbeat
-		float br = 0.006 * ring;
-		vec2 asp = vec2(SCREEN_PIXEL_SIZE.x / SCREEN_PIXEL_SIZE.y, 1.0);
-		vec3 acc = col;
-		for (int i = 0; i < 8; i++) {
-			float a = float(i) * 0.785 + time_s * 0.5;
-			acc += texture(screen, uv + vec2(cos(a), sin(a)) * br * asp).rgb;
+		// the blur is an even disc (two rings of taps, wider toward the edges of the view), and a third of its taps look
+		// where the double image is, so that comes out as soft as the rest instead of as a second sharp picture
+		vec2 br = 0.0075 * ring * (0.6 + r) * vec2(SCREEN_PIXEL_SIZE.x / SCREEN_PIXEL_SIZE.y, 1.0);
+		vec2 gh = vec2(sin(time_s * 0.8), cos(time_s * 0.6)) * 0.016 * ring;
+		vec3 acc = col * 1.5; float sum = 1.5;
+		for (int i = 0; i < 12; i++) {
+			float a = float(i) * 2.39996 + time_s * 0.3;
+			vec2 at = uv + vec2(cos(a), sin(a)) * br * sqrt((float(i) + 0.7) / 12.0);
+			bool twin = i % 3 == 2;
+			float w = twin ? 1.2 * ring : 1.0;
+			acc += texture(screen, twin ? at + gh : at).rgb * w; sum += w;
 		}
-		col = acc / 9.0;
-		vec2 dir = uv - 0.5;
-		float ca = 0.012 * ring * (0.4 + r);
-		col = vec3(texture(screen, uv + dir * ca).r, col.g, texture(screen, uv - dir * ca).b) * 0.5 + col * 0.5;
-		vec2 gh = vec2(sin(time_s * 0.8), cos(time_s * 0.6)) * 0.018 * ring;
-		col = mix(col, texture(screen, uv + gh).rgb, 0.3 * ring);
+		col = acc / sum;
+		vec2 ca = (uv - 0.5) * 0.009 * ring * (0.4 + r);
+		col = mix(col, vec3(texture(screen, uv + ca).r, col.g, texture(screen, uv - ca).b), 0.3);
 		col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))), 0.45 * ring);
 		col *= 1.0 - smoothstep(0.25 - beat * 0.12, 1.05, r) * (ring * 0.55 + beat * 0.35);
 		col *= 1.0 - beat * 0.08;
@@ -61,20 +70,37 @@ void fragment() {
 		col *= 1.0 - smoothstep(0.2, 1.1, r) * dread * 0.9;
 	}
 	if (nv > 0.5) {
-		// as the browser game's post pass (03_fx.js): a soft-kneed gain on linear light, a bright bloom where it
-		// saturates, grain, scan lines and the tube's oval edge. The screen here is already sRGB, so undo that first.
-		float l = dot(pow(max(col, 0.0), vec3(2.2)), vec3(0.3, 0.59, 0.11));
-		float lum = l * 9.0 + 0.012;
-		lum = lum / (1.0 + lum * 0.55);
-		vec3 g = vec3(0.12, 1.0, 0.22) * lum * 1.5 + vec3(0.5, 1.0, 0.6) * smoothstep(1.0, 2.2, l * 9.0) * 0.6;
-		g += (h(uv * vec2(640.0, 360.0)) - 0.5) * 0.11;
-		g *= 0.92 + 0.08 * sin(uv.y * 900.0);
+		// an image tube: gain on linear light that rolls off instead of clipping, so bright sand keeps its detail; a
+		// soft halo round whatever is bright; and a fine sparkle that only the dimmest parts show. No scan lines.
+		vec2 px = SCREEN_PIXEL_SIZE;
+		vec3 glow = vec3(0.0);
+		for (int i = 0; i < 8; i++) {
+			float a = float(i) * 2.39996;
+			glow += lin(texture(screen, uv + vec2(cos(a) * px.x / px.y, sin(a)) * 0.007 * sqrt((float(i) + 0.5) / 8.0)).rgb);
+		}
+		vec3 k = vec3(0.3, 0.59, 0.11);
+		// a grain a pixel and a half across at 720 lines, and no smaller than a pixel: smooth, not blocks
+		vec2 gp = c * min(480.0, 0.67 / px.y) + vec2(fract(time_s * 7.3), fract(time_s * 5.1)) * 91.0;
+		float grain = soft(gp) + soft(gp * 1.9 + 17.0) - 1.0;
+		float l = dot(lin(col), k) + dot(glow, k) / 8.0 * 0.22;
+		float lum = l * 9.0 + 0.35 * sqrt(l) + 0.004;
+		lum = lum / (1.0 + 0.8 * lum);
+		lum = max(lum + grain * (0.0012 + 0.035 * lum * (1.0 - lum)), 0.0);
+		// the phosphor: deep green in the dark, paler as it brightens
+		vec3 g = mix(vec3(0.08, 0.95, 0.24), vec3(0.5, 1.0, 0.62), smoothstep(0.2, 1.15, lum)) * lum * 1.1;
 		vec2 cc = uv - 0.5;
-		g *= smoothstep(0.30, 0.16, dot(cc, cc) + cc.x * cc.x * 0.35);
+		g *= smoothstep(0.31, 0.13, dot(cc, cc) + cc.x * cc.x * 0.35);
 		col = pow(max(g, 0.0), vec3(1.0 / 2.2));
 	}
-	float v = smoothstep(0.35, 1.0, r) * clamp(hurt, 0.0, 1.0);
-	col = mix(col, vec3(0.45, 0.02, 0.02), v * 0.8);
+	if (hurt > 0.005) {
+		// hit: the edges flush and darken, with a soft uneven border that drifts, and the picture behind them still shows
+		float hk = clamp(hurt, 0.0, 1.0);
+		vec2 hp = c * 3.5 + vec2(0.0, time_s * 0.15);
+		float edge = r + (soft(hp) * 0.65 + soft(hp * 2.3 + 9.0) * 0.35 - 0.5) * 0.22;
+		float v = smoothstep(0.32, 0.95, edge) * hk;
+		col = mix(col, col * vec3(0.58, 0.12, 0.1) + vec3(0.2, 0.004, 0.008), v * 0.9);
+		col *= 1.0 - smoothstep(0.55, 1.05, edge) * hk * 0.45;
+	}
 	if (scope > 0.01) {
 		// A real rifle scope: a round lens in a black tube, the view through it refracted and fringed toward the rim,
 		// a dark crescent when the eye is off the axis, and an etched mil-dot duplex reticle (thick posts outside,
