@@ -886,7 +886,7 @@ func _bolts(dt: float) -> void:
 		# hits on the player and the team
 		var eye: Vector3 = player.pos + Vector3(0, 1.2, 0)
 		if not done and _seg_near(p0, b.p, eye, 0.7):
-			if G.hostile_enabled(): player.hurt(b.dmg, "bolt")
+			if G.hostile_enabled(): player.hurt(b.dmg, "bolt", b.p - b.v.normalized() * 20.0)
 			done = true
 		for c in G.team:
 			if done or c.dead or c.in_vehicle: continue
@@ -921,6 +921,7 @@ func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
 	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
 	if a.beh == "playdead": a.hp = 0
+	if _src == "player" and G.hud: G.hud.hit(a.hp <= 0)
 	if a.hp <= 0:
 		_kill(a, dir, "shot", _src)
 		if _src == "player" and killcam: killcam.maybe(a, dir)
@@ -1285,7 +1286,7 @@ func _breach() -> void:
 	var p: Vector3 = craft.hatch_p
 	explosion(p, 1.2, false)
 	var d := p.distance_to(player.pos)
-	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast")
+	if d < 6.5: player.hurt(60.0 * (1.0 - d / 6.5), "blast", p)
 	for f in fx:
 		if f.kind == "charge": f.node.queue_free(); f.kind = "done"
 	if hatch:   # the door is thrown off, clear of the way in; the dark behind it shows in the frame

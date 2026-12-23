@@ -31,3 +31,9 @@ Freesound. The weapon, casing and explosion clips came from two free weapon soun
 kept with the working copy, so their terms are **not confirmed**. If this repository is to be reused or redistributed
 beyond personal play, those clips should be re-sourced from a clearly licensed pack or replaced with the synthesized
 fallbacks the game already contains (Settings → turn off recorded samples).
+
+## Typefaces
+
+- **Barlow Condensed** (Medium, SemiBold, Bold) by The Barlow Project Authors, SIL Open Font Licence 1.1:
+  `godot/fonts/OFL-BarlowCondensed.txt`. HUD and menu text of the Godot build.
+- **Share Tech Mono** by Carrois Type Design, SIL Open Font Licence 1.1: `godot/fonts/OFL-ShareTechMono.txt`. Readouts.
