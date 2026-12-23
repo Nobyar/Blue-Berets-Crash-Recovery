@@ -443,7 +443,7 @@ func _crash_scar() -> void:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
-	mi.material_override = G.world.terrain_mat
+	mi.material_override = G.world.strip_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "CrashScar"
 	G.world.add_child(mi)

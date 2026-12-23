@@ -176,21 +176,41 @@ func is_night() -> bool:
 	return sun_dir_for(tod).y < -0.05
 
 # ---------------------------------------------------------------- terrain
+## How each map's ground reads (shaders/terrain.gdshader); colours are linear light. The materials themselves are drawn
+## by tools/gen_ground.py.
+const GROUND := {
+	"desert": {"rock_col": Vector3(0.27, 0.155, 0.10), "track_col": Vector3(0.27, 0.165, 0.095), "track_mix": 0.7},
+	"antarctic": {"rock_col": Vector3(0.075, 0.075, 0.085), "track_col": Vector3(0.34, 0.38, 0.44), "track_mix": 0.7, "ice": 1.0},
+	"jungle": {"rock_col": Vector3(0.105, 0.098, 0.08), "track_col": Vector3(0.15, 0.062, 0.032), "track_mix": 0.85, "wet": 1.0},
+	"tundra": {"rock_col": Vector3(0.12, 0.12, 0.13), "track_col": Vector3(0.13, 0.112, 0.095), "track_mix": 0.75, "ice": 1.0, "snow_cover": 1.0, "snow_col": Vector3(0.50, 0.53, 0.565)},
+}
+var strip_mat: ShaderMaterial   # the same ground for the crash furrow, which carries its own colour
+var _scorch: Array = []         # burnt patches: Vector4(x, z, radius, strength), newest last
+
+func _add_scorch(at: Vector3, r: float) -> void:
+	_scorch.append(Vector4(at.x, at.z, r * 1.15, 0.85))
+	if _scorch.size() > 8: _scorch.pop_front()
+	var a := _scorch.duplicate()
+	while a.size() < 8: a.append(Vector4.ZERO)
+	for m in [terrain_mat, strip_mat]:
+		m.set_shader_parameter("scorch", a)
+		m.set_shader_parameter("scorch_n", _scorch.size())
+
 func _build_terrain() -> void:
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = load("res://shaders/terrain.gdshader")
+	var id := Core.map_id
+	var lk: Dictionary = GROUND[id]
+	terrain_mat.set_shader_parameter("mat_a", load("res://textures/ground/%s_a.webp" % id))
+	terrain_mat.set_shader_parameter("mat_n", load("res://textures/ground/%s_n.webp" % id))
+	terrain_mat.set_shader_parameter("tint_map", load("res://data/%s_ground.png" % id))
+	terrain_mat.set_shader_parameter("mask_map", load("res://data/%s_mask.png" % id))
 	terrain_mat.set_shader_parameter("pack", load("res://textures/ground_pack.png"))
-	terrain_mat.set_shader_parameter("gnorm", load("res://textures/ground_n.png"))
-	terrain_mat.set_shader_parameter("rpack", load("res://textures/rock_pack.png"))
-	terrain_mat.set_shader_parameter("rnorm", load("res://textures/rock_n.png"))
-	var M: Dictionary = Core.MAP
-	terrain_mat.set_shader_parameter("rock_col", Vector3(M.rock[0], M.rock[1], M.rock[2]))
-	terrain_mat.set_shader_parameter("strata", M.strata)
-	terrain_mat.set_shader_parameter("ripple", 1.0 if Core.map_id in ["desert", "antarctic"] else 0.2)
-	terrain_mat.set_shader_parameter("ice", 1.0 if Core.map_id in ["antarctic", "tundra"] else 0.0)
-	terrain_mat.set_shader_parameter("wet", 1.0 if Core.map_id == "jungle" else 0.0)
-	terrain_mat.set_shader_parameter("litter", 1.0 if Core.map_id == "jungle" else (0.35 if Core.map_id == "tundra" else 0.0))
-	terrain_mat.set_shader_parameter("snow_cover", 0.6 if Core.map_id == "tundra" else 0.0)
+	terrain_mat.set_shader_parameter("half_map", Core.HALF)
+	for k in lk: terrain_mat.set_shader_parameter(k, lk[k])
+	_scorch.clear()
+	strip_mat = terrain_mat.duplicate()
+	strip_mat.set_shader_parameter("strip", 1.0)
 	for cz in CHN:
 		for cx in CHN:
 			var mi := MeshInstance3D.new()
@@ -250,6 +270,7 @@ func _fill_chunk(ch: Dictionary) -> void:
 ## Re-mesh chunks touched by a deformation (crash craters), scorching the colour map under it.
 func refresh_rect(r: Rect2i, scorch_at := Vector3.INF, scorch_r := 0.0) -> void:
 	if scorch_at != Vector3.INF:
+		_add_scorch(scorch_at, scorch_r)
 		for j in range(r.position.y, r.end.y + 1):
 			for i in range(r.position.x, r.end.x + 1):
 				var x := i * Core.CELL - Core.HALF
