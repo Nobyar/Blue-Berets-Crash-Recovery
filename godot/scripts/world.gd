@@ -69,7 +69,7 @@ func _build_env() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY   # shade takes the sky's colour from above, the ground's from below
-	env.ambient_light_sky_contribution = 0.6
+	env.ambient_light_sky_contribution = 0.45
 	env.ambient_light_energy = 1.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES   # the browser game renders with ACES filmic
@@ -142,7 +142,7 @@ static func sky_at(e: float) -> Array:
 ## Air and light per map. fog: haze per metre (0.0001 hides about 18% at 2 km) · exp: daylight exposure · sat, con: colour
 ## grade · bounce: light the ground throws back up onto undersides, as a share of the sunlight (linear colour)
 const AIR := {
-	"desert": {"fog": 0.00011, "exp": 0.80, "sat": 1.03, "con": 1.04, "bounce": Vector3(0.34, 0.24, 0.15)},
+	"desert": {"fog": 0.00011, "exp": 0.80, "sat": 1.03, "con": 1.04, "bounce": Vector3(0.30, 0.25, 0.19)},
 	"antarctic": {"fog": 0.00015, "exp": 0.72, "sat": 1.02, "con": 1.05, "bounce": Vector3(0.44, 0.49, 0.56)},
 	"jungle": {"fog": 0.00040, "exp": 0.92, "sat": 0.98, "con": 1.02, "bounce": Vector3(0.11, 0.12, 0.06)},
 	"tundra": {"fog": 0.00020, "exp": 0.80, "sat": 1.02, "con": 1.04, "bounce": Vector3(0.34, 0.34, 0.34)},
@@ -183,7 +183,7 @@ func update_time(dt: float) -> void:
 		sky_mat.set_shader_parameter("fog_col", fogc)
 		sky_mat.set_shader_parameter("night", night)
 		var sun_k := Core.sstep(-0.04, 0.35, e)
-		sky_mat.set_shader_parameter("ground", (air.bounce as Vector3) * (sun_c * sun_k * 0.9 + hor * 0.35))
+		sky_mat.set_shader_parameter("ground", (air.bounce as Vector3) * (sun_c * sun_k * 1.3 + hor * 0.55))
 	sun.look_at_from_position(Vector3.ZERO, -sd if sd.y > -0.05 else -Vector3(sd.x, 0.05, sd.z), Vector3.UP)
 	sun.light_color = lin(sun_c)
 	# three.js lights are physically based (a Lambert surface takes intensity / pi); Godot's energy is that quotient

@@ -81,7 +81,7 @@ void sky() {
 		col = mix(col, mix(cloud_dark, cloud_lit, 0.5), cloud_cov * 0.45 * smoothstep(0.0, 0.2, h));
 		if (night > 0.01) col += vec3(0.05, 0.30, 0.14) * aurora * night * smoothstep(0.1, 0.6, h) * 0.12;
 		if (d.y < 0.0) col = mix(horizon, ground, clamp(-d.y * 4.0, 0.0, 1.0));
-		COLOR = col;
+		COLOR = col * 1.45;     // dark gear in the shade lives off this light
 	} else {
 		float clear = 1.0;     // how much of what lies behind the clouds comes through
 		vec3 over = vec3(0.0);
