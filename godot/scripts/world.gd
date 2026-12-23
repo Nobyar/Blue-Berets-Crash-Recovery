@@ -15,6 +15,7 @@ var tod := 17.55
 var time_s := 0.0
 var plants: Node3D
 var bunker: Node3D
+var weather: Weather
 var under_k := 0.0   # 1 while the player is underground: sky light and sun fade out
 var colliders := []   # [center Vector3, half extents Vector3, yaw] boxes for props that block movement
 
@@ -31,6 +32,9 @@ func build(map_id: String) -> void:
 	var dn := OS.get_environment("BB_DENS")   # tests: force a density
 	plants.set_density(float(dn) if dn != "" else float(G.settings.get("dens", 1.0)))
 	print("plants ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
+	weather = Weather.new()
+	add_child(weather)
+	weather.setup(map_id)
 	bunker = load("res://scripts/bunker.gd").new()
 	add_child(bunker)
 	bunker.build(map_id); print("bunker ", Time.get_ticks_msec() - t); t = Time.get_ticks_msec()
@@ -45,6 +49,7 @@ func apply_quality(q: Dictionary) -> void:
 	sky_mat.set_shader_parameter("cloud_steps", int(q.get("csteps", 8)))
 	for m in [terrain_mat, strip_mat]:
 		if m: m.set_shader_parameter("detail", float(q.get("relief", 1.0)))
+	if weather: weather.set_quality(float(q.get("air", 1.0)))
 	if plants: plants.set_quality(float(q.prange), bool(q.pshadow), float(q.get("relief", 1.0)))
 	for fob in find_children("*", "Node3D", false, false):
 		if fob.has_method("set_light_shadows"): fob.set_light_shadows(bool(q.lshadow))
@@ -208,6 +213,9 @@ func update_time(dt: float) -> void:
 	env.fog_light_color = lin(fogc)
 	env.tonemap_exposure = lerpf(lerpf(air.exp, 1.05, low), 2.3, Core.sstep(-0.03, -0.2, e))
 	if plants: plants.tick(time_s)
+	if weather:
+		var gl := sun_c * Core.sstep(-0.04, 0.35, e) * 0.75 + hor * 0.55 + zen * 0.25
+		weather.tick(dt, gl, night, under_k, [terrain_mat, strip_mat])
 
 ## three.js colours set with setRGB are linear; Godot light/ambient/fog colours are sRGB and converted to linear,
 ## so hand Godot the sRGB encoding of the JS value to land on the same linear colour.
@@ -221,10 +229,10 @@ func is_night() -> bool:
 ## How each map's ground reads (shaders/terrain.gdshader); colours are linear light. The materials themselves are drawn
 ## by tools/gen_ground.py.
 const GROUND := {
-	"desert": {"rock_col": Vector3(0.27, 0.155, 0.10), "track_col": Vector3(0.27, 0.165, 0.095), "track_mix": 0.7},
-	"antarctic": {"rock_col": Vector3(0.075, 0.075, 0.085), "track_col": Vector3(0.34, 0.38, 0.44), "track_mix": 0.7, "ice": 1.0},
+	"desert": {"rock_col": Vector3(0.27, 0.155, 0.10), "track_col": Vector3(0.27, 0.165, 0.095), "track_mix": 0.7, "blow_col": Vector3(0.62, 0.50, 0.36)},
+	"antarctic": {"rock_col": Vector3(0.075, 0.075, 0.085), "track_col": Vector3(0.34, 0.38, 0.44), "track_mix": 0.7, "ice": 1.0, "blow_col": Vector3(0.70, 0.74, 0.80)},
 	"jungle": {"rock_col": Vector3(0.105, 0.098, 0.08), "track_col": Vector3(0.15, 0.062, 0.032), "track_mix": 0.85, "wet": 1.0},
-	"tundra": {"rock_col": Vector3(0.12, 0.12, 0.13), "track_col": Vector3(0.13, 0.112, 0.095), "track_mix": 0.75, "ice": 1.0, "snow_cover": 1.0, "snow_col": Vector3(0.50, 0.53, 0.565)},
+	"tundra": {"rock_col": Vector3(0.12, 0.12, 0.13), "track_col": Vector3(0.13, 0.112, 0.095), "track_mix": 0.75, "ice": 1.0, "snow_cover": 1.0, "snow_col": Vector3(0.50, 0.53, 0.565), "blow_col": Vector3(0.66, 0.70, 0.75)},
 }
 var strip_mat: ShaderMaterial   # the same ground for the crash furrow, which carries its own colour
 var _scorch: Array = []         # burnt patches: Vector4(x, z, radius, strength), newest last
