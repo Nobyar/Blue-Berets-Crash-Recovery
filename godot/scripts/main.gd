@@ -519,11 +519,23 @@ func _deploy() -> void:
 # ---------------------------------------------------------------- dynamic resolution
 ## drsTick from the JS: once a second, if the frame rate stayed under 50 for two seconds running, render fewer pixels
 ## (x0.8 under 36 fps, else x0.9, down to 0.55); with headroom (over 57 fps) creep back up x1.07 at a time, but not
-## past the level that last dropped for 40 s. Off in test runs (a software renderer is always slow) and by setting.
-var _drs := {"acc": 0.0, "n": 0, "bad": 0, "hold": 0, "ceil": 1.0, "ceil_t": 0.0}
+## past the level that last dropped for a while: DRS_CEIL_S seconds, twice as long after each further drop, so the
+## picture settles instead of softening and sharpening over and over.
+## A drop must pay: a slow processor, or a browser held at 30 to save the battery, runs no faster on fewer pixels. If two
+## seconds after a drop the frame rate has gained less than DRS_PAYS of what the missing pixels should give, the
+## sharper picture comes back and is left alone for DRS_REST_S seconds (then the preset may step down instead).
+## Off in test runs (a software renderer is always slow) and by setting.
+const DRS_CEIL_S := 40.0
+const DRS_PAYS := 0.15
+const DRS_REST_S := 90.0
+var _drs := {}
 var drs_auto := true
+func _drs_reset() -> void:
+	_drs = {"acc": 0.0, "n": 0, "bad": 0, "hold": 0, "ceil": 1.0, "ceil_t": 0.0, "drops": 0, "last": 0.0, "try": [], "rest": 0.0}
+
 func _drs_tick(raw: float) -> void:
 	if raw > 0.25 or paused or not playing: return
+	if _drs.is_empty(): _drs_reset()
 	var d := _drs
 	d.acc += raw; d.n += 1
 	if d.acc < 1.0: return
@@ -531,43 +543,75 @@ func _drs_tick(raw: float) -> void:
 	d.acc = 0.0; d.n = 0
 	var was := G.drs
 	if not drs_auto or not G.settings.get("drs", true):
-		G.drs = 1.0
+		G.drs = 1.0; d.try = []
+	elif not d.try.is_empty():
+		# judging the last drop: [level before, frame rate before, samples so far, their sum]
+		var t: Array = d.try
+		t[2] += 1; t[3] += fps if t[2] > 1 else 0.0   # the first second includes the switch itself
+		if t[2] >= 3:
+			var full: float = pow(t[0] / G.drs, 2.0) - 1.0   # the gain if pixels were all that mattered
+			if t[3] / 2.0 < t[1] * (1.0 + full * DRS_PAYS) and t[3] / 2.0 < 50.0:
+				G.drs = t[0]; d.rest = G.t + DRS_REST_S
+			d.try = []; d.bad = 0
 	else:
 		if G.t > d.ceil_t: d.ceil = 1.0
 		if fps < 50:
 			d.bad += 1
-			if d.bad >= 2 and G.drs > 0.55:
+			if d.bad >= 2 and G.drs > 0.55 and G.t >= d.rest:
+				d.try = [G.drs, (fps + d.last) * 0.5, 0, 0.0]
 				G.drs = maxf(0.55, G.drs * (0.8 if fps < 36 else 0.9))
-				d.bad = 0; d.hold = 6; d.ceil = G.drs; d.ceil_t = G.t + 40.0
+				d.bad = 0; d.hold = 6; d.ceil = G.drs; d.ceil_t = G.t + DRS_CEIL_S * pow(2.0, mini(d.drops, 4))
+				d.drops += 1
 		else:
 			d.bad = 0
 			if fps > 57 and G.drs < d.ceil:
 				d.hold -= 1
 				if d.hold <= 0: G.drs = minf(d.ceil, G.drs * 1.07); d.hold = 4
+	d.last = fps
 	if G.drs != was: Settings.apply_scale()
 	_autoq_tick(fps)
 
-## Automatic preset step-down: once the resolution is already at its floor and the frame rate has still stayed under
-## AUTOQ_FPS for AUTOQ_S seconds running, drop the graphics preset one step (ultra -> high -> medium -> low), say so on
-## screen, and keep it (saved). AUTOQ_HOLD seconds between steps. Off by setting ("autoq") and in test runs.
+## Automatic preset step-down: once fewer pixels can't help any more (the resolution is at its floor, or a drop did not
+## pay) and the frame rate has still stayed under AUTOQ_FPS for AUTOQ_S seconds running, drop the graphics preset one step
+## (ultra -> high -> medium -> low), say so on screen, and keep it (saved). AUTOQ_HOLD seconds between steps. A step that
+## gains nothing either (under AUTOQ_PAYS) is taken back, and the presets are then left alone for the rest of the visit.
+## Off by setting ("autoq") and in test runs.
 const AUTOQ_FPS := 40.0
 const AUTOQ_S := 8
 const AUTOQ_HOLD := 25.0
-var _autoq := {"slow": 0, "next": 0.0}
+const AUTOQ_PAYS := 0.05
+var _autoq := {"slow": 0, "sum": 0.0, "next": 0.0, "try": [], "off": false}
 func _autoq_tick(fps: float) -> void:
-	if not drs_auto or not G.settings.get("autoq", true): return
+	if not drs_auto or not G.settings.get("autoq", true) or _autoq.off: return
 	var order := ["low", "medium", "high", "ultra"]
 	var i := order.find(str(G.settings.get("preset", "high")))
-	if fps < AUTOQ_FPS and G.drs <= 0.56: _autoq.slow += 1
-	else: _autoq.slow = 0
+	if not _autoq.try.is_empty():   # [preset before, frame rate before, samples, sum]; the first two seconds are the switch
+		var t: Array = _autoq.try
+		if order.find(t[0]) != i + 1: _autoq.try = []; return   # the player has picked another meanwhile
+		t[2] += 1; t[3] += fps if t[2] > 2 else 0.0
+		if t[2] >= 7:
+			_autoq.try = []
+			if t[3] / 5.0 < t[1] * (1.0 + AUTOQ_PAYS):
+				_autoq.off = true
+				_set_preset(t[0], "GRAPHICS BACK TO %s")
+		return
+	if fps < AUTOQ_FPS and (G.drs <= 0.56 or G.t < _drs.rest): _autoq.slow += 1; _autoq.sum += fps
+	else: _autoq.slow = 0; _autoq.sum = 0.0
 	if _autoq.slow < AUTOQ_S or G.t < _autoq.next or i <= 0: return
-	_autoq.slow = 0; _autoq.next = G.t + AUTOQ_HOLD
-	G.settings.preset = order[i - 1]
+	_autoq.try = [order[i], _autoq.sum / _autoq.slow, 0, 0.0]
+	_autoq.slow = 0; _autoq.sum = 0.0; _autoq.next = G.t + AUTOQ_HOLD
+	_set_preset(order[i - 1], "GRAPHICS SET TO %s FOR SMOOTHER PLAY")
+	print("autoq: %.0f fps with nothing left to gain from resolution, preset now %s" % [fps, order[i - 1]])
+
+func _set_preset(p: String, note: String) -> void:
+	G.settings.preset = p
 	Settings.apply(true)
-	G.drs = 1.0; _drs.ceil = 1.0; _drs.bad = 0
+	var rest: float = _drs.rest
+	var at: float = G.drs
+	_drs_reset(); _drs.rest = rest
+	G.drs = at if at < 1.0 else 1.0   # the resolution climbs back by itself if the new preset leaves room
 	Settings.apply_scale()
-	if G.controls: G.controls.note = "GRAPHICS SET TO %s FOR SMOOTHER PLAY" % String(order[i - 1]).to_upper(); G.controls.note_t = 5.0
-	print("autoq: %.0f fps at the lowest resolution, preset now %s" % [fps, order[i - 1]])
+	if G.controls: G.controls.note = note % p.to_upper(); G.controls.note_t = 5.0
 
 # ---------------------------------------------------------------- loop
 func _process(dt: float) -> void:
@@ -3048,6 +3092,7 @@ func _lag_test(a: Array) -> void:
 	G.god = true
 	P.spawn_at(M.fob.spawn + M.fob.fwd * 30.0, 0.0)
 	for i in 30: await get_tree().process_frame
+	if a.size() > 3 and a[3] == "res": _lag_res(); return   # only the resolution and preset part
 	# walk + turn: 3 laps of 360 degrees at a steady rate, real frames
 	P.held[KEY_W] = true
 	var sens: float = 0.0022 * float(G.settings.sens)
@@ -3070,31 +3115,39 @@ func _lag_test(a: Array) -> void:
 		var hitch := 0
 		for v in l: if v > med * 2: hitch += 1
 		print("lag lap %d: frames=%d median=%.1f ms p99=%.1f ms max=%.1f ms hitches=%d" % [li + 1, l.size(), l[l.size() / 2] / 1000.0, l[int(l.size() * 0.99)] / 1000.0, l[-1] / 1000.0, hitch])
-	# dynamic resolution: feed it 30 fps for 6 s, then 60 fps for a minute
+	_lag_res()
+
+func _lag_res() -> void:
+	# dynamic resolution and preset steps against three made-up machines, two minutes each from High. fps(resolution,
+	# preset step): one short of pixels, one short of processor, one whose browser holds it at 30
 	drs_auto = true
-	var sc0 := get_viewport().scaling_3d_scale
-	for i in 180: _drs_tick(1.0 / 30.0)
-	var low := G.drs; var sc_low := get_viewport().scaling_3d_scale
-	G.t += 41.0
-	for i in 3600: _drs_tick(1.0 / 60.0)
-	print("lag drs: 30 fps -> drs %.2f (3D scale %.2f -> %.2f), 60 fps for 60 s -> drs %.2f (scale %.2f)" % [low, sc0, sc_low, G.drs, get_viewport().scaling_3d_scale])
-	# preset step-down: 25 fps steady drops the preset one step at a time (resolution floor first), 25 s apart
 	var pre0: String = G.settings.preset
-	G.settings.preset = "high"; Settings.apply(true)
-	var steps := []
-	for i in 80 * 25:
-		_drs_tick(1.0 / 25.0)
-		if i % 25 == 24: G.t += 1.0
-		if steps.is_empty() or steps[-1][1] != G.settings.preset: steps.append([snappedf(G.t, 1.0), G.settings.preset])
-	print("lag autoq: 25 fps for 80 s from high -> %s; msaa %d, shadow splits %d, sun shadow reach %.0f m" % [str(steps), get_viewport().msaa_3d, 2 if world.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS else 4, world.sun.directional_shadow_max_distance])
+	var order := ["low", "medium", "high", "ultra"]
+	var machines := {
+		"slow graphics chip": func(k: float, q: int) -> float: return 1000.0 / (6.0 + 20.0 * k * k * [0.35, 0.6, 1.0, 1.4][q]),
+		"weak graphics chip": func(k: float, q: int) -> float: return 1000.0 / (8.0 + 60.0 * k * k * [0.35, 0.6, 1.0, 1.4][q]),
+		"slow processor": func(k: float, q: int) -> float: return 1000.0 / (3.0 * k * k + 32.0 * [0.55, 0.75, 1.0, 1.0][q]),
+		"browser held at 30": func(_k: float, _q: int) -> float: return 30.0,
+	}
+	for nm in machines:
+		G.settings.preset = "high"; Settings.apply(true); G.drs = 1.0; _drs_reset()
+		_autoq = {"slow": 0, "sum": 0.0, "next": 0.0, "try": [], "off": false}
+		var steps := []; var moves := 0; var tt := 0.0; var f := 0.0
+		while tt < 120.0:
+			f = minf(60.0, machines[nm].call(G.drs, order.find(G.settings.preset)))
+			var d0 := G.drs
+			_drs_tick(1.0 / f); G.t += 1.0 / f; tt += 1.0 / f
+			if G.drs != d0: moves += 1
+			if steps.is_empty() or steps[-1][1] != G.settings.preset: steps.append([int(tt), G.settings.preset])
+		print("lag machine %-19s -> %.0f fps, resolution x%.2f after %d changes, presets %s" % [nm, f, G.drs, moves, str(steps)])
 	G.settings.preset = pre0; Settings.apply(true)
 	drs_auto = false
 	G.drs = 1.0
 	# pixel budget: [preset, scale, canvas px, devicePixelRatio, name]
-	for c in [["medium", 0.85, Vector2(2403, 1082), 2.625, "Pixel 7 landscape"], ["high", 1.0, Vector2(1920, 1080), 1.0, "1080p desktop"], ["high", 1.0, Vector2(3840, 2160), 1.5, "4K desktop"]]:
+	for c in [["medium", 1.0, Vector2(2403, 1082), 2.625, "Pixel 7 landscape"], ["high", 1.0, Vector2(1920, 1080), 1.0, "1080p desktop"], ["high", 1.0, Vector2(3840, 2160), 1.5, "4K desktop"]]:
 		var k := Settings.scale_for(c[1], 1.0, c[2], c[3], c[0])
-		var before: float = c[1]
-		print("lag budget %s (%s): 3D pixels before %.2f M, after %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
+		var before: float = c[1]   # with no cap on the pixel density or the total
+		print("lag budget %s (%s): 3D pixels uncapped %.2f M, drawn %.2f M (scale %.2f)" % [c[4], c[0], c[2].x * c[2].y * before * before / 1e6, c[2].x * c[2].y * k * k / 1e6, k])
 	print("LAG DONE")
 	get_tree().quit()
 
