@@ -129,6 +129,7 @@ func _ready() -> void:
 	muzzle_light.omni_range = 9; muzzle_light.light_color = Color(1.0, 0.7, 0.35); muzzle_light.light_energy = 0
 	cam.add_child(muzzle_light)
 	muzzle_light.position = Vector3(0.1, -0.05, -0.8)
+	ChamberKit.torch = flash_light; ChamberKit.muzzle = muzzle_light
 	muzzle_flash = MuzzleFlash.new()
 	cam.add_child(muzzle_flash)
 	beam = DewBeam.new()
