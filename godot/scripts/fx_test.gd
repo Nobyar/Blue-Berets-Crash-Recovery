@@ -40,7 +40,8 @@ static func run(main: Node, a: Array) -> void:
 			"hits":
 				var p: Vector3 = at.call(3.2, 0.5, 50.0)
 				M.impact_fx(p + Vector3(-0.8, 0.05, 0), Vector3.UP)
-				M.impact_fx(p + Vector3(0.8, 0.9, 0), Vector3(0, 0, 1), Color(0.35, 0.3, 0.3))
+				M.impact_fx(p + Vector3(0.1, 0.9, 0), Vector3(0, 0, 1), M.blood("grey"), "flesh")
+				M.impact_fx(p + Vector3(1.0, 0.9, 0), Vector3(0, 0.3, 1), Color.WHITE, "hull")
 				await _film(main, out, part, [66, 200, 433])
 			"crash":
 				var p: Vector3 = at.call(190.0, 24.0)

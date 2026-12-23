@@ -713,7 +713,7 @@ func _fire(wd: Dictionary) -> void:
 		G.stats.hits = G.stats.get("hits", 0) + 1
 		if G.mission: G.mission.damage_char(ch, dmg, dir, "player")
 	elif res.has("ground") and G.mission:
-		G.mission.impact_fx(res.point, res.normal)
+		G.mission.impact_fx(res.point, res.normal, Color.WHITE, "hull" if res.get("hull", false) else "ground")
 
 ## Ray from the eye: occupants/team bodies, the wreck hull (sphere-ish), the terrain. Returns {point, char?, part?, ground?}.
 func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
@@ -747,7 +747,7 @@ func shoot_ray(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 	if wreck_t < INF and wreck_t <= best_t:
 		var pp := from + dir * wreck_t
 		var wp: Vector3 = G.wreck.pos
-		return {"point": pp, "ground": true, "normal": (pp - wp).normalized()}
+		return {"point": pp, "ground": true, "normal": (pp - wp).normalized(), "hull": true}
 	return out
 
 func _melee() -> void:

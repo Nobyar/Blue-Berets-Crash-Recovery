@@ -894,7 +894,7 @@ func _bolts(dt: float) -> void:
 				if G.hostile_enabled(): _hurt_human(c, b.dmg)
 				done = true
 		if done:
-			impact_fx(b.p, Vector3.UP, Color(1, 0.6, 0.3))
+			impact_fx(b.p, Vector3.UP, Color(1, 0.6, 0.3), "bolt")
 			m.queue_free()
 			bolts.remove_at(i)
 
@@ -918,7 +918,7 @@ func damage_char(a: Char, dmg: float, dir: Vector3, _src: String) -> void:
 	if a.dead: return
 	if _src == "team" and not team_may_kill(a): dmg = minf(dmg, maxf(0.0, a.hp - a.hp_max * TEAM_WOUND))
 	a.hp -= dmg
-	impact_fx(a.center(), -dir, Color(0.5, 0.7, 0.4) if a.kind == "insectoid" else Color(0.35, 0.3, 0.3))
+	impact_fx(a.center(), -dir, blood(a.kind), "flesh")
 	if a.beh == "plead": a.beh = "flee"; a.pose = "stand"
 	if a.beh == "playdead": a.hp = 0
 	if a.hp <= 0:
@@ -1412,36 +1412,92 @@ func finish() -> void:
 
 # ---------------------------------------------------------------- effects
 func tracer(a: Vector3, b: Vector3, col: Color) -> void:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(col.r, col.g, col.b, 0.9)
-	m.emission_enabled = true; m.emission = col; m.emission_energy_multiplier = 6
 	var L := a.distance_to(b)
 	# a streak a few metres long whose TAIL rides the bullet's path from a to b. (The box used to be centred on its
 	# node, so half of an 18 m bar stuck out behind the start: from the player's own gun it swept past the eye as a
 	# white slab across the view.)
 	var sl := minf(L, 7.0)
-	var bx := BoxMesh.new(); bx.size = Vector3(0.018, 0.018, sl)
-	var mi := Mk.inst(world, bx, m)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mi := MeshInstance3D.new()
+	world.add_child(mi)
+	mi.mesh = PFX.card(PFX.tracer(col), true)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.extra_cull_margin = 2.0
 	var dir := (b - a).normalized() if L > 0.01 else Vector3.FORWARD
-	mi.global_position = a + dir * sl * 0.5
-	if L > 0.01: mi.look_at_from_position(mi.global_position, b, Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT)
+	# a flat streak whose Y runs down the bullet's path; the shader turns it to the eye and keeps it at least a pixel wide
+	mi.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, dir) if dir.y > -0.999 else Quaternion(Vector3.RIGHT, PI)) * Basis.from_scale(Vector3(0.05, sl, 0.05)), a + dir * sl * 0.5)
 	fx.append({"kind": "tracer", "node": mi, "a": a, "b": b, "t": 0.0, "L": L, "sl": sl, "dir": dir})
 
-func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4)) -> void:
-	var c := CPUParticles3D.new()
-	world.add_child(c)
+## A bullet or bolt striking home. what: "ground" kicks up a jet of the map's own dust with clods in it; "hull" throws
+## sparks off metal; "flesh" is a fine mist and drops in the colour col; "bolt" is an energy bolt bursting in colour col.
+## The emitters are kept and set off again round-robin, so a long burst from the .50 makes no new nodes.
+const HIT_POOL := 8
+var _hits := {}
+func _hit(key: String, look: ShaderMaterial, n: int, life: float, p: Vector3, n_dir: Vector3) -> CPUParticles3D:
+	if not _hits.has(key): _hits[key] = [0, []]
+	var e: Array = _hits[key]
+	var pool: Array = e[1]
+	var c: CPUParticles3D
+	if pool.size() < HIT_POOL:
+		c = CPUParticles3D.new(); world.add_child(c); pool.append(c)
+		PFX.dress(c, look)
+		c.one_shot = true; c.explosiveness = 0.95; c.amount = n; c.lifetime = life; c.lifetime_randomness = 0.4
+		c.local_coords = false
+	else:
+		c = pool[e[0] % HIT_POOL]; e[0] += 1
 	c.global_position = p
-	c.one_shot = true; c.explosiveness = 0.95; c.amount = 14; c.lifetime = 0.9
-	PFX.dress(c, PFX.puff(false))
-	c.direction = n; c.spread = 35; c.initial_velocity_min = 1.5; c.initial_velocity_max = 4.0; c.gravity = Vector3(0, -6, 0)
-	c.scale_amount_min = 0.12; c.scale_amount_max = 0.4
-	c.color = Color(col.r, col.g, col.b, 0.8)
+	c.direction = n_dir
+	c.restart()
 	c.emitting = true
-	fx.append({"kind": "once", "node": c, "t": 0.0, "life": 1.5})
+	return c
+
+func impact_fx(p: Vector3, n: Vector3, col: Color = Color(0.6, 0.5, 0.4), what := "ground") -> void:
+	n = n.normalized()
+	var lit := CrashImpact.smoke_light()
+	match what:
+		"ground":
+			var d := CrashImpact.dust_col()
+			var j := _hit("jet", PFX.smoke(), 9, 0.9, p, (n + Vector3.UP * 0.6).normalized())
+			j.spread = 16; j.initial_velocity_min = 0.8; j.initial_velocity_max = 5.0; j.gravity = Vector3(0, -1.5, 0)
+			j.damping_min = 3.0; j.damping_max = 7.0
+			j.scale_amount_min = 0.22; j.scale_amount_max = 0.42; j.scale_amount_curve = CrashImpact._grow(0.5, 2.6)
+			j.color_ramp = CrashImpact._ramp([Color(d.r * 0.8, d.g * 0.8, d.b * 0.8, 0.8), Color(d.r * 0.95, d.g * 0.95, d.b * 0.95, 0.55), Color(d.r, d.g, d.b, 0.0)], 0.3)
+			var k := _hit("clods", PFX.smoke(), 10, 0.8, p, (n + Vector3.UP * 0.4).normalized())
+			k.spread = 38; k.initial_velocity_min = 1.5; k.initial_velocity_max = 5.5; k.gravity = Vector3(0, -9.8, 0)
+			k.scale_amount_min = 0.02; k.scale_amount_max = 0.07
+			k.color = Color(d.r * 0.32, d.g * 0.32, d.b * 0.32, 1.0)
+		"hull":
+			var s := _hit("sparks", PFX.spark(16.0), 16, 0.5, p, n)
+			s.spread = 55; s.initial_velocity_min = 3.0; s.initial_velocity_max = 14.0; s.gravity = Vector3(0, -9.8, 0)
+			s.scale_amount_min = 0.004; s.scale_amount_max = 0.011
+			s.color_ramp = CrashImpact._ramp([Color(3.0, 2.6, 1.8, 1.0), Color(2.4, 1.3, 0.4, 1.0), Color(1.0, 0.25, 0.05, 0.0)], 0.3)
+			var g := _hit("chip", PFX.smoke(), 4, 0.8, p + n * 0.05, n)
+			g.spread = 25; g.initial_velocity_min = 0.3; g.initial_velocity_max = 1.4; g.gravity = Vector3(0, 0.3, 0)
+			g.scale_amount_min = 0.12; g.scale_amount_max = 0.22; g.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
+			g.color_ramp = CrashImpact._ramp([Color(0.3 * lit, 0.3 * lit, 0.31 * lit, 0.5), Color(0.4 * lit, 0.4 * lit, 0.41 * lit, 0.3), Color(0.5 * lit, 0.5 * lit, 0.5 * lit, 0.0)], 0.3)
+		"flesh":
+			lit = maxf(lit, 0.25)
+			var c := Color(col.r * lit, col.g * lit, col.b * lit)
+			var m := _hit("mist", PFX.smoke(), 7, 0.55, p, n)
+			m.spread = 28; m.initial_velocity_min = 0.6; m.initial_velocity_max = 3.0; m.gravity = Vector3(0, -2.0, 0)
+			m.damping_min = 3.0; m.damping_max = 6.0
+			m.scale_amount_min = 0.12; m.scale_amount_max = 0.24; m.scale_amount_curve = CrashImpact._grow(0.6, 2.4)
+			m.color_ramp = CrashImpact._ramp([Color(c.r, c.g, c.b, 0.75), Color(c.r, c.g, c.b, 0.45), Color(c.r, c.g, c.b, 0.0)], 0.3)
+			var dr := _hit("drops", PFX.smoke(), 12, 0.7, p, (n + Vector3.UP * 0.4).normalized())
+			dr.spread = 40; dr.initial_velocity_min = 1.0; dr.initial_velocity_max = 4.0; dr.gravity = Vector3(0, -9.8, 0)
+			dr.scale_amount_min = 0.015; dr.scale_amount_max = 0.05
+			dr.color = Color(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0)
+		"bolt":
+			var s := _hit("bolt", PFX.spark(12.0), 18, 0.6, p, n)
+			s.spread = 80; s.initial_velocity_min = 2.0; s.initial_velocity_max = 9.0; s.gravity = Vector3(0, -5.0, 0)
+			s.scale_amount_min = 0.006; s.scale_amount_max = 0.018
+			s.color_ramp = CrashImpact._ramp([Color(col.r * 3, col.g * 3, col.b * 3, 1.0), Color(col.r * 2, col.g * 2, col.b * 2, 1.0), Color(col.r, col.g, col.b, 0.0)], 0.35)
+			var g := _hit("bloom", PFX.glow(), 2, 0.22, p + n * 0.1, n)
+			g.spread = 10; g.initial_velocity_max = 0.2; g.gravity = Vector3.ZERO
+			g.scale_amount_min = 1.0; g.scale_amount_max = 1.6
+			g.color_ramp = CrashImpact._ramp([Color(col.r * 1.5, col.g * 1.5, col.b * 1.5, 1.0), Color(col.r, col.g, col.b, 0.6), Color(col.r, col.g, col.b, 0.0)], 0.3)
+
+## What each species bleeds (the kill camera's colours).
+static func blood(kind: String) -> Color:
+	return {"insectoid": Color(0.42, 0.62, 0.3), "nordic": Color(0.25, 0.35, 0.5)}.get(kind, Color(0.35, 0.05, 0.05))
 
 func spark_burst(p: Vector3, col: Color, n: int) -> void:
 	var c := CPUParticles3D.new()

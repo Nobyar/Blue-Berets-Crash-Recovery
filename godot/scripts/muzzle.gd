@@ -6,136 +6,82 @@ extends Node3D
 
 const LIFE := 0.05          # seconds a flash stays up (the browser game's 0.045)
 const STARS := 4            # front-on star variants
-const TONGUES := 3          # side flame variants
+const TONGUES := 8          # side flame variants
 
-static var _star_tex: Array = []
-static var _tongue_tex: Array = []
-static var _core_tex: Texture2D
+const SHADER := """shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform sampler2D sheet : source_color, filter_linear_mipmap, repeat_disable;
+uniform vec4 cell = vec4(0.0, 0.0, 1.0, 1.0);      // corner and size on the sheet
+uniform float gain = 1.0;
+void fragment() {
+	// it covers what is behind it as well as shining: added on top of bright sand or snow it was only a white smear
+	vec3 c = texture(sheet, cell.xy + UV * cell.zw).rgb;
+	float a = max(c.r, max(c.g, c.b));
+	ALBEDO = c / max(a, 0.02) * (0.7 + 1.5 * a) * gain;
+	ALPHA = smoothstep(0.0, 0.75, a);
+}
+"""
+static var _sh: Shader
+static var _star_m: Array = []
+static var _tongue_m: Array = []
 
 var t := 0.0
 var star: MeshInstance3D
 var core: MeshInstance3D
 var sides: Array = []       # two crossed planes along the barrel
 var sparks: Array = []
-var star_mats: Array = []
-var tongue_mats: Array = []
+var wisp: CPUParticles3D    # the smoke that curls off the muzzle after a shot
 
-static func _textures() -> void:
-	if not _star_tex.is_empty(): return
-	var rng := RandomNumberGenerator.new()
-	for v in STARS:
-		rng.seed = 1000 + v * 77
-		_star_tex.append(_star(rng, 4 + v % 3))
-	for v in TONGUES:
-		rng.seed = 2000 + v * 31
-		_tongue_tex.append(_tongue(rng))
-	_core_tex = _glow()
+## Every flash shares these: the variants are cells of one baked sheet (tools/gen_fx.py). Drawing them pixel by pixel
+## in script took a good part of a second at the start of each sortie on a phone.
+static func _mats() -> void:
+	if not _star_m.is_empty(): return
+	_sh = Shader.new(); _sh.code = SHADER
+	for i in STARS: _star_m.append(_mat(Vector4(i * 0.25, 0.0, 0.25, 0.5)))
+	for i in TONGUES: _tongue_m.append(_mat(Vector4((i % 4) * 0.25, 0.5 + (i / 4) * 0.25, 0.25, 0.25)))
 
-## Colour ramp of hot propellant gas: white core, yellow, orange, dull red at the ragged edge.
-static func _heat(k: float) -> Color:
-	k = clampf(k, 0.0, 1.0)
-	if k > 0.75: return Color(1.0, 0.97, 0.88).lerp(Color(1, 1, 1), (k - 0.75) * 4.0)
-	if k > 0.45: return Color(1.0, 0.78, 0.36).lerp(Color(1.0, 0.97, 0.88), (k - 0.45) / 0.3)
-	if k > 0.2: return Color(1.0, 0.45, 0.12).lerp(Color(1.0, 0.78, 0.36), (k - 0.2) / 0.25)
-	return Color(0.55, 0.14, 0.03).lerp(Color(1.0, 0.45, 0.12), k / 0.2)
-
-## Front-on flash: n uneven petals with jagged edges, a bright middle, broken up by noise.
-static func _star(rng: RandomNumberGenerator, n: int) -> Texture2D:
-	var S := 128
-	var img := Image.create(S, S, false, Image.FORMAT_RGBA8)
-	var noise := FastNoiseLite.new(); noise.seed = rng.randi(); noise.frequency = 0.09
-	var lens: Array = []; var offs: Array = []
-	for i in n:
-		lens.append(rng.randf_range(0.55, 1.0)); offs.append(rng.randf_range(-0.25, 0.25))
-	var rot := rng.randf() * TAU
-	for y in S:
-		for x in S:
-			var d := Vector2(x - S / 2.0 + 0.5, y - S / 2.0 + 0.5) / (S / 2.0)
-			var r := d.length()
-			var a := atan2(d.y, d.x) + rot
-			# petal shape: the nearest petal's reach at this angle
-			var reach := 0.18
-			for i in n:
-				var pa: float = TAU * i / n + float(offs[i])
-				var da := absf(wrapf(a - pa, -PI, PI))
-				var w := 0.42 / n * TAU / PI
-				reach = maxf(reach, float(lens[i]) * pow(maxf(0.0, 1.0 - da / w), 1.6))
-			var jag := 0.82 + 0.3 * noise.get_noise_2d(x, y)
-			var k := clampf(1.0 - r / maxf(0.01, reach * jag), 0.0, 1.0)
-			var hot := clampf(1.0 - r / 0.32, 0.0, 1.0)
-			var v := clampf(k * 0.85 + hot * 0.9, 0.0, 1.0)
-			var c := _heat(v)
-			img.set_pixel(x, y, Color(c.r, c.g, c.b, clampf(v * 1.3, 0.0, 1.0) * clampf(k * 3.0 + hot, 0.0, 1.0)))
-	return ImageTexture.create_from_image(img)
-
-## Side-on flame tongue: starts at u = 0 (the muzzle), widens, frays and fades out ahead of it.
-static func _tongue(rng: RandomNumberGenerator) -> Texture2D:
-	var W := 128; var H := 32
-	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
-	var noise := FastNoiseLite.new(); noise.seed = rng.randi(); noise.frequency = 0.12
-	var bulge := rng.randf_range(0.25, 0.45)
-	for y in H:
-		for x in W:
-			var u := (x + 0.5) / W
-			var v := absf((y + 0.5) / H - 0.5) * 2.0
-			var width := (0.3 + 0.7 * sin(PI * 0.5 * clampf(u / bulge, 0.0, 1.0))) * (1.0 - pow(u, 2.2))
-			width *= 0.85 + 0.35 * noise.get_noise_2d(x * 0.6, y * 2.0)
-			var k := clampf(1.0 - v / maxf(0.02, width), 0.0, 1.0) * (1.0 - pow(u, 1.5))
-			var c := _heat(k * 1.1)
-			img.set_pixel(x, y, Color(c.r, c.g, c.b, clampf(k * 1.6, 0.0, 1.0)))
-	return ImageTexture.create_from_image(img)
-
-static func _glow() -> Texture2D:
-	var S := 64
-	var img := Image.create(S, S, false, Image.FORMAT_RGBA8)
-	for y in S:
-		for x in S:
-			var r := Vector2(x - S / 2.0 + 0.5, y - S / 2.0 + 0.5).length() / (S / 2.0)
-			var v := clampf(1.0 - r, 0.0, 1.0)
-			v = v * v
-			img.set_pixel(x, y, Color(1.0, 0.8, 0.5, v))
-	return ImageTexture.create_from_image(img)
-
-static func _mat(tex: Texture2D, energy: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.no_depth_test = false
-	m.albedo_texture = tex
-	m.albedo_color = Color(energy, energy, energy, 1.0)
-	m.disable_receive_shadows = true
+static func _mat(cell: Vector4) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = _sh
+	m.set_shader_parameter("sheet", load("res://textures/fx_muzzle.png"))
+	m.set_shader_parameter("cell", cell)
 	return m
 
 func _ready() -> void:
-	_textures()
-	for tx in _star_tex: star_mats.append(_mat(tx, 1.0))
-	for tx in _tongue_tex: tongue_mats.append(_mat(tx, 1.0))
+	_mats()
 	# front star: in the plane across the barrel (the barrel runs along -z), seen nearly face-on from behind the gun
-	var q := QuadMesh.new(); q.size = Vector2(0.26, 0.26)
-	star = _part(q, star_mats[0])
-	core = _part(q, _mat(_core_tex, 1.0))
-	core.scale = Vector3.ONE * 0.55
+	var q := QuadMesh.new(); q.size = Vector2(0.3, 0.3)
+	star = _part(q, _star_m[0])
+	core = _part(PFX.card(PFX.glow()), null)
 	# two flame tongues lying along the barrel, crossed
-	var qt := QuadMesh.new(); qt.size = Vector2(0.34, 0.085)
+	var qt := QuadMesh.new(); qt.size = Vector2(0.36, 0.13)
 	for i in 2:
-		var s := _part(qt, tongue_mats[0])
-		# the quad's long (x) axis turned onto the barrel, then the second one rolled a quarter turn about the barrel
+		var s := _part(qt, _tongue_m[0])
 		s.basis = Basis(Vector3.FORWARD, PI / 2 * i) * Basis(Vector3.UP, PI / 2)
 		s.position = Vector3(0, 0, -0.17)
 		sides.append(s)
 	# sparks: thin bright streaks thrown forward and out
-	var qs := QuadMesh.new(); qs.size = Vector2(0.006, 0.06)
-	var sm := _mat(_core_tex, 1.0); sm.albedo_color = Color(1.0, 0.85, 0.5)
-	for i in 4:
-		sparks.append(_part(qs, sm))
-	visible = false
+	for i in 5: sparks.append(_part(PFX.card(PFX.spark(16.0), true), null))
+	wisp = CPUParticles3D.new(); add_child(wisp)
+	PFX.dress(wisp, PFX.smoke())
+	wisp.layers = 2; wisp.emitting = false
+	wisp.amount = 12; wisp.lifetime = 0.9; wisp.lifetime_randomness = 0.4; wisp.local_coords = false
+	wisp.direction = Vector3(0, 0.35, -1); wisp.spread = 14
+	wisp.initial_velocity_min = 0.3; wisp.initial_velocity_max = 1.6; wisp.damping_min = 1.5; wisp.damping_max = 3.0
+	wisp.gravity = Vector3(0, 0.35, 0)
+	wisp.scale_amount_min = 0.05; wisp.scale_amount_max = 0.1; wisp.scale_amount_curve = CrashImpact._grow(1.0, 4.0)
+	star.visible = false; core.visible = false
+	_show(false)
+
+func _show(on: bool) -> void:
+	star.visible = on; core.visible = on
+	for s in sides: s.visible = on
+	if not on: for s in sparks: s.visible = false
 
 func _part(mesh: Mesh, m: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.material_override = m
+	if m: mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.layers = 2
 	add_child(mi)
@@ -145,24 +91,37 @@ func _part(mesh: Mesh, m: Material) -> MeshInstance3D:
 func fire(size: float) -> void:
 	t = LIFE
 	visible = true
-	star.material_override = star_mats[randi() % star_mats.size()]
+	_show(true)
+	star.material_override = _star_m[randi() % STARS]
 	star.rotation.z = randf() * TAU
 	star.scale = Vector3.ONE * randf_range(0.8, 1.2)
-	core.scale = Vector3.ONE * randf_range(0.45, 0.65)
-	for s in sides:
-		s.material_override = tongue_mats[randi() % tongue_mats.size()]
+	core.scale = Vector3.ONE * randf_range(0.3, 0.42)
+	for i in sides.size():
+		var s: MeshInstance3D = sides[i]
+		s.material_override = _tongue_m[randi() % TONGUES]
 		var ln := randf_range(0.75, 1.25)
-		s.basis = Basis(Vector3.FORWARD, PI / 2 * sides.find(s) + randf_range(-0.3, 0.3)) * Basis(Vector3.UP, PI / 2) * Basis.from_scale(Vector3(ln, randf_range(0.8, 1.2), 1.0))
+		s.basis = Basis(Vector3.FORWARD, PI / 2 * i + randf_range(-0.3, 0.3)) * Basis(Vector3.UP, PI / 2) * Basis.from_scale(Vector3(ln, randf_range(0.8, 1.2), 1.0))
 		s.position.z = -0.17 * ln
-	for sp in sparks:
+	for sp: MeshInstance3D in sparks:
 		var dir := Vector3(randf_range(-1, 1), randf_range(-1, 1), -randf_range(1.5, 3.0)).normalized()
-		sp.position = dir * randf_range(0.08, 0.22)
-		sp.look_at_from_position(sp.position, sp.position + dir, Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT)
-		sp.rotate_object_local(Vector3.RIGHT, PI / 2)
+		sp.basis = Basis(Quaternion(Vector3.UP, dir)) * Basis.from_scale(Vector3.ONE * randf_range(0.002, 0.004))
+		sp.position = dir * randf_range(0.1, 0.32)
 		sp.visible = randf() < 0.6
 	scale = Vector3.ONE * size
+	var g := 0.62 * CrashImpact.smoke_light()
+	wisp.color_ramp = _wisp_ramp(g)
+	wisp.emitting = true
+
+static var _ramps := {}
+static func _wisp_ramp(g: float) -> Gradient:
+	var k := snappedf(g, 0.05)
+	if not _ramps.has(k): _ramps[k] = CrashImpact._ramp([Color(k, k, k, 0.0), Color(k, k, k, 0.2), Color(k, k, k, 0.0)], 0.2)
+	return _ramps[k]
 
 func tick(dt: float) -> void:
-	if t <= 0.0: return
+	if t <= -1.2: return
 	t -= dt
-	if t <= 0.0: visible = false
+	if t <= 0.0:
+		_show(false)
+		wisp.emitting = false      # what is already in the air drifts off
+	if t <= -1.2: visible = false

@@ -1,4 +1,5 @@
-"""Bakes the particle sheets the effects use (no downloaded art). Writes godot/textures/fx_smoke.png and fx_fire.png.
+"""Bakes the particle sheets the effects use (no downloaded art). Writes godot/textures/fx_smoke.png, fx_fire.png and
+fx_muzzle.png.
 Run: python3 godot/tools/gen_fx.py   (numpy, scipy, Pillow; about a minute)
 
 fx_smoke.png  2 x 2 puffs of billowing smoke, each a real 3D cloud lit from three sides: R = lit from the right,
@@ -146,6 +147,63 @@ def fire_sheet(cell=192):
     Image.fromarray((np.clip(sheet, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGB').save(os.path.join(OUT, 'fx_fire.png'))
 
 
+def heat_rgb(k):
+    """Hot propellant gas: white core, yellow, orange, dull red at the ragged edge."""
+    k = np.clip(k, 0, 1)[..., None]
+    stops = [(0.0, (0.0, 0.0, 0.0)), (0.18, (0.55, 0.13, 0.03)), (0.42, (1.0, 0.44, 0.11)), (0.68, (1.0, 0.76, 0.34)), (1.0, (1.0, 0.97, 0.9))]
+    out = np.zeros(k.shape[:-1] + (3,))
+    for (a, ca), (b, cb) in zip(stops, stops[1:]):
+        t = (k - a) / (b - a)
+        out = np.where((k >= a) & (k <= b), np.array(ca) * (1 - t) + np.array(cb) * t, out)
+    return out
+
+
+def noise2(h, w, cells, seed, octaves=4):
+    acc = 0; amp = 1.0; tot = 0
+    for o in range(octaves):
+        acc = acc + amp * noise3((h, w, 1), cells * 2 ** o, seed + o * 13)[:, :, 0]; tot += amp; amp *= 0.55
+    return acc / tot
+
+
+def star(n, seed, petals):
+    """The flash seen from behind the gun: uneven jets of gas out of the flash hider's slots, torn up at the ends."""
+    r = np.random.default_rng(seed)
+    y, x = np.mgrid[0:n, 0:n] / (n - 1) * 2 - 1
+    wx = x + 0.10 * noise2(n, n, 6, seed + 1); wy = y + 0.10 * noise2(n, n, 6, seed + 2)
+    rad = np.hypot(wx, wy); ang = np.arctan2(wy, wx)
+    k = np.zeros((n, n))
+    turn = r.uniform(0, 2 * np.pi)
+    for i in range(petals):
+        a0 = turn + 2 * np.pi * i / petals + r.uniform(-0.22, 0.22); reach = r.uniform(0.6, 0.95)
+        da = np.angle(np.exp(1j * (ang - a0)))
+        width = 0.10 + 0.22 * np.clip(1 - rad / reach, 0, 1)
+        k = np.maximum(k, np.exp(-(da / width) ** 2) * np.clip(1 - rad / reach, 0, 1) ** 0.8 * r.uniform(0.75, 1.0))
+    k = k * (0.75 + 0.7 * noise2(n, n, 9, seed + 3, 5)) + 1.25 * np.exp(-(rad / 0.17) ** 2) + 0.18 * np.exp(-(rad / 0.42) ** 2)
+    return np.clip(k, 0, 1) * np.clip((1 - np.hypot(x, y)) / 0.15, 0, 1)
+
+
+def tongue(h, w, seed):
+    """The flash from the side: leaves the muzzle at the left edge, swells, tears and thins out."""
+    y, x = np.mgrid[0:h, 0:w].astype(float); u = x / (w - 1); v = (y / (h - 1) * 2 - 1)
+    n = noise2(h, w, 8, seed, 5)
+    v = v + 0.25 * u * noise2(h, w, 5, seed + 5)
+    wide = (0.16 + 0.62 * np.sin(np.pi * np.clip(u / 0.85, 0, 1)) ** 0.8) * (1 - 0.35 * u)
+    k = np.exp(-(v / np.maximum(wide, 0.03)) ** 2 * 2.2) * np.clip(1.15 - u * 1.15, 0, 1) ** 0.7
+    k = k * (1 + (0.35 + 1.1 * u) * n) - 0.10 * u
+    return np.clip(k * 1.15, 0, 1) * np.clip((1 - np.abs(y / (h - 1) * 2 - 1)) / 0.2, 0, 1) * np.clip(u / 0.03, 0, 1)
+
+
+def muzzle_sheet(n=256):
+    """Top row: four flashes from behind. Below: eight side tongues, two to a cell. Additive, black where empty."""
+    sheet = np.zeros((n * 2, n * 4))
+    for i in range(4): sheet[0:n, i * n:(i + 1) * n] = star(n, 100 + i * 31, [5, 4, 6, 5][i])
+    for i in range(8):
+        y, x = divmod(i, 4)
+        sheet[n + y * n // 2:n + (y + 1) * n // 2, x * n:(x + 1) * n] = tongue(n // 2, n, 500 + i * 29)
+    Image.fromarray((np.clip(heat_rgb(sheet), 0, 1) * 255 + 0.5).astype(np.uint8), 'RGB').save(os.path.join(OUT, 'fx_muzzle.png'))
+
+
 if __name__ == '__main__':
     smoke_sheet()
     fire_sheet()
+    muzzle_sheet()

@@ -176,6 +176,28 @@ void fragment() {
 }
 """
 
+## A bullet's streak: one flat strip along the shot, Y its length and X its width in metres.
+const TRACER := """shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec3 col = vec3(1.0, 0.75, 0.4);
+varying float dim;
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(0.0, VERTEX.y, 0.0, 1.0)).xyz;
+	vec3 to = CAMERA_POSITION_WORLD - wp;
+	float d = length(to), w = length(MODEL_MATRIX[0].xyz);
+	vec3 side = normalize(cross(normalize(MODEL_MATRIX[1].xyz), to / max(d, 0.001)) + INV_VIEW_MATRIX[0].xyz * 0.001);
+	float px = d * 6.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);      // three pixels: a one-pixel core and its glow
+	float ww = max(w, px);
+	dim = clamp(sqrt(w / ww), 0.35, 1.0);
+	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp + side * VERTEX.x * ww, 1.0);
+}
+void fragment() {
+	float x = abs(UV.x * 2.0 - 1.0), y = 1.0 - UV.y;
+	float body = pow(y, 1.6) * smoothstep(1.0, 0.94, y);      // bright at the head, burning out behind
+	ALBEDO = (vec3(1.0, 0.95, 0.85) * exp(-x * x * 50.0) * 2.2 + col * (exp(-x * x * 7.0) - 0.0009) * 0.9) * body * dim;
+}
+"""
+
 const GLOW := """shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 varying float near;
@@ -224,6 +246,11 @@ static func flame(life_s := 1.0) -> ShaderMaterial:
 static func spark(stretch := 8.0) -> ShaderMaterial:
 	var m := _make("spark%.0f" % stretch, SPARK)
 	m.set_shader_parameter("stretch", stretch)
+	return m
+
+static func tracer(col: Color) -> ShaderMaterial:
+	var m := _make("tracer" + col.to_html(false), TRACER)
+	m.set_shader_parameter("col", Vector3(col.r, col.g, col.b))
 	return m
 
 ## Smoke or dust (false) or a soft glow (true).
