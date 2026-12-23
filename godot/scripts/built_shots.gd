@@ -69,11 +69,14 @@ static func run(main: Node, a: Array) -> void:
 		world.bunker.show_rooms(p)
 		world.update_grass(p, 99)
 		await main._save("%s/%s.png" % [out, nm])
+		var t1 := Time.get_ticks_usec()
+		for k in 12: await main.get_tree().process_frame
+		var ms := (Time.get_ticks_usec() - t1) / 12000.0
 		var R := RenderingServer
-		print("built %-10s draws %4d tris %7d  shadow draws %4d tris %7d" % [nm,
+		print("built %-10s draws %4d tris %7d  shadow draws %4d tris %7d  %.0f ms a frame" % [nm,
 			R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
 			R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
-			R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)])
+			R.viewport_get_render_info(rid, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME), ms])
 	print("BUILT DONE")
 	main.get_tree().quit()

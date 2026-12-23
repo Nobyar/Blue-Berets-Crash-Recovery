@@ -2,13 +2,13 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://buee1dn632wrc"
+uid="uid://lu668ecymqij"
 path="res://.godot/imported/bunker_tundra_1.jpg-8185645322fc819a0727276b5c618f6a.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "38ac2fae2bd6a1e35caa4cbb85602ea3"
+"md5": "bfe9e93a12a15cca86fd829f55f542d5"
 }
 
 [deps]
@@ -20,7 +20,7 @@ dest_files=["res://.godot/imported/bunker_tundra_1.jpg-8185645322fc819a0727276b5
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

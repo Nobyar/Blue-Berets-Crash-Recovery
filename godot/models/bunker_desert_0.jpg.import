@@ -2,13 +2,13 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://idtb1t3qxdnr"
+uid="uid://0td6pi1fuv5l"
 path="res://.godot/imported/bunker_desert_0.jpg-a1f0deec6f36e90e10a3959dbfdb3a39.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "144332a8818357ea0ad9f28af793edc9"
+"md5": "58e749a4d83f3113964a387b9f53aacf"
 }
 
 [deps]
@@ -20,7 +20,7 @@ dest_files=["res://.godot/imported/bunker_desert_0.jpg-a1f0deec6f36e90e10a3959db
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

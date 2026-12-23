@@ -1,6 +1,6 @@
-## The FOB bunker under the camp: ops room, hall, atrium, stairwell and head-house with its blast door, exported from the
-## browser game per map (tools/bake_bunker.mjs: models/bunker_<map>.glb with the lamp light baked into vertex colours,
-## data/bunker_<map>.json with the layout BK, colliders and stairwell hole). Floor heights, spawn and the door follow
+## The FOB bunker under the camp: ops room, hall, atrium, stairwell and head-house with its blast door, built per
+## map by tools/build_bunker.py (models/bunker_<map>.glb, with the lamp light baked in) from the browser game's layout
+## (data/bunker_<map>.json: BK, colliders and stairwell hole, tools/bake_bunker.mjs). Floor heights, spawn and the door follow
 ## groundFor() / bunkerSpawn() / openBunkerDoor() in src/02y_bunker.js.
 extends Node3D
 
@@ -17,36 +17,12 @@ func build(map_id: String) -> void:
 	if BK.is_empty(): return
 	var scn: Node3D = Core.scene("res://models/bunker_%s.glb" % map_id)
 	add_child(scn)
-	for mi in scn.find_children("*", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		var arr := m.mesh.surface_get_arrays(0) if m.mesh.get_surface_count() > 0 else []
-		var has_col: bool = arr.size() > 0 and arr[Mesh.ARRAY_COLOR] != null
-		for i in m.mesh.get_surface_count():
-			var bm := m.mesh.surface_get_material(i) as BaseMaterial3D
-			if bm == null: continue
-			if has_col and not bm.vertex_color_use_as_albedo:
-				var d := bm.duplicate() as BaseMaterial3D
-				d.vertex_color_use_as_albedo = true
-				m.set_surface_override_material(i, d)
-		# rooms are lit by their baked lamps: no sun shadows cast from the underground shell onto the camp
-		if has_col: m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	Surf.dress(scn)   # the head-house and its door
 	door_piv = scn.find_child("door_piv", true, false) as Node3D
-	# a part whose top is under the ground round it is one of the rooms
-	var sx := scn.global_transform
-	var below := func(mi: MeshInstance3D, xf: Transform3D) -> String:
-		if mi.has_meta("room"): return "room"   # (its bounds still span the vertices of the part it was cut from)
-		var ab: AABB = (sx * xf) * mi.mesh.get_aabb()
-		var c := ab.get_center()
-		return "room" if ab.end.y < Core.height_at(c.x, c.z) - 0.2 else ""
-	var t0 := Time.get_ticks_msec()
-	var cut := 0
-	for mi in scn.find_children("*", "MeshInstance3D", true, false):
-		if door_piv == null or not door_piv.is_ancestor_of(mi): cut += _split_rooms(mi, sx * _to_root(mi, scn))
-	print("bunker split: %d triangles moved to the rooms, %d ms" % [cut, Time.get_ticks_msec() - t0])
-	var mg := Mk.merge_static(scn, [door_piv], below)
-	for n in scn.get_children():
-		if n is MeshInstance3D and n.get_meta("tag", "") == "room": rooms.append(n)
-	print("bunker merge: %d parts -> %d surfaces, %d room meshes" % [mg[0], mg[1], rooms.size()])
+	var room := scn.find_child("rooms", true, false) as MeshInstance3D
+	_dress_rooms(room)
+	room.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # lit by baked lamps: no sun shadows from underground onto the camp
+	rooms.append(room)
 	# the stairwell opening in the ground
 	var h: Array = BK.hole
 	G.world.terrain_mat.set_shader_parameter("hole", Vector4(h[0], h[1], h[2], h[3]))
@@ -63,44 +39,42 @@ func build(map_id: String) -> void:
 		leaf_col = cols[int(BK.door.leaf)]
 		leaf_col.dead = true
 
-static func _to_root(n: Node3D, root: Node3D) -> Transform3D:
-	var t := Transform3D.IDENTITY
-	while n != root:
-		t = n.transform * t
-		n = n.get_parent() as Node3D
-	return t
+const LIT_MAX := 1.6   # as in tools/meshkit.py: baked light is stored over this
+const SHINE := {"steel": 0.9, "paint": 0.45, "plastic": 0.35, "glass_": 0.8, "rubber": 0.1, "wood": 0.25, "canvas": 0.0}
+const SHEEN := {"floor": 0.55, "wall": 0.12, "ceil": 0.0, "step": 0.2}
 
-## The export has a few big meshes per material that run from the ops room to the head-house on the surface (108,000
-## of the bunker's 160,000 triangles), so they counted as above ground and were drawn from anywhere at the camp. Moves
-## their triangles that belong to the rooms (under the ground, short of the stairs) to a mesh of their own beside mi.
-## Returns how many moved.
-func _split_rooms(mi: MeshInstance3D, xf: Transform3D) -> int:
-	if mi.mesh == null or mi.mesh.get_surface_count() != 1: return 0
-	var ab: AABB = xf * mi.mesh.get_aabb()
-	var y1: float = float(BK.gmin) - 0.2
-	var z1: float = float(BK.z) + float(BK.hc)
-	if ab.position.y > y1 or ab.end.y < y1 or ab.position.z > z1: return 0   # all above ground, all below, or no room
-	var arr := mi.mesh.surface_get_arrays(0)
-	var v: PackedVector3Array = xf * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
-	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
-	var parts := [PackedInt32Array(), PackedInt32Array()]
-	for i in range(0, ix.size(), 3):
-		var a := v[ix[i]]; var b := v[ix[i + 1]]; var c := v[ix[i + 2]]
-		var room: bool = a.y < y1 and b.y < y1 and c.y < y1 and a.z < z1 and b.z < z1 and c.z < z1
-		var to: PackedInt32Array = parts[1 if room else 0]
-		to.append(ix[i]); to.append(ix[i + 1]); to.append(ix[i + 2])
-	if parts[1].is_empty(): return 0
-	var mat := mi.get_active_material(0)
-	for k in 2:
-		if parts[k].is_empty(): continue
-		arr[Mesh.ARRAY_INDEX] = parts[k]
-		# (both keep the whole vertex list, 3 MB more in all: sorting out each part's own took ten times as long)
-		var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		if k == 0: mi.mesh = m; mi.set_surface_override_material(0, mat)
-		else:
-			var r := MeshInstance3D.new(); r.set_meta("room", true); r.mesh = m; r.transform = mi.transform; r.cast_shadow = mi.cast_shadow
-			mi.add_sibling(r); r.set_surface_override_material(0, mat)
-	return parts[1].size() / 3
+## The rooms carry their own light (tools/build_bunker.py), so they look the same on every quality preset and cost no
+## lamps: walls and floors take it from a light map, everything in them from its vertex colours.
+func _dress_rooms(room: MeshInstance3D) -> void:
+	var mesh := room.mesh
+	var lm: Texture2D = null
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i) as BaseMaterial3D
+		if m and m.resource_name == "B_light": lm = m.albedo_texture
+	for i in mesh.get_surface_count():
+		var src := mesh.surface_get_material(i) as BaseMaterial3D
+		if src == null: continue
+		var nm := String(src.resource_name)
+		if nm.begins_with("glow_"):   # lamps, screens and signs
+			src.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			src.albedo_color = Color(src.albedo_color.srgb_to_linear() * LIT_MAX).linear_to_srgb()
+			src.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			continue
+		var m := ShaderMaterial.new()
+		if nm.begins_with("B_shell_"):
+			m.shader = load("res://shaders/bunker_shell.gdshader")
+			m.set_shader_parameter("tile", src.albedo_texture)
+			m.set_shader_parameter("light", lm)
+			m.set_shader_parameter("light_max", LIT_MAX)
+			m.set_shader_parameter("sheen", SHEEN[nm.trim_prefix("B_shell_")])
+		elif nm.begins_with("B_") and nm != "B_light":
+			var k := nm.substr(2)
+			m.shader = load("res://shaders/bunker_part.gdshader")
+			m.set_shader_parameter("tile", load("res://textures/srf_%s.png" % (k if Surf.CLASS.has(k) else "plastic")))
+			m.set_shader_parameter("gain", LIT_MAX / Surf.MEAN)
+			m.set_shader_parameter("shine", SHINE.get(k, 0.0))
+		else: continue
+		room.set_surface_override_material(i, m)
 
 ## Floor height: the bunker floor and stair ramp when underground, else NAN (use the terrain). Sets under.
 var under := false

@@ -2,13 +2,13 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cardtmcso0laj"
+uid="uid://bn7vw1u5clrwd"
 path="res://.godot/imported/bunker_antarctic_3.jpg-598bc9f6b23072c00d148e8767dbbba9.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "b68c60a7721664d9224e465a958b3fe2"
+"md5": "3232bc8838f041d697459dac3ae89b9a"
 }
 
 [deps]
@@ -20,7 +20,7 @@ dest_files=["res://.godot/imported/bunker_antarctic_3.jpg-598bc9f6b23072c00d148e
 
 compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.93
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

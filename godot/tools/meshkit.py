@@ -11,6 +11,7 @@ from shapely.geometry import Polygon
 
 TILE = {'paint': 1.2, 'steel': 0.7, 'rubber': 0.5, 'canvas': 0.32, 'plastic': 0.4, 'concrete': 3.0, 'plaster': 2.6, 'wood': 1.1, 'thatch': 0.9, 'glass': 1.0}   # metres a texture tile covers
 
+LIT_MAX = 1.6   # brightest baked lamp light a vertex colour or light map can hold (scripts/bunker.gd multiplies it back)
 CLOTH = np.array([2.33, 8.2]) / 0.32   # tent cloth: weave tiles per unit of its own picture
 
 # ------------------------------------------------------------------ transforms
@@ -233,10 +234,12 @@ class Kit:
         while n: o = o + s.nodes[n]['o']; n = s.nodes[n]['parent']
         return o
 
-    def write(s, path, ground=None, dust=(0.52, 0.45, 0.36), dust_k=0.35, dust_h=0.9, ao_dist=0.55, ao_k=0.85, rays=48, images=None, mats=None, occluders=(), thin=0.0):
+    def write(s, path, ground=None, dust=(0.52, 0.45, 0.36), dust_k=0.35, dust_h=0.9, ao_dist=0.55, ao_k=0.85, rays=48, images=None, mats=None, occluders=(), thin=0.0, lit=None):
         """ground: height of the ground plane under the model (occludes and throws dust up to dust_h above it), or a
         function (x, z) -> heights, with the ground's own mesh among the occluders. thin: strips and rods slimmer than this cast no
         occlusion (on big coarse walls they would only leave blotches at the nearest corner)."""
+        # lit: {node: (P, N) -> linear rgb light}: that node is drawn unlit, with this light in its vertex colours over LIT_MAX (classes "B_<class>")
+        lit = lit or {}
         # everything, in place, as the occluder
         occ = list(occluders)
         for n in s.order:
@@ -275,11 +278,11 @@ class Kit:
             if nd['parent'] is None: G['nodes'][0]['children'].append(ids[n])
             src = nd['share'] or n
             if src not in mesh_of and s.nodes[src]['parts']:
-                by = {}; o = s.world(src)
+                by = {}; o = s.world(src); lamp = lit.get(src)
                 for V, F, cls, col, angle, dirt, uv, grain in s.nodes[src]['parts']:
                     if uv is not None:
                         t = V[F].reshape(-1, 3); fn = np.cross(V[F][:, 1] - V[F][:, 0], V[F][:, 2] - V[F][:, 0]); fn /= np.linalg.norm(fn, axis=1)[:, None]
-                        by.setdefault(cls, []).append((t, np.repeat(fn, 3, 0), np.asarray(uv, float)[F].reshape(-1, 2), np.tile(col, (len(t), 1)), None)); continue
+                        by.setdefault(cls, []).append((t, np.repeat(fn, 3, 0), np.asarray(uv, float)[F].reshape(len(t), -1), np.tile(col, (len(t), 1)), None)); continue
                     N = corner_normals(V, F, angle); P = V[F]; t = P.reshape(-1, 3); nn = N.reshape(-1, 3)
                     fn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); ax = np.abs(fn).argmax(1); sg = np.sign(fn[np.arange(len(fn)), ax]); sg[sg == 0] = 1
                     ax3 = np.repeat(ax, 3); sg3 = np.repeat(sg, 3); tile = TILE.get(cls, 1.0)
@@ -294,6 +297,8 @@ class Kit:
                     hand = np.where((np.cross(nn, tan) * -va).sum(1) > 0, 1.0, -1.0)
                     if cls.startswith('raw:'): by.setdefault(cls, []).append((t, nn, q, np.tile(col, (len(t), 1)), None)); continue
                     key = np.concatenate([np.round(W, 4), np.round(nn, 2)], 1); u, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1)
+                    if lamp is not None:
+                        c = lin(col) * (lamp(W[ix], nn[ix]) / LIT_MAX)[inv] * (0.94 + 0.12 * vnoise(W, 1.7))[:, None]; by.setdefault('B_' + cls, []).append((t, nn, q, srgb(c), np.column_stack([tan, hand]))); continue
                     A = ao(W[ix], nn[ix])[inv]; c = np.tile(lin(col), (len(t), 1)); c = c * (1 - ao_k * (1 - A))[:, None] * (0.92 + 0.16 * vnoise(W, 1.7))[:, None]
                     if ground is not None and dirt > 0:
                         h = np.clip(1 - (W[:, 1] - (ground(W[:, 0], W[:, 2]) if callable(ground) else ground)) / dust_h, 0, 1); up = np.clip(nn[:, 1], 0, 1)
@@ -307,12 +312,13 @@ class Kit:
                     if TG is not None: key = np.concatenate([key, TG[:, 3:]], 1)
                     u, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1); f = inv.reshape(-1, 3)
                     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
-                    at = {'POSITION': acc(P[ix].astype('<f4'), 5126, 'VEC3', 34962, True), 'NORMAL': acc(N[ix], 5122, 'VEC3', 34962), 'TEXCOORD_0': acc(Q[ix].astype('<f4'), 5126, 'VEC2', 34962)}
-                    if TG is not None: at['TANGENT'] = acc(TG[ix], 5122, 'VEC4', 34962)
+                    at = {'POSITION': acc(P[ix].astype('<f4'), 5126, 'VEC3', 34962, True), 'NORMAL': acc(N[ix], 5122, 'VEC3', 34962), 'TEXCOORD_0': acc(Q[ix][:, :2].astype('<f4'), 5126, 'VEC2', 34962)}
+                    if TG is not None and not cls.startswith('B_'): at['TANGENT'] = acc(TG[ix], 5122, 'VEC4', 34962)
                     if not cls.startswith(('tex:', 'raw:')): at['COLOR_0'] = acc(np.column_stack([np.clip(C[ix] * 255 + 0.5, 0, 255), np.full(len(ix), 255)]).astype('u1'), 5121, 'VEC4', 34962, norm=True)
+                    if Q.shape[1] == 4: at['TEXCOORD_1'] = acc(Q[ix][:, 2:].astype('<f4'), 5126, 'VEC2', 34962)
                     if cls.startswith('tex:cloth'): at['TEXCOORD_1'] = acc((Q[ix] * CLOTH).astype('<f4'), 5126, 'VEC2', 34962)   # weave detail
                     if cls not in mat_i:
-                        mat_i[cls] = len(G['materials']); m = {'name': cls.split(':', 1)[1] if ':' in cls else 'S_' + cls}
+                        mat_i[cls] = len(G['materials']); m = {'name': cls.split(':', 1)[1] if ':' in cls else cls if cls.startswith('B_') else 'S_' + cls}
                         m.update((mats or {}).get(cls, {}))
                         im = (images or {}).get(cls)
                         if im:
