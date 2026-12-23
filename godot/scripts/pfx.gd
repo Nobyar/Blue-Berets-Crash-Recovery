@@ -198,6 +198,15 @@ void fragment() {
 }
 """
 
+## Current: a hair-thin white-hot thread in a soft halo of its colour. UV.y runs across the ribbon.
+const ARC := """shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+void fragment() {
+	float x = UV.y * 2.0 - 1.0;
+	ALBEDO = (vec3(1.0) * exp(-x * x * 70.0) * 1.6 + COLOR.rgb * (exp(-x * x * 6.0) - 0.0025) * 0.9) * COLOR.a;
+}
+"""
+
 const GLOW := """shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 varying float near;
@@ -282,6 +291,36 @@ static func dress(c: CPUParticles3D, m: ShaderMaterial) -> CPUParticles3D:
 	c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if sp: c.set_particle_flag(CPUParticles3D.PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY, true)
 	return c
+
+static func arc() -> ShaderMaterial: return _make("arc", ARC)
+
+## One arc of current through pts, for arc()'s material: a single unbroken strip that faces cam and tapers to its end.
+## w: half the width of the bright thread; the halo reaches 4 times as far. ribbons_to() puts all since the last call
+## into mesh m as one surface.
+static var _rv := PackedVector3Array()
+static var _ru := PackedVector2Array()
+static var _rc := PackedColorArray()
+static var _ri := PackedInt32Array()
+static func ribbon(pts: Array[Vector3], w: float, c: Color, cam: Vector3) -> void:
+	var last := pts.size() - 1
+	for i in last + 1:
+		var p := pts[i]
+		var f := float(i) / last
+		var s := (pts[mini(i + 1, last)] - pts[maxi(i - 1, 0)]).cross(cam - p).normalized() * (w * 4.0 * (1.0 + cam.distance_to(p) * 0.004) * lerpf(1.0, 0.35, f))
+		var k := _rv.size()
+		_rv.append(p - s); _rv.append(p + s)
+		_ru.append(Vector2(0, 0)); _ru.append(Vector2(0, 1))
+		c.a = c.a if f < 0.67 else c.a * (1.0 - f) / maxf(1.0 - f + 1.0 / last, 0.001)
+		_rc.append(c); _rc.append(c)
+		if i < last: _ri.append_array([k, k + 1, k + 3, k, k + 3, k + 2])
+
+static func ribbons_to(m: ArrayMesh) -> void:
+	m.clear_surfaces()
+	if _rv.is_empty(): return
+	var a := []; a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = _rv; a[Mesh.ARRAY_TEX_UV] = _ru; a[Mesh.ARRAY_COLOR] = _rc; a[Mesh.ARRAY_INDEX] = _ri
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	_rv.clear(); _ru.clear(); _rc.clear(); _ri.clear()
 
 ## Set a one-shot burst off. Only switching a new emitter on loses every particle due in its first frame, and a burst
 ## is due almost whole in one frame: at 30 frames a second a grenade threw a handful of its sparks, or none.
