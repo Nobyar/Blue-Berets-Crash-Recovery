@@ -1,0 +1,13 @@
+[
+	{"name": "route", "x": -713.8, "z": -574.1, "yaw": -126.9, "pitch": -6, "h": 1.7, "tod": 17.2, "maps": "all"},
+	{"name": "noon", "x": -523.8, "z": -464.1, "yaw": -76.9, "pitch": -8, "h": 1.7, "tod": 12.5, "maps": "all"},
+	{"name": "feet", "x": -523.8, "z": -464.1, "yaw": -106.9, "pitch": -38, "h": 1.7, "tod": 15.0, "maps": "all"},
+	{"name": "lake", "x": 174.3, "z": 132.0, "yaw": -126.9, "pitch": -7, "h": 1.7, "tod": 16.5, "maps": "all"},
+	{"name": "mesa", "x": 1043.5, "z": -284.6, "yaw": -90, "pitch": 2, "h": 1.7, "tod": 15.5, "maps": "all"},
+	{"name": "dunes", "x": -1423.0, "z": 237.2, "yaw": 70, "pitch": -4, "h": 1.7, "tod": 17.0, "maps": "all"},
+	{"name": "air", "x": -553.8, "z": -464.1, "yaw": -126.9, "pitch": -18, "h": 90, "tod": 16.0, "maps": "all"},
+	{"name": "sunset", "x": -523.8, "z": -464.1, "yaw": 112, "pitch": 8, "h": 1.7, "tod": 17.7, "maps": "all"},
+	{"name": "camp", "x": -883.8, "z": -589.1, "yaw": -25, "pitch": -3, "h": 1.7, "tod": 9.5, "maps": "all"},
+	{"name": "night", "x": -523.8, "z": -464.1, "yaw": -40, "pitch": 34, "h": 1.7, "tod": 22.5, "maps": "all"},
+	{"name": "milky", "x": -523.8, "z": -464.1, "yaw": 150, "pitch": 20, "h": 1.7, "tod": 22.5, "maps": "all"}
+]
