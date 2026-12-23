@@ -2315,14 +2315,14 @@ func _scene(a: Array) -> void:
 		var goal := Vector3(bx, 0, bz + float(B.BK.s1) - 0.6)
 		var ks := 0
 		P.held[KEY_W] = true
-		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.8:
+		while ks < 900 and Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() > 0.5:
 			var tgt_ := goal
 			if P.pos.z - bz < float(B.BK.hc) - 1.0: tgt_ = Vector3(bx, 0, bz + float(B.BK.hc))  # through the hall to the stair foot first
 			P.yaw = Core.yaw_to(tgt_.x - P.pos.x, tgt_.z - P.pos.z)
 			await _step(1); ks += 1
 			if ks == 150: await _save(out + "/01b_stairs.png")
 		P.held[KEY_W] = false
-		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.8, ks, P.pos, B.under, B.can_open(P.pos)])
+		print("t=%.1f stairs: reached=%s steps=%d pos=%s under=%s can_open=%s" % [G.t, Vector2(P.pos.x - goal.x, P.pos.z - goal.z).length() <= 0.5, ks, P.pos, B.under, B.can_open(P.pos)])
 		M.interact()
 		await _step(int(2.2 * 30))
 		P.held[KEY_W] = true
