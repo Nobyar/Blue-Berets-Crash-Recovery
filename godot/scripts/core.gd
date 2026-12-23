@@ -194,6 +194,7 @@ func _crisp(root: Node) -> void:
 func load_terrain() -> void:
 	var f := FileAccess.open("res://data/%s.hgt" % map_id, FileAccess.READ)
 	H = f.get_buffer(NV * NV * 4).to_float32_array()
+	PFX.ground_dirty = true
 	BIO = f.get_buffer(NV * NV)
 	var n := f.get_32()
 	var meta: Dictionary = JSON.parse_string(f.get_buffer(n).get_string_from_utf8())
@@ -366,6 +367,7 @@ func deform(x: float, z: float, rad: float, depth: float, rim: float = 0.3) -> R
 			var g := gi(i, j)
 			var kp: float = KEEP[g] if KEEP.size() == NV * NV else 1.0
 			H[g] += (-depth * (1.0 - k * k) if k < 1.0 else depth * rim * sin((k - 1.0) / 0.6 * PI)) * kp
+	PFX.ground_dirty = true      # the smoke fades out along the new ground
 	return Rect2i(i0, j0, i1 - i0, j1 - j0)
 
 # ---------------------------------------------------------------- headings (JS convention: yaw 0 looks to -Z)

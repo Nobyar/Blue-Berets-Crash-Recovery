@@ -167,6 +167,7 @@ func update_time(dt: float) -> void:
 	env.fog_light_color = lin(fogc)
 	env.tonemap_exposure = lerpf(1.0, 2.3, Core.sstep(-0.05, -0.3, e))
 	if plants: plants.tick(time_s)
+	PFX.sync()
 
 ## three.js colours set with setRGB are linear; Godot light/ambient/fog colours are sRGB and converted to linear,
 ## so hand Godot the sRGB encoding of the JS value to land on the same linear colour.

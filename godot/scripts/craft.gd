@@ -900,53 +900,29 @@ func _emitter(kind: String) -> CPUParticles3D:
 	add_child(p)
 	p.top_level = kind != "smoke" or state != "wrecked"
 	p.local_coords = false
-	var q := QuadMesh.new()
-	var m := StandardMaterial3D.new()
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = _puff_tex()
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	q.material = m
-	p.mesh = q
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	match kind:
 		"smoke":
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 			p.amount = 90; p.lifetime = 14.0; p.emission_sphere_radius = R * 0.3
 			p.direction = Vector3(0.2, 1, 0); p.spread = 18; p.initial_velocity_min = 2.5; p.initial_velocity_max = 5.0
-			p.gravity = Vector3(0.6, 0.35, 0.2); p.scale_amount_min = R * 0.25; p.scale_amount_max = R * 0.45
+			p.gravity = Vector3(0.6, 0.35, 0.2); p.scale_amount_min = R * 0.5; p.scale_amount_max = R * 0.9
 			p.scale_amount_curve = _curve(0.4, 1.6)
-			p.color_ramp = _ramp(Color(0.12, 0.11, 0.1, 0.0), Color(0.16, 0.15, 0.14, 0.55), Color(0.3, 0.3, 0.3, 0.0))
+			p.color_ramp = _ramp(Color(0.12, 0.11, 0.1, 0.0), Color(0.16, 0.15, 0.14, 0.75), Color(0.3, 0.3, 0.3, 0.0))
 		"glow":
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 			var c: Color = S.light
 			p.amount = 80; p.lifetime = 2.5; p.emission_sphere_radius = R * 0.4
 			p.initial_velocity_min = 0; p.initial_velocity_max = 2; p.gravity = Vector3.ZERO
 			p.scale_amount_min = R * 0.2; p.scale_amount_max = R * 0.4
 			p.color_ramp = _ramp(Color(c.r * 2, c.g * 2, c.b * 2, 0.8), Color(c.r, c.g, c.b, 0.4), Color(c.r, c.g, c.b, 0.0))
 		"fire":
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			p.amount = 60; p.lifetime = 1.4; p.emission_sphere_radius = R * 0.35
-			p.direction = Vector3.UP; p.spread = 15; p.initial_velocity_min = 3; p.initial_velocity_max = 7; p.gravity = Vector3(0, 2, 0)
-			p.scale_amount_min = 2.0; p.scale_amount_max = 4.5
-			p.color_ramp = _ramp(Color(2.5, 1.2, 0.4, 0.9), Color(1.8, 0.5, 0.1, 0.6), Color(0.2, 0.1, 0.05, 0.0))
-	q.material = PFX.puff(m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD)   # keeps each puff's scale (see pfx.gd)
+			p.amount = 26; p.lifetime = 1.4; p.emission_sphere_radius = R * 0.35
+			p.direction = Vector3.UP; p.spread = 15; p.initial_velocity_min = 0.0; p.initial_velocity_max = 0.8; p.gravity = Vector3.ZERO
+			p.lifetime_randomness = 0.4
+			p.scale_amount_min = 3.0; p.scale_amount_max = 6.5
+			p.color_ramp = CrashImpact.flame_ramp()
+	PFX.dress(p, {"smoke": PFX.smoke(), "fire": PFX.flame(1.4), "glow": PFX.glow()}[kind])
 	p.global_position = global_position
 	return p
-
-static var _puff: Texture2D
-static func _puff_tex() -> Texture2D:
-	if _puff: return _puff
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in 64:
-		for x in 64:
-			var d := Vector2(x - 31.5, y - 31.5).length() / 32.0
-			var n := Core.vnoise(x * 0.15, y * 0.15) * 0.5 + Core.vnoise(x * 0.4, y * 0.4) * 0.5
-			var a := clampf(1.0 - d, 0, 1)
-			img.set_pixel(x, y, Color(1, 1, 1, clampf(a * a * (0.5 + n), 0, 1)))
-	_puff = ImageTexture.create_from_image(img)
-	return _puff
 
 static func _ramp(a: Color, b: Color, c: Color) -> Gradient:
 	var g := Gradient.new()
