@@ -107,9 +107,6 @@ static func build(id: String) -> Node3D:
 		if n is MeshInstance3D: (n as MeshInstance3D).material_override = (n as MeshInstance3D).get_active_material(0).duplicate()
 	var ads: Array = md.get("ads", [0, -0.07, -0.3])
 	g.set_meta("ads", Vector3(ads[0], ads[1], ads[2]))
-	g.set_meta("mag_drop", float(md.get("magDrop", 0.2)))
-	var mag := part(g, "mag")
-	if mag: g.set_meta("mag_y0", mag.position.y)
 	return g
 
 ## A named moving part ("mag", "rear", "dot", "glow", "needle", "lamp", "knife"); "rear" can be several (rear_0, rear_1).
